@@ -91,6 +91,37 @@ class ReadOnlySessionTest(unittest.TestCase):
         self.assertNotIn("READ-ONLY", text)
 
 
+class ReadOnlyLocalSessionTest(unittest.TestCase):
+    """A local session with readOnly true must not get the write tools: _stream_local passes allow_write False."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.storage_dir = Path(self._tmp.name)
+        patcher = mock.patch.object(model_stats_client, "record_call")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _allow_write_for(self, **kw):
+        session = chat_sessions.start_new_conversation(
+            self.storage_dir, [str(self.storage_dir)], None, provider="local", **kw)
+        captured = {}
+
+        def fake_stream(**kwargs):
+            captured.update(kwargs)
+            yield {"type": "final", "response": "ok", "turnsUsed": 1, "forcedSummary": False}
+
+        with mock.patch.object(chat_sessions.local_tool_client, "stream_plan_with_tools", fake_stream):
+            "".join(chat_sessions._stream_local(session, "hi"))
+        return captured["allow_write"]
+
+    def test_read_only_local_session_gets_no_write_tools(self):
+        self.assertIs(self._allow_write_for(read_only=True), False)
+
+    def test_normal_local_session_keeps_the_write_tools(self):
+        self.assertIs(self._allow_write_for(), True)
+
+
 class ReadOnlyRouteTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

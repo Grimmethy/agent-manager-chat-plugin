@@ -1134,7 +1134,7 @@ def _stream_local(session: dict, message: str, result_box: dict = None):
     raw_chunks = []
     since_tool = []  # chunks streamed after the most recent tool event (the closing answer)
     for event in local_tool_client.stream_plan_with_tools(
-        messages=messages, max_turns=CHAT_LOCAL_MAX_TURNS, source="chat", allow_write=True,
+        messages=messages, max_turns=CHAT_LOCAL_MAX_TURNS, source="chat", allow_write=not session.get("readOnly"),   # a read-only session keeps the read tools and gets no write tools
         primary_root=roots[0], extra_roots=roots[1:], force_summary_on_cap=True,
         allow_amplification=True, context_log_session_id=session["id"],
     ):
