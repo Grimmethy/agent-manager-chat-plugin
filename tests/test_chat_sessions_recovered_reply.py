@@ -64,7 +64,9 @@ class FooterOnlyReply(unittest.TestCase):
         ])
         self.assertEqual(t["recovered_reply"], "empty")
         self.assertIn(chat_sessions.EMPTY_REPLY_NOTICE, t["text"])
-        self.assertEqual(t["display_text"], chat_sessions.EMPTY_REPLY_NOTICE)
+        # display_text now includes the notice plus empty-turn detail
+        self.assertIn(chat_sessions.EMPTY_REPLY_NOTICE, t["display_text"])
+        self.assertIn("done_reason unknown", t["display_text"].lower())
 
     def test_wholly_empty_final_also_flagged(self):
         t = _run([_final("")])
@@ -124,6 +126,38 @@ class FooterOnlyReply(unittest.TestCase):
         self.assertEqual(t["recovered_reply"], "stream")
         # The marker-only final text is NOT stored as-is.
         self.assertNotEqual(t["text"], "No TASK-REF")
+
+    def test_empty_reply_with_done_reason_length(self):
+        """Final frame with doneReason 'length' should produce emptyReason 'length'
+        and a reply containing the reason, tool count, and token figures."""
+        t = _run([
+            {"type": "tool_start", "name": "run_bash", "args": "ls"},
+            {"type": "tool_end", "name": "run_bash", "ok": True, "result": "x"},
+            _final("TASK-REF: HUB0293", doneReason="length", usage={"prompt": 100, "completion": 50}),
+        ])
+        self.assertEqual(t["recovered_reply"], "empty")
+        self.assertEqual(t["emptyReason"], "length")
+        self.assertIn(chat_sessions.EMPTY_REPLY_NOTICE, t["text"])
+        # Detail text should include reason, tool count, and token figures
+        self.assertIn("done_reason length", t["text"].lower())
+        self.assertIn("1 tool", t["text"].lower())
+        self.assertIn("100 prompt", t["text"].lower())
+        self.assertIn("50 completion", t["text"].lower())
+
+    def test_empty_reply_without_done_reason(self):
+        """Final frame with no doneReason should produce emptyReason 'unknown'
+        and a reply containing no context figure absent from the frame."""
+        t = _run([
+            {"type": "tool_start", "name": "run_bash", "args": "ls"},
+            {"type": "tool_end", "name": "run_bash", "ok": True, "result": "x"},
+            _final("TASK-REF: HUB0293", usage={"prompt": 200, "completion": 100}),
+        ])
+        self.assertEqual(t["recovered_reply"], "empty")
+        self.assertEqual(t["emptyReason"], "unknown")
+        self.assertIn(chat_sessions.EMPTY_REPLY_NOTICE, t["text"])
+        # Detail text should include reason and tool count but no context figure
+        self.assertIn("done_reason unknown", t["text"].lower())
+        self.assertIn("1 tool", t["text"].lower())
 
 
 class Helpers(unittest.TestCase):
