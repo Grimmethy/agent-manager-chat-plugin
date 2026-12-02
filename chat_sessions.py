@@ -1181,16 +1181,26 @@ def _stream_local(session: dict, message: str, result_box: dict = None):
     # streamed text, each cut at its first protocol marker; if still nothing, store an
     # explicit notice instead of a bare footer. The turn is flagged either way.
     recovered = None
-    if not _visible_text(final_text):
+    # Recovery triggers when the stored reply is effectively empty:
+    #   * truly empty after marker stripping (existing case),
+    #   * shorter than _MIN_RECOVERED_CHARS (catches footer-only footers like
+    #     "No TASK-REF", bare "TASK-REF", "CONTEXT-LOG" — not empty strings but
+    #     not real answers either),
+    #   * much shorter than what the model actually streamed since the last tool
+    #     event (truncated capture, same symptom as the bug).
+    _since_tool_joined = "".join(since_tool)
+    if (not _visible_text(final_text)
+            or len(final_text) < _MIN_RECOVERED_CHARS
+            or (_since_tool_joined and len(final_text) < 0.3 * len(_since_tool_joined))):
         kept_footer = "\n\n".join(m.group(0).strip() for m in _MARKER_LINE_RE.finditer(final_text or ""))
-        body = (_recover_from_stream("".join(since_tool))
-                if len(_recover_from_stream("".join(since_tool))) >= _MIN_RECOVERED_CHARS
-                else _recover_from_stream("".join(raw_chunks)))
-        if len(body) >= _MIN_RECOVERED_CHARS:
+        _recovered = (_recover_from_stream(_since_tool_joined)
+                      if len(_recover_from_stream(_since_tool_joined)) >= _MIN_RECOVERED_CHARS
+                      else _recover_from_stream("".join(raw_chunks)))
+        if len(_recovered) >= _MIN_RECOVERED_CHARS:
             recovered = "stream"
         else:
-            body, recovered = EMPTY_REPLY_NOTICE, "empty"
-        final_text = body + ("\n\n" + kept_footer if kept_footer else "")
+            _recovered, recovered = EMPTY_REPLY_NOTICE, "empty"
+        final_text = _recovered + ("\n\n" + kept_footer if kept_footer else "")
     # 2026-09-05, Grimmethy: force_summary_on_cap=True is now passed above, so a
     # turn-cap hit, a context-budget hit, AND a voluntary early stop with no RESOLUTION:
     # line (see local-tool-client.js's own RESERVED_RESPONSE_TOKENS/

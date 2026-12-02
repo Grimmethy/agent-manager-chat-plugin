@@ -93,6 +93,39 @@ class FooterOnlyReply(unittest.TestCase):
         self.assertEqual(len(calls), 1)
 
 
+    def test_marker_only_final_text_recovers_streamed_answer(self):
+        """A final response of 'No TASK-REF' is not empty but is much shorter than
+        the streamed answer; recovery must pull the streamed text back in. Regression
+        for the 2026-12-01 bug where a 13,355-char streamed reply was stored as
+        the 11-char footer marker."""
+        STREAMED_ANSWER = (
+            "Here is the checklist-diff for the change:\n\n"
+            "```checklist-diff\n"
+            "- Old step 1: do nothing\n"
+            "+ New step 1: run the linter\n"
+            "- Old step 2: skip tests\n"
+            "+ New step 2: run the full test suite\n"
+            "```\n\n"
+            "The branch adds 3 files and the tests import candidate-dedupe.js, "
+            "which exports dedupe. The linter now catches the unused import that "
+            "was causing CI to fail, and the test suite covers the new dedupe "
+            "path. No other files were touched.\n"
+        )
+        t = _run([
+            {"type": "chunk", "text": "Let me check the diff."},
+            {"type": "tool_start", "name": "run_bash", "args": "git diff"},
+            {"type": "tool_end", "name": "run_bash", "ok": True, "result": "x"},
+            {"type": "chunk", "text": STREAMED_ANSWER},
+            _final("No TASK-REF"),
+        ])
+        self.assertIn("```checklist-diff", t["text"])
+        self.assertIn("New step 1: run the linter", t["text"])
+        self.assertNotIn("Let me check the diff.", t["text"])
+        self.assertEqual(t["recovered_reply"], "stream")
+        # The marker-only final text is NOT stored as-is.
+        self.assertNotEqual(t["text"], "No TASK-REF")
+
+
 class Helpers(unittest.TestCase):
     def test_visible_text(self):
         self.assertEqual(chat_sessions._visible_text("TASK-REF: A"), "")
