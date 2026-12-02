@@ -47,6 +47,7 @@ import model_stats_client
 import ollama_client
 import template_store
 import tool_log
+from empty_turn_notice import empty_turn_detail
 
 PROVIDER_LOCAL = "local"
 PROVIDER_CLAUDE = "claude"
@@ -1249,6 +1250,18 @@ def _stream_local(session: dict, message: str, result_box: dict = None):
     if should_enforce:
         final_text = enforce_footer(final_text)
     if result_box is not None:
+        # Record metadata for empty-turn cause wiring
+        tool_count = len(tool_spans) if tool_spans else 0
+        result_box["doneReason"] = (result or {}).get("doneReason")
+        result_box["usage"] = (result or {}).get("usage")
+        result_box["toolCount"] = tool_count
+        
+        # If empty reply, wire in empty-turn detail
+        if recovered == "empty":
+            empty_reason, detail_text = empty_turn_detail(result or {}, tool_count)
+            final_text = EMPTY_REPLY_NOTICE + " " + detail_text
+            result_box["emptyReason"] = empty_reason
+        
         result_box["final_text"] = final_text
         result_box["recovered"] = recovered
         result_box["tools"] = tool_log.summarize_tool_calls((result or {}).get("toolCallLog"))
@@ -1470,6 +1483,9 @@ def _stream_message_turn(storage_dir: Path, session: dict, message: str, clock=N
         # 'stream' = answer recovered from the streamed text; 'empty' = nothing to recover
         # (the reply is an explicit notice). Never a normal reply: the manager/UI can see it.
         session["transcript"][-1]["recovered_reply"] = result_box["recovered"]
+        # Wire empty-turn cause into transcript row
+        if result_box.get("emptyReason"):
+            session["transcript"][-1]["emptyReason"] = result_box["emptyReason"]
     if result_box.get("tools"):
         session["transcript"][-1]["tools"] = result_box["tools"]
     if result_box.get("timings"):
