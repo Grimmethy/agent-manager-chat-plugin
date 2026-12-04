@@ -2,12 +2,15 @@
 import io
 import json
 import os
+import subprocess
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ollama_client  # noqa: E402
+import _gpu_arbiter  # noqa: E402
 
 
 class _Resp(io.BytesIO):
@@ -130,6 +133,93 @@ class OllamaClientArbiterHeader(unittest.TestCase):
             self.assertEqual(_Handler.seen_headers.get("X-Arbiter-Class"), "labeled")
         finally:
             httpd.shutdown()
+
+
+def _completed(rc=0, out="", err=""):
+    return subprocess.CompletedProcess(args=[], returncode=rc, stdout=out, stderr=err)
+
+
+class GpuArbiterLease(unittest.TestCase):
+    """_gpu_arbiter.Lease unit tests. subprocess.run is mocked, so no node or arbiter is needed."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        os.makedirs(os.path.join(tmp.name, "scripts"))
+        self.cli = os.path.join(tmp.name, "scripts", "gpu-arbiter-cli.js")
+        with open(self.cli, "w") as f:
+            f.write("// stub\n")
+        env_patch = mock.patch.dict(os.environ, {"AGENT_MANAGER_CORE_REPO_ROOT": tmp.name})
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+
+    def _patched_run(self, side_effect):
+        patcher = mock.patch("_gpu_arbiter.subprocess.run", side_effect=side_effect)
+        run = patcher.start()
+        self.addCleanup(patcher.stop)
+        return run
+
+    def test_acquire_yields_lease_id_then_releases(self):
+        run = self._patched_run([_completed(out="lease-42\n"), _completed()])
+        with _gpu_arbiter.Lease("interactive") as lease_id:
+            self.assertEqual(lease_id, "lease-42")
+            self.assertEqual(run.call_count, 1)
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_args_list[0].args[0], ["node", self.cli, "acquire", "interactive"])
+        self.assertEqual(run.call_args_list[1].args[0], ["node", self.cli, "release", "lease-42"])
+
+    def test_acquire_failure_raises_and_never_releases(self):
+        run = self._patched_run([_completed(rc=1, err="busy")])
+        with self.assertRaises(RuntimeError):
+            with _gpu_arbiter.Lease("audit"):
+                self.fail("body must not run when acquire fails")
+        self.assertEqual(run.call_count, 1)
+
+    def test_body_exception_releases_and_propagates(self):
+        run = self._patched_run([_completed(out="L1"), _completed()])
+        with self.assertRaises(ValueError):
+            with _gpu_arbiter.Lease("draft"):
+                raise ValueError("boom")
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_args_list[-1].args[0], ["node", self.cli, "release", "L1"])
+
+    def test_release_failure_does_not_mask_body_exception(self):
+        run = self._patched_run([_completed(out="L2"), _completed(rc=3, err="nope")])
+        with self.assertRaises(ValueError):
+            with _gpu_arbiter.Lease("draft"):
+                raise ValueError("body")
+        self.assertEqual(run.call_count, 2)
+
+    def test_release_failure_on_clean_exit_raises(self):
+        self._patched_run([_completed(out="L3"), _completed(rc=3, err="nope")])
+        with self.assertRaises(RuntimeError):
+            with _gpu_arbiter.Lease("interactive"):
+                pass
+
+    def test_empty_env_var_raises_without_running_cli(self):
+        run = self._patched_run([])
+        with mock.patch.dict(os.environ, {"AGENT_MANAGER_CORE_REPO_ROOT": ""}):
+            with self.assertRaises(RuntimeError):
+                with _gpu_arbiter.Lease("interactive"):
+                    pass
+        run.assert_not_called()
+
+    def test_unset_env_var_raises_without_running_cli(self):
+        run = self._patched_run([])
+        with mock.patch.dict(os.environ):
+            os.environ.pop("AGENT_MANAGER_CORE_REPO_ROOT", None)
+            with self.assertRaises(RuntimeError):
+                with _gpu_arbiter.Lease("interactive"):
+                    pass
+        run.assert_not_called()
+
+    def test_missing_cli_file_raises_without_running_cli(self):
+        os.remove(self.cli)
+        run = self._patched_run([])
+        with self.assertRaises(RuntimeError):
+            with _gpu_arbiter.Lease("interactive"):
+                pass
+        run.assert_not_called()
 
 
 if __name__ == "__main__":
