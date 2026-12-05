@@ -7,6 +7,8 @@ import json
 import os
 import urllib.request
 
+import _gpu_arbiter
+
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
 # No hardcoded model tag fallback -- see src/local-client.js's matching comment
 # (2026-08-22, Grimmethy: "models should be fully interchangeable and their names should
@@ -60,6 +62,7 @@ def generate(prompt: str, think: bool = False, temperature: float = 0.4, num_pre
         headers=headers,
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=240) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
+    with _gpu_arbiter.Lease("draft"):
+        with urllib.request.urlopen(req, timeout=240) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
     return {"response": data.get("response", ""), "thinking": data.get("thinking", "")}

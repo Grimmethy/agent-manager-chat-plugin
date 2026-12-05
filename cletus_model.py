@@ -22,6 +22,8 @@ import cletus_gateway as gw
 import cletus_prompt
 import ollama_client
 
+import _gpu_arbiter
+
 temperature = 0.3
 max_tokens = 500
 request_timeout_s = 300
@@ -340,18 +342,19 @@ def generate_stream(payload, post=None):
     body = request_body(payload, model)
     send = post or _default_post
     context = payload.get("context") or {}
-    if (context.get("rankings") or {}).get("top"):
-        return (yield from _guarded(payload, body, send, context))
-    emitted = []
-    gen = _filtered(send, body)
-    while True:
-        try:
-            out = next(gen)
-        except StopIteration as stop:
-            sources_line = stop.value
-            break
-        emitted.append(out)
-        yield out
+    with _gpu_arbiter.Lease("interactive"):
+        if (context.get("rankings") or {}).get("top"):
+            return (yield from _guarded(payload, body, send, context))
+        emitted = []
+        gen = _filtered(send, body)
+        while True:
+            try:
+                out = next(gen)
+            except StopIteration as stop:
+                sources_line = stop.value
+                break
+            emitted.append(out)
+            yield out
     text = "".join(emitted)
     found = parse_sources(sources_line, payload) if sources_line else []
     return (found or infer_sources(text, payload)) + county_sources(text, payload)

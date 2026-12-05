@@ -29,8 +29,22 @@ def _call(env):
         return _Resp(json.dumps({"response": "ok"}).encode("utf-8"))
 
     base = {k: v for k, v in os.environ.items() if k != "AGENT_MANAGER_LANE_NUM_CTX"}
+    # Set up AGENT_MANAGER_CORE_REPO_ROOT for _gpu_arbiter.Lease
+    tmp = tempfile.TemporaryDirectory()
+    os.makedirs(os.path.join(tmp.name, "scripts"))
+    # Stub gpu-arbiter-cli.js: acquire outputs a lease ID, release does nothing
+    with open(os.path.join(tmp.name, "scripts", "gpu-arbiter-cli.js"), "w") as f:
+        f.write("""#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args[0] === 'acquire') {
+    process.stdout.write('lease-1\\n');
+}
+""")
+    base["AGENT_MANAGER_CORE_REPO_ROOT"] = tmp.name
+
     with mock.patch.dict(os.environ, {**base, **env}, clear=True), mock.patch("urllib.request.urlopen", fake_urlopen):
         ollama_client.generate("hi")
+    tmp.cleanup()
     return seen["body"]
 
 
@@ -61,8 +75,21 @@ class OllamaClientArbiterHeader(unittest.TestCase):
             return _Resp(json.dumps({"response": "ok"}).encode("utf-8"))
 
         base = {k: v for k, v in os.environ.items() if k not in ("AGENT_MANAGER_LANE_NUM_CTX", "OLLAMA_ARBITER_CLASS")}
+        # Set up AGENT_MANAGER_CORE_REPO_ROOT for _gpu_arbiter.Lease
+        tmp = tempfile.TemporaryDirectory()
+        os.makedirs(os.path.join(tmp.name, "scripts"))
+        with open(os.path.join(tmp.name, "scripts", "gpu-arbiter-cli.js"), "w") as f:
+            f.write("""#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args[0] === 'acquire') {
+    process.stdout.write('lease-1\\n');
+}
+""")
+        base["AGENT_MANAGER_CORE_REPO_ROOT"] = tmp.name
+
         with mock.patch.dict(os.environ, {**base, **env}, clear=True), mock.patch("urllib.request.urlopen", fake_urlopen):
             ollama_client.generate("hi")
+        tmp.cleanup()
         return seen["req"], seen["body"]
 
     def test_default_header_value(self):
@@ -121,13 +148,25 @@ class OllamaClientArbiterHeader(unittest.TestCase):
         thread.daemon = True
         thread.start()
         try:
+            # Set up AGENT_MANAGER_CORE_REPO_ROOT for _gpu_arbiter.Lease
+            tmp = tempfile.TemporaryDirectory()
+            os.makedirs(os.path.join(tmp.name, "scripts"))
+            with open(os.path.join(tmp.name, "scripts", "gpu-arbiter-cli.js"), "w") as f:
+                f.write("""#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args[0] === 'acquire') {
+    process.stdout.write('lease-1\\n');
+}
+""")
             env = {
                 "OLLAMA_URL": f"http://127.0.0.1:{port}",
                 "OLLAMA_ARBITER_CLASS": "labeled",
                 "LOCAL_MODEL": "m",
+                "AGENT_MANAGER_CORE_REPO_ROOT": tmp.name,
             }
             with mock.patch.dict(os.environ, env, clear=True):
                 result = ollama_client.generate("probe")
+            tmp.cleanup()
             self.assertEqual(result["response"], "from-server")
             # Confirm the header was actually transmitted (server saw it, chose to ignore).
             self.assertEqual(_Handler.seen_headers.get("X-Arbiter-Class"), "labeled")
