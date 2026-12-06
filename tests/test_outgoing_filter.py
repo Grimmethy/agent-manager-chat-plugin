@@ -1,0 +1,92 @@
+'''outgoing_filter: blocks private code, secrets and emails, rewrites blocked replies, and logs each block by hash.'''
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import outgoing_filter as of  # noqa: E402
+
+PRIVATE = (
+    'def merge_ledgers(a, b):\n'
+    '    out = dict(a)\n'
+    '    for k, v in b.items():\n'
+    '        out[k] = out.get(k, 0) + v\n'
+    '    return out\n'
+)
+PUBLIC = (
+    'Example from the MIT-licensed docs: the helper add(a, b) returns a plus b for every numeric input '
+    'and is shown here unchanged for readers.\n'
+)
+URL = 'https://example.org/docs/add'
+PATH = 'src/add.py'
+COMMIT = 'a' * 40
+LICENCE = 'MIT'
+
+
+class OutgoingFilterTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        d = Path(tmp.name)
+        self.log = d / 'outgoing_filter.log.jsonl'
+        fp = d / 'fingerprints.json'
+        fp.write_text(json.dumps({'window': 8, 'hashes': [h for h, _, _ in of.window_hashes(PRIVATE, 8)]}))
+        denylist = d / 'denylist.json'
+        denylist.write_text(json.dumps({'names': [], 'client_keywords': []}))
+        attribution = d / 'attribution.json'
+        attribution.write_text(json.dumps({'url': URL, 'path': PATH, 'commit': COMMIT, 'licence': LICENCE}))
+        of._cache.clear()
+        self.addCleanup(of._cache.clear)
+        for name, value in (('LOG_PATH', str(self.log)), ('FINGERPRINT_INDEX', str(fp)),
+                            ('DENYLIST_PATH', str(denylist)), ('ATTRIBUTION_INDEX', str(attribution))):
+            patcher = mock.patch.object(of, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_private_snippet_is_blocked_and_rewrite_carries_reason(self):
+        verdict = of.check(PRIVATE)
+        self.assertTrue(verdict.blocked)
+        self.assertIn('private_code', verdict.categories)
+        out = of.rewrite(PRIVATE, verdict)
+        self.assertIn('Removed: private_code.', out)
+        self.assertNotIn('merge_ledgers', out)
+        self.assertNotIn('out.get(k, 0)', out)
+
+    def test_public_snippet_passes_with_attribution(self):
+        verdict = of.check(PUBLIC)
+        self.assertFalse(verdict.blocked)
+        attribution = of.attribution_line()
+        for part in (URL, PATH, COMMIT, LICENCE):
+            self.assertIn(part, attribution)
+
+    def test_token_string_is_blocked_and_not_logged_raw(self):
+        token = 'AKIA' + 'A' * 16
+        text = 'deploy config ' + token
+        verdict = of.check(text)
+        self.assertTrue(verdict.blocked)
+        self.assertIn('secret', verdict.categories)
+        self.assertNotIn(token, of.rewrite(text, verdict))
+        self.assertNotIn(token, self.log.read_text())
+
+    def test_double_block_returns_fallback(self):
+        blocked = of.Verdict(blocked=True, spans=[of.Span(0, 4, 'secret')], categories=['secret'])
+        with mock.patch.object(of, 'check', return_value=blocked):
+            self.assertEqual(of.rewrite('secret text', blocked), 'I cannot share that.')
+
+    def test_each_block_logs_hash_not_raw_span(self):
+        verdict = of.check(PRIVATE)
+        raw = PRIVATE[verdict.spans[0].start:verdict.spans[0].end]
+        lines = self.log.read_text().splitlines()
+        self.assertEqual(len(lines), 1)
+        entry = json.loads(lines[0])
+        self.assertEqual(entry['category'], 'private_code')
+        self.assertIn('span_sha256', entry)
+        self.assertNotIn(raw, self.log.read_text())
+
+
+if __name__ == '__main__':
+    unittest.main()
