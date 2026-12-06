@@ -271,5 +271,10 @@ app.register_blueprint(cletus_bp)
 
 
 if __name__ == "__main__":
+    try:
+        import discord_gateway
+        discord_gateway.start_discord_gateway()
+    except RuntimeError as _gw_err:
+        print(f"[discord-gateway] not started: {_gw_err}", file=sys.stderr, flush=True)
     port = int(os.environ.get("AGENT_MANAGER_CHAT_PLUGIN_PORT", "7442"))
     app.run(host="127.0.0.1", port=port)
