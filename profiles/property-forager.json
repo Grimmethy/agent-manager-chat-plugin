@@ -1,0 +1,1 @@
+{"name": "property-forager", "persona": {"ref": "cletus_prompt"}, "tools": [], "sources": ["real-estate"], "sharing": "property-forager", "allowedUrls": [], "approval": {"start": "client-session", "send": "auto"}}
