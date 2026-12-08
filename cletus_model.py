@@ -113,7 +113,13 @@ class IdFilter:
 _PB_RMV_TEXT = "the county's assessed market value (RMV)"
 _PB_SALE_TEXT = "the recent sale price"
 _PB_RMV = re.compile(r"(?<![\w(*])(?:the\s+)?(?:\*\*rmv\*\*|rmv)(?![\w)*])", re.IGNORECASE)
-_PB_SALE = re.compile(r"(?<!\w)(?:the\s+)?(?:\*\*sale\*\*|`sale`|\"sale\"|'sale')(?!\w)", re.IGNORECASE)
+# A quoted sale may carry the sentence's punctuation inside the quotes ("sale," seen live 2026-12-08, harness h1-price-basis-sale): the
+# punctuation is kept after the plain words.
+_PB_SALE = re.compile(r"(?<!\w)(?:the\s+)?(?:\*\*sale\*\*|`sale`|([\"'])sale([,.;:!?]?)\1)(?!\w)", re.IGNORECASE)
+
+
+def _pb_sale(m):
+    return _PB_SALE_TEXT + (m.group(2) or "")
 
 
 def _pb_rmv(m):
@@ -126,7 +132,7 @@ def rewrite_price_basis(text, about_price_basis):
     if not about_price_basis:
         return text
     text = _PB_RMV.sub(_pb_rmv, text)
-    return _PB_SALE.sub(_PB_SALE_TEXT, text)
+    return _PB_SALE.sub(_pb_sale, text)
 
 
 class PhraseFilter:

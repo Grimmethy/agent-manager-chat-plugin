@@ -505,6 +505,18 @@ class PriceBasisRewriteTests(unittest.TestCase):
         self.assertEqual(once, "The county's assessed market value (RMV) is in the county's assessed market value (RMV) and the recent sale price terms.")
         self.assertEqual(cm.rewrite_price_basis(once, True), once)
 
+    def test_a_quoted_sale_with_punctuation_inside_the_quotes_is_rewritten(self):
+        said = 'The priceBasis field says "sale," which means the recent sale price.'
+        self.assertEqual(cm.rewrite_price_basis(said, True), "The priceBasis field says the recent sale price, which means the recent sale price.")
+        self.assertEqual(cm.rewrite_price_basis("It was 'sale.' Then more.", True), "It was the recent sale price. Then more.")
+        self.assertEqual(cm.rewrite_price_basis('Basis: "sale"!', True), "Basis: the recent sale price!")
+        once = cm.rewrite_price_basis(said, True)
+        self.assertEqual(cm.rewrite_price_basis(once, True), once)
+
+    def test_a_quoted_sale_is_left_alone_when_the_answer_is_not_about_price_basis(self):
+        self.assertEqual(cm.rewrite_price_basis('He said "sale," twice.', False), 'He said "sale," twice.')
+        self.assertEqual(cm.rewrite_price_basis('A "salesman" called.', True), 'A "salesman" called.')
+
     def test_sale_as_a_code_is_rewritten(self):
         self.assertEqual(cm.rewrite_price_basis("Priced at `sale` today.", True), "Priced at the recent sale price today.")
 
