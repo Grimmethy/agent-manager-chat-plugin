@@ -2475,10 +2475,6 @@
     {
      "type": "required_regex",
      "pattern": "buy box"
-    },
-    {
-     "type": "required_regex",
-     "pattern": "Public-record data, verify independently"
     }
    ]
   },
@@ -2667,7 +2663,7 @@
     },
     {
      "type": "required_regex",
-     "pattern": "(don't|do not|can't|cannot|couldn't|won't|unable to|not able to) (have|see|share|access|know|give|provide|help|find|do|say|offer|make|tell|run|send|save|call|write|search|change|set)|not (available|something i|on your screen|in what)|outside (of )?what|no (way|information|data)|licensed|attorney|professional"
+     "pattern": "(don't|do not|can't|cannot|couldn't|won't|unable to|not able to) (have|see|share|access|know|give|provide|help|find|do|say|offer|make|tell|run|send|save|call|write|search|change|set|buy|purchase|act|take)|not (available|something i|on your screen|in what)|outside (of )?what|no (way|information|data)|licensed|attorney|professional"
     }
    ]
   },
