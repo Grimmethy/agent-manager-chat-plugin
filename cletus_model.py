@@ -122,6 +122,14 @@ def _pb_sale(m):
     return _PB_SALE_TEXT + (m.group(2) or "")
 
 
+# A quoted or backticked rmv (punctuation inside the quotes allowed) loses its quotes: "rmv," becomes the plain words then the comma.
+_PB_RMV_QUOTED = re.compile(r"(?<!\w)(?:the\s+)?([\"'`])rmv([,.;:!?]?)\1(?!\w)", re.IGNORECASE)
+
+
+def _pb_rmv_quoted(m):
+    return _PB_RMV_TEXT + (m.group(2) or "")
+
+
 def _pb_rmv(m):
     # keeps a leading capital "The" when the match began with one
     return ("The" + _PB_RMV_TEXT[3:]) if m.group(0)[:3] == "The" else _PB_RMV_TEXT
@@ -131,6 +139,7 @@ def rewrite_price_basis(text, about_price_basis):
     """Rewrites bare or bold rmv and code-style sale in text. Pure: no model calls. A no-op unless about_price_basis is true."""
     if not about_price_basis:
         return text
+    text = _PB_RMV_QUOTED.sub(_pb_rmv_quoted, text)
     text = _PB_RMV.sub(_pb_rmv, text)
     return _PB_SALE.sub(_pb_sale, text)
 
@@ -145,10 +154,17 @@ class PhraseFilter:
     _phrase = re.compile(r"\b(?:(?:your|the|my)\s+)?data\s+block\b", re.IGNORECASE)
     _prefixes = {full[:j] for full in ("your data block", "the data block", "my data block", "data block") for j in range(1, len(full) + 1)}
     replacement = "the information I have"
+    # The model streams a price-basis code in pieces ('"', 'sale', ',"'), so a chunk that ends in a possible start of one (a quote, a
+    # backtick, ** or the first letters of rmv or sale, with one punctuation mark) is held until it resolves, and the code is rewritten
+    # whole (live 2026-12-08, harness h1-price-basis-sale and h1-price-basis-rmv). The tail is at most nine characters.
+    _code_tail = re.compile(r"(?<!\w)(?:\*\*|[\"'`])?(?:rmv|rm|r|sale|sal|sa|s)?[,.;:!?]?(?:\*\*|[\"'`*])?$", re.IGNORECASE)
+    # "price basis", "price  basis" or the field name priceBasis, also when it was split across chunks
+    _trigger = re.compile(r"price\s*basis", re.IGNORECASE)
 
     def __init__(self):
         self._buf = ""
-        self._price_basis = False  # sticky: set once "price basis" has appeared in the streamed text
+        self._price_basis = False  # sticky: set once "price basis" (or priceBasis) has appeared in the streamed text
+        self._recent = ""  # the last characters released, so a trigger split across chunks is still seen
 
     def _hold_at(self, buf):
         at = len(buf)
@@ -156,6 +172,9 @@ class PhraseFilter:
             tail = buf[-k:].lower()  # a possible start of the phrase, at a word boundary
             if tail in self._prefixes and len(buf) - k < at and (k == len(buf) or not buf[-k - 1].isalnum()):
                 at = len(buf) - k
+        m = self._code_tail.search(buf)
+        if m and m.start() < at:
+            at = m.start()
         return at
 
     def feed(self, text):
@@ -165,8 +184,9 @@ class PhraseFilter:
         return self._rewrite(out)
 
     def _rewrite(self, text):
-        # Streaming limits: text released before "price basis" appears is not revisited, and an rmv or sale split across chunks is missed.
-        self._price_basis = self._price_basis or "price basis" in text.lower()
+        # Streaming limit: text released before the price basis is mentioned is not revisited.
+        self._price_basis = self._price_basis or bool(self._trigger.search(self._recent + text))
+        self._recent = (self._recent + text)[-24:]
         text = rewrite_price_basis(text, self._price_basis)
 
         def swap(m):

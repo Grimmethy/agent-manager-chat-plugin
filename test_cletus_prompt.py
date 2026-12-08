@@ -532,6 +532,45 @@ class PriceBasisRewriteTests(unittest.TestCase):
         self.assertEqual(out, "The price basis is the county's assessed market value (RMV). The information I have says so.")
 
 
+class PriceBasisStreamTests(unittest.TestCase):
+    """The model streams a price-basis code in pieces; the filter still rewrites it whole (live answers 2026-12-08)."""
+
+    SALE = 'The price basis for this cap rate is "sale," which means the recent sale price.'
+    SALE_CLEAN = "The price basis for this cap rate is the recent sale price, which means the recent sale price."
+    RMV = 'The property details show the priceBasis as "rmv," which means the assessed value.'
+    RMV_CLEAN = "The property details show the priceBasis as the county's assessed market value (RMV), which means the assessed value."
+
+    @staticmethod
+    def run_chunks(chunks):
+        f = cm.PhraseFilter()
+        return "".join(f.feed(c) for c in chunks) + f.finish()
+
+    def test_the_live_answers_are_rewritten_whatever_the_chunking(self):
+        for text, clean in ((self.SALE, self.SALE_CLEAN), (self.RMV, self.RMV_CLEAN)):
+            self.assertEqual(self.run_chunks([text]), clean)
+            self.assertEqual(self.run_chunks(list(text)), clean)
+            for i in range(len(text) + 1):
+                for j in range(i, len(text) + 1):
+                    self.assertEqual(self.run_chunks([text[:i], text[i:j], text[j:]]), clean, (i, j))
+
+    def test_the_field_name_pricebasis_turns_the_rewrite_on(self):
+        self.assertEqual(self.run_chunks(["The priceBasis is `sale`."]), "The priceBasis is the recent sale price.")
+        self.assertEqual(self.run_chunks(["The pri", "ce ba", "sis is 'sale'."]), "The price basis is the recent sale price.")
+
+    def test_a_possible_code_start_is_held_then_released(self):
+        f = cm.PhraseFilter()
+        self.assertEqual(f.feed("The price basis is \"sa"), "The price basis is ")
+        self.assertEqual(f.feed("le,\" here"), "the recent sale price, here")
+        f = cm.PhraseFilter()
+        self.assertEqual(f.feed("It sa"), "It ")  # could be the start of sale: held
+        self.assertEqual(f.feed("ys s") + f.feed("ales are up") + f.finish(), "says sales are up")
+
+    def test_a_quoted_rmv_without_punctuation_loses_its_quotes(self):
+        self.assertEqual(cm.rewrite_price_basis('Basis: "rmv".', True), "Basis: the county's assessed market value (RMV).")
+        once = cm.rewrite_price_basis(self.RMV, True)
+        self.assertEqual(cm.rewrite_price_basis(once, True), once)
+
+
 class InferSourcesTests(unittest.TestCase):
     PHONE = ("When a property has no phone on file, the Request owner contact research button appears in the details panel. Click it and write "
              "a purpose of at least twenty characters, tick the lawful research box, and send it. An administrator reviews each request and may "
