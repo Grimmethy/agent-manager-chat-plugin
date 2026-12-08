@@ -1,0 +1,164 @@
+'''Outgoing text filter: blocks private code, secrets, client data and emails before a reply is sent.
+
+check() returns a Verdict. rewrite() removes blocked spans, adds a reason and attribution, and re-checks.
+The fingerprint index and denylist are each read once and cached. Every block appends one line that holds
+a hash of the span, never the span itself.
+'''
+import hashlib
+import json
+import os
+import re
+from dataclasses import dataclass, field
+
+import tool_log
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FINGERPRINT_INDEX = os.path.join(HERE, 'outgoing_fingerprints.json')
+DENYLIST_PATH = os.path.join(HERE, 'outgoing_denylist.json')
+LOG_PATH = os.path.join(HERE, 'outgoing_filter.log.jsonl')
+ATTRIBUTION_INDEX = os.path.join(HERE, 'outgoing_attribution.json')
+FALLBACK = 'I cannot share that.'
+
+_WORD = re.compile(r'\S+')
+_AKIA = re.compile(r'AKIA[0-9A-Z]{16}')
+_GHP = re.compile(r'ghp_[A-Za-z0-9]{36}')
+_PEM = re.compile(r'-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)', re.S)
+_EMAIL = re.compile(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}')
+
+_cache = {}
+
+
+@dataclass(frozen=True)
+class Span:
+    start: int
+    end: int
+    category: str
+
+
+@dataclass
+class Verdict:
+    blocked: bool
+    spans: list = field(default_factory=list)
+    categories: list = field(default_factory=list)
+
+
+def window_hashes(text, window):
+    '''(sha256, start, end) for every run of `window` words. Words are lowercased and joined by single spaces.'''
+    words = list(_WORD.finditer(text))
+    out = []
+    for i in range(len(words) - window + 1):
+        chunk = words[i:i + window]
+        digest = hashlib.sha256(' '.join(w.group().lower() for w in chunk).encode('utf-8')).hexdigest()
+        out.append((digest, chunk[0].start(), chunk[-1].end()))
+    return out
+
+
+def _load(path):
+    if path not in _cache:
+        with open(path, encoding='utf-8') as f:
+            _cache[path] = json.load(f)
+    return _cache[path]
+
+
+def _fingerprints():
+    try:
+        data = _load(FINGERPRINT_INDEX)
+        return int(data['window']), frozenset(data['hashes'])
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise RuntimeError('fingerprint index unavailable: ' + FINGERPRINT_INDEX) from e
+
+
+def _terms():
+    try:
+        data = _load(DENYLIST_PATH)
+        terms = list(data['names']) + list(data['client_keywords'])
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise RuntimeError('denylist unavailable: ' + DENYLIST_PATH) from e
+    return [t for t in terms if isinstance(t, str) and t.strip()]
+
+
+def _private_spans(text):
+    window, known = _fingerprints()
+    return [Span(s, e, 'private_code') for digest, s, e in window_hashes(text, window) if digest in known]
+
+
+def _secret_spans(text):
+    spans = []
+    if tool_log._scrub(text) != text:
+        for pattern in (tool_log._SECRET_INLINE, tool_log._BEARER):
+            spans += [Span(m.start(), m.end(), 'secret') for m in pattern.finditer(text)]
+    for pattern in (_AKIA, _GHP, _PEM):
+        spans += [Span(m.start(), m.end(), 'secret') for m in pattern.finditer(text)]
+    return spans
+
+
+def _client_spans(text):
+    terms = _terms()
+    if not terms:
+        return []
+    pattern = re.compile(r'\b(?:' + '|'.join(re.escape(t) for t in terms) + r')\b', re.I)
+    return [Span(m.start(), m.end(), 'client_data') for m in pattern.finditer(text)]
+
+
+def _email_spans(text):
+    return [Span(m.start(), m.end(), 'email') for m in _EMAIL.finditer(text)]
+
+
+def _merge(spans):
+    merged = []
+    for s in sorted(spans, key=lambda x: (x.start, x.end)):
+        if merged and s.start < merged[-1].end:
+            last = merged[-1]
+            merged[-1] = Span(last.start, max(last.end, s.end), last.category)
+        else:
+            merged.append(s)
+    return merged
+
+
+def _log_block(text, verdict):
+    primary = verdict.spans[0]
+    line = {
+        'category': primary.category,
+        'categories': verdict.categories,
+        'span_sha256': hashlib.sha256(text[primary.start:primary.end].encode('utf-8')).hexdigest(),
+        'n_spans': len(verdict.spans),
+        'start': primary.start,
+        'end': primary.end,
+    }
+    target = os.path.abspath(LOG_PATH)
+    os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
+    with open(target, 'a', encoding='utf-8') as f:
+        f.write(json.dumps(line) + '\n')
+    os.chmod(target, 0o600)
+
+
+def check(text):
+    found = _private_spans(text) + _secret_spans(text) + _client_spans(text) + _email_spans(text)
+    spans = _merge(found)
+    verdict = Verdict(blocked=bool(spans), spans=spans, categories=sorted({s.category for s in found}))
+    if verdict.blocked:
+        _log_block(text, verdict)
+    return verdict
+
+
+def attribution_line():
+    if not os.path.exists(ATTRIBUTION_INDEX):
+        return None
+    a = _load(ATTRIBUTION_INDEX)
+    return 'Source: %s (%s @ %s, licence %s)' % (a.get('url', ''), a.get('path', ''), a.get('commit', ''), a.get('licence', ''))
+
+
+def rewrite(text, verdict):
+    if not verdict.blocked:
+        return text
+    out = text
+    for s in sorted(verdict.spans, key=lambda x: x.start, reverse=True):
+        out = out[:s.start] + '[removed]' + out[s.end:]
+    parts = [out, 'Removed: %s.' % ', '.join(verdict.categories)]
+    attribution = attribution_line()
+    if attribution:
+        parts.append(attribution)
+    result = '\n'.join(parts)
+    if check(result).blocked:
+        return FALLBACK
+    return result
