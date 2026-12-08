@@ -754,3 +754,33 @@ class ChatRecordCallTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StreamLocalErrorEventTest(unittest.TestCase):
+    """2026-12-08 (the 600 s local-turn wait): an error event from the core's local-turn stream ends the turn with a named error,
+    never with an empty reply."""
+
+    def setUp(self):
+        self._stats_patch = mock.patch.object(chat_sessions.model_stats_client, "record_call")
+        self._stats_patch.start()
+        self.addCleanup(self._stats_patch.stop)
+
+    def test_error_event_raises_a_named_error(self):
+        events = [{"type": "error", "error": "single-flight lock for 'ollama-localhost-11434' timed out after 600s: held by another lane for the full wait"}]
+        with mock.patch.object(chat_sessions.local_tool_client, "stream_plan_with_tools", _fake_stream(events)):
+            with self.assertRaises(chat_sessions.local_tool_client.LocalToolClientError) as cm:
+                "".join(chat_sessions._stream_local(_session(), "hi"))
+        self.assertIn("local model turn failed", str(cm.exception))
+        self.assertIn("held by another lane", str(cm.exception))
+
+    def test_error_event_after_some_text_still_raises(self):
+        events = [{"type": "chunk", "text": "partial"}, {"type": "error", "error": "local model call failed (timed out)"}]
+        with mock.patch.object(chat_sessions.local_tool_client, "stream_plan_with_tools", _fake_stream(events)):
+            with self.assertRaises(chat_sessions.local_tool_client.LocalToolClientError):
+                "".join(chat_sessions._stream_local(_session(), "hi"))
+
+    def test_error_event_without_text_names_the_core(self):
+        with mock.patch.object(chat_sessions.local_tool_client, "stream_plan_with_tools", _fake_stream([{"type": "error"}])):
+            with self.assertRaises(chat_sessions.local_tool_client.LocalToolClientError) as cm:
+                "".join(chat_sessions._stream_local(_session(), "hi"))
+        self.assertIn("no error text from the core", str(cm.exception))

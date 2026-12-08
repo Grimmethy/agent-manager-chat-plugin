@@ -1168,6 +1168,12 @@ def _stream_local(session: dict, message: str, result_box: dict = None):
             yield {"type": "tool_end", "name": tool_name, "ok": ok, "summary": summary}
         elif event.get("type") == "final":
             result = event
+        elif event.get("type") == "error":
+            # The core's /api/internal/chat/local-turn reports a failed turn as one error event (a GPU lock it could not get in time, a
+            # model call that failed). Until 2026-12-08 this loop ignored it, the turn ended with no final and the caller stored the
+            # 'model ended this turn without writing an answer' notice -- an empty reply that hid the real cause (the 600 s local-turn
+            # wait). Raise it as a named error instead; stream_message's callers record it on the transcript like any other turn error.
+            raise local_tool_client.LocalToolClientError(f"local model turn failed: {event.get('error') or 'no error text from the core'}")
     model_stats_client.record_call(session["id"], ollama_client.MODEL(), int((time.time() - started) * 1000),
                                     stage="chat", result=result or {}, source="chat",
                                     instance_id="chat")
