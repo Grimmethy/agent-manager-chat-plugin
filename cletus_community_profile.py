@@ -50,3 +50,92 @@ def route_reply(reply_text, outreach_queue):
     item = {"text": reply_text, "sharing_filter": SHARING_FILTER}
     outreach_queue.append(item)
     return item
+
+
+class CletusCommunityProfile:
+    """FF-6: draft, filter, queue, release a reply to a member's thread question.
+
+    The workflow is:
+      1. handle_message(thread, message) is called when a message arrives in the clankers channel.
+      2. _draft_reply(thread, message) generates a reply using the local model (with Haiku overflow),
+         then runs the C1/C2 filter (outgoing_filter.check/rewrite). If the filter blocks the reply,
+         the blocked span is rewritten and the result is returned; if rewriting still blocks, None is
+         returned and the message is dropped.
+      3. _publish_reply(draft, thread) queues the draft with Outreach and releases it to Discord.
+
+    The Discord client is injected so tests can use a fake with discord.py's Client interface.
+    Nothing here runs on a timer.
+    """
+
+    def __init__(self, owner_id, outreach_poster, model_client=None):
+        self.owner_id = owner_id
+        self.outreach = outreach_poster
+        self.model_client = model_client
+
+    async def handle_message(self, thread, message):
+        """Entry point: draft a reply, filter it, queue it, and release it to Discord.
+
+        Args:
+            thread: a dict with "id", "name", "parent_id", "channel_id".
+            message: a dict with "id", "content", "author_id", "thread_id".
+
+        Returns the posted message id, or None if the filter blocked the reply.
+        """
+        draft = await self._draft_reply(thread, message)
+        if draft is None:
+            return None
+        return await self._publish_reply(draft, thread)
+
+    async def _generate_reply(self, thread, message):
+        """Generate a reply using the local model, with Haiku overflow.
+
+        Uses SHOP_VOICE as the system prompt. Returns the reply text.
+        """
+        if not self.model_client:
+            return f"I don't have a model configured yet. Ask the owner to set one up."
+        prompt = {
+            "system": SHOP_VOICE,
+            "user": message.get("content", ""),
+            "context": {
+                "thread_name": thread.get("name", ""),
+                "channel_id": thread.get("channel_id", ""),
+            },
+        }
+        try:
+            response = await self.model_client.generate(prompt, max_tokens=500)
+            return response.get("text", "")
+        except Exception:
+            try:
+                response = await self.model_client.generate(prompt, max_tokens=500, model="haiku")
+                return response.get("text", "")
+            except Exception:
+                return "I couldn't generate a reply right now. Try again later."
+
+    async def _draft_reply(self, thread, message):
+        """Draft a reply: generate, filter, return the draft dict or None if blocked.
+
+        The C1/C2 filter (outgoing_filter) blocks private code, secrets, client data and emails.
+        If the filter blocks the reply, the blocked spans are rewritten and the result is re-checked.
+        If rewriting still blocks, None is returned.
+        """
+        import outgoing_filter
+        reply_text = await self._generate_reply(thread, message)
+        verdict = outgoing_filter.check(reply_text)
+        if not verdict.blocked:
+            return {"text": reply_text, "thread_id": message.get("thread_id"), "author_id": self.owner_id}
+        rewritten = outgoing_filter.rewrite(reply_text, verdict)
+        if rewritten is None:
+            return None
+        final_verdict = outgoing_filter.check(rewritten)
+        if final_verdict.blocked:
+            return None
+        return {"text": rewritten, "thread_id": message.get("thread_id"), "author_id": self.owner_id}
+
+    async def _publish_reply(self, draft, thread):
+        """Queue the draft with Outreach and release it to Discord.
+
+        Returns the posted message id.
+        """
+        self.outreach.queue_reply(draft)
+        result = await self.outreach.release_reply(draft)
+        return result

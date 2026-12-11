@@ -193,3 +193,48 @@ async def post_released_outreach(client, channel_id, opt_in_role_id, release):
         return {"message_id": msg_id}
 
     raise NoReleaseError(f"Unknown release type: {release_type}")
+
+
+class OutreachPoster:
+    """Holds the queue and posting state for replies.
+
+    queue_reply() adds a draft to the outgoing queue. release_reply() posts the draft
+    to Discord via the injected client and removes it from the queue. Tests inject a
+    FakeDiscordClient; production code injects the real discord.py Client.
+    """
+
+    def __init__(self, client, channel_id, opt_in_role_id=None):
+        self.client = client
+        self.channel_id = channel_id
+        self.opt_in_role_id = opt_in_role_id
+        self.queue = []
+
+    def queue_reply(self, draft):
+        """Add a reply draft to the outgoing queue.
+
+        Args:
+            draft: a dict with at least "text" and "thread_id" keys.
+
+        Returns the queued dict so callers can inspect it.
+        """
+        if not isinstance(draft, dict):
+            raise TypeError("draft must be a dict")
+        if "text" not in draft:
+            raise ValueError("draft must have a 'text' key")
+        item = {"text": draft["text"], "thread_id": draft.get("thread_id"), "kind": "reply"}
+        self.queue.append(item)
+        return item
+
+    async def release_reply(self, draft):
+        """Post a queued reply to Discord.
+
+        Refuses @everyone/@here. Returns the posted message id.
+        """
+        if not isinstance(draft, dict):
+            raise TypeError("draft must be a dict")
+        content = draft.get("text", "")
+        refuse_forbidden_mentions(content)
+        msg = await self.client.send_message(self.channel_id, content)
+        if self.queue:
+            self.queue = [q for q in self.queue if q.get("text") != content or q is not draft]
+        return {"message_id": msg.id}

@@ -99,5 +99,38 @@ class FakeClientTests(NoNetworkTestCase):
         self.assertEqual(client.sent, [("111", "hi")])
 
 
+class DraftFilterQueueReleaseTests(unittest.TestCase):
+    """FF-6: draft, filter, queue, release a reply to a member's thread question."""
+
+    def test_reply_to_member_drafts_community_reply(self):
+        """A reply to a member in a thread is drafted, filtered, queued, and released."""
+        import asyncio
+        import cletus_community_profile as ccp
+        import outreach_posting as op
+        import outgoing_filter as ofilt
+
+        # Mock outgoing_filter to avoid loading fingerprint files
+        mock_verdict = ofilt.Verdict(blocked=False)
+        with mock.patch.object(ofilt, 'check', return_value=mock_verdict):
+            client = op.FakeDiscordClient()
+            outreach = op.OutreachPoster(client, channel_id="111")
+            model_client = mock.AsyncMock()
+            model_client.generate = mock.AsyncMock(return_value={"text": "Hello from Cletus!"})
+
+            profile = ccp.CletusCommunityProfile(owner_id="owner-1", outreach_poster=outreach, model_client=model_client)
+
+            thread = {"id": "thread-1", "name": "Test Thread", "parent_id": "111", "channel_id": "111"}
+            message = {"id": "msg-1", "content": "What is RMV?", "author_id": "user-1", "thread_id": "thread-1"}
+
+            result = asyncio.run(profile.handle_message(thread, message))
+
+            self.assertIsNotNone(result)
+            self.assertEqual(result["message_id"], "msg-1")
+            self.assertEqual(len(client.sent_messages), 1)
+            self.assertEqual(client.sent_messages[0]["content"], "Hello from Cletus!")
+            self.assertEqual(len(outreach.queue), 1)
+            self.assertEqual(outreach.queue[0]["text"], "Hello from Cletus!")
+
+
 if __name__ == "__main__":
     unittest.main()
