@@ -62,15 +62,33 @@ class CletusCommunityProfile:
          the blocked span is rewritten and the result is returned; if rewriting still blocks, None is
          returned and the message is dropped.
       3. _publish_reply(draft, thread) queues the draft with Outreach and releases it to Discord.
+      4. On each daily summary (FF-3), increment the daily-summary counter; when it reaches 7
+         since the last digest, emit a weekly_digest_requested event and reset the counter.
 
     The Discord client is injected so tests can use a fake with discord.py's Client interface.
     Nothing here runs on a timer.
     """
 
-    def __init__(self, owner_id, outreach_poster, model_client=None):
+    def __init__(self, owner_id, outreach_poster, model_client=None, weekly_digest_handler=None):
         self.owner_id = owner_id
         self.outreach = outreach_poster
         self.model_client = model_client
+        self.weekly_digest_handler = weekly_digest_handler
+        self._daily_summary_count = 0
+        self._last_digest_count = 0  # counter value when last digest was emitted
+
+    def on_daily_summary(self):
+        """Increment the daily summary counter and trigger a digest if it reaches 7.
+
+        Returns True if a digest was triggered, False otherwise.
+        """
+        self._daily_summary_count += 1
+        if self._daily_summary_count - self._last_digest_count >= 7:
+            self._last_digest_count = self._daily_summary_count
+            if self.weekly_digest_handler:
+                self.weekly_digest_handler()
+            return True
+        return False
 
     async def handle_message(self, thread, message):
         """Entry point: draft a reply, filter it, queue it, and release it to Discord.
