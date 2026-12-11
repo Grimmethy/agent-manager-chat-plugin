@@ -120,10 +120,26 @@ def start_in_background(client, token):
 def start_discord_gateway(secrets_path=None, on_allowed_event=None):
     '''Load config and start the single gateway connection. Raises RuntimeError with a clear message
     when config is missing or discord.py is not installed; the caller logs it and carries on.'''
+    import cletus_role_button as crb
+
     secrets = load_secrets(secrets_path)
     gateway = CletusGateway(ccp.CLANKERS_CHANNEL_ID, secrets['opt_in_role_id'], on_allowed_event)
     try:
         client = build_discord_client(gateway)
     except ImportError:
         raise RuntimeError('Discord gateway not started: discord.py is not installed.') from None
+
+    tracker = crb.EngagementTracker()
+    role_button = crb.RoleButton(client, ccp.CLANKERS_CHANNEL_ID, secrets['opt_in_role_id'],
+                                  engagement_tracker=tracker)
+    gateway._role_button = role_button
+    gateway._engagement_tracker = tracker
+
+    async def _on_ready():
+        try:
+            await role_button.post_message()
+        except Exception:
+            log.exception('Failed to post opt-in role button')
+
+    client._on_ready_hook = _on_ready
     return start_in_background(client, secrets['bot_token']), gateway
