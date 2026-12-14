@@ -32,7 +32,7 @@ class Channel:
         for message in reversed(self.earlier):  # Discord yields the newest first
             yield message
 
-    async def send(self, text):
+    async def send(self, text, **reply):
         self.sent.append(text)
         return types.SimpleNamespace(id=1)
 
@@ -40,6 +40,7 @@ class Channel:
 def now(channel, words='what did I say about terminals?'):
     message = said(30, OWNER, words)
     message.channel = channel
+    message.to_reference = lambda **k: 'ref'
     return message
 
 
@@ -72,6 +73,13 @@ class HistoryTests(unittest.TestCase):
         history = self.read(Channel(self.EARLIER))
         linked = ch.add_links('> I have\n\n> five terminals', history)
         self.assertEqual(linked.count('https://discord.test/c/1/1'), 1)
+
+    def test_a_stray_message_link_the_model_wrote_is_dropped_when_the_code_found_one(self):
+        history = self.read(Channel(self.EARLIER))
+        reply = '> I have five terminals\n\nhttps://discord.test/channels/1/2/999'
+        linked = ch.add_links(reply, history)
+        self.assertNotIn('/999', linked)
+        self.assertIn('https://discord.test/c/1/1', linked)
 
     def test_words_that_are_not_in_the_history_get_no_link(self):
         history = self.read(Channel(self.EARLIER))

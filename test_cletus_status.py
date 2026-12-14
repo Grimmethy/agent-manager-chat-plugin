@@ -73,11 +73,11 @@ class StatusTests(unittest.TestCase):
             for earlier in ():
                 yield earlier
 
-        async def send(text):
+        async def send(text, **reply):
             sent.append(text)
             return types.SimpleNamespace(id=1)
 
-        message = types.SimpleNamespace(id=1, content='what is running?', author=types.SimpleNamespace(id=222, bot=False),
+        message = types.SimpleNamespace(id=1, to_reference=lambda **k: 'ref', content='what is running?', author=types.SimpleNamespace(id=222, bot=False),
                                         channel=types.SimpleNamespace(id=1, name='c', send=send, history=history))
         verdict = types.SimpleNamespace(blocked=False)
         with mock.patch.object(of, 'check', return_value=verdict) as check:

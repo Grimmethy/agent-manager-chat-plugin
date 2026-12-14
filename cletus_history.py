@@ -14,6 +14,8 @@ ENDING = ('END OF CHAT HISTORY. If the owner asks about something said earlier, 
 
 _HEADER = re.compile(r'^\[\d{4}-\d\d-\d\d \d\d:\d\d UTC\] .*\((https?://[^\s()]+)\):$', re.M)
 
+_MESSAGE_LINK = re.compile(r'https?://[^\s]+/channels/\d+/\d+/\d+')
+
 
 def _plain(text):
     return ' '.join(text.lower().split())
@@ -36,7 +38,8 @@ def add_links(reply, history):
                 break
         quote.clear()
 
-    for line in reply.split('\n'):
+    lines = reply.split('\n')
+    for line in lines:
         if line.lstrip().startswith('>'):
             quote.append(line.strip())
         elif quote:
@@ -44,6 +47,10 @@ def add_links(reply, history):
         out.append(line)
     if quote:
         close()
+    added = [line for line in out if line in {link for link, _ in messages} and line not in lines]
+    if added:
+        # The code found the quote's link, so a message link the model wrote itself on its own line is stray.
+        out = [line for line in out if line in added or not _MESSAGE_LINK.fullmatch(line.strip())]
     return '\n'.join(out)
 
 
