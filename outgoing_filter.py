@@ -8,12 +8,13 @@ import hashlib
 import json
 import os
 import re
+import sqlite3
 from dataclasses import dataclass, field
 
 import tool_log
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FINGERPRINT_INDEX = os.path.join(HERE, 'outgoing_fingerprints.json')
+FINGERPRINT_INDEX = os.path.join(HERE, 'outgoing_fingerprints.sqlite')
 DENYLIST_PATH = os.path.join(HERE, 'outgoing_denylist.json')
 LOG_PATH = os.path.join(HERE, 'outgoing_filter.log.jsonl')
 ATTRIBUTION_INDEX = os.path.join(HERE, 'outgoing_attribution.json')
@@ -23,6 +24,9 @@ _WORD = re.compile(r'\S+')
 _AKIA = re.compile(r'AKIA[0-9A-Z]{16}')
 _GHP = re.compile(r'ghp_[A-Za-z0-9]{36}')
 _PEM = re.compile(r'-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)', re.S)
+# Keys recognisable by their own shape, with no "key=" in front of them.
+_PREFIXED_KEY = re.compile(r'\b(?:sk-[A-Za-z0-9_-]{20,}|sk_live_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{40,}|AIza[0-9A-Za-z_-]{35}'
+                           r'|xox[abprs]-[A-Za-z0-9-]{10,}|[MNO][A-Za-z0-9_-]{23,27}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,})')
 _EMAIL = re.compile(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}')
 
 _cache = {}
@@ -77,7 +81,31 @@ def _terms():
     return [t for t in terms if isinstance(t, str) and t.strip()]
 
 
+def index_key(digest):
+    '''The part of a window's sha256 the on-disk index stores.'''
+    # 96 bits: a false match between a few million stored windows is not a practical possibility.
+    return bytes.fromhex(digest)[:12]
+
+
+def _indexed_spans(text):
+    '''Look the windows of `text` up in the on-disk index (build_outgoing_fingerprints.py). Missing or empty: unavailable.'''
+    try:
+        db = sqlite3.connect('file:%s?mode=ro' % FINGERPRINT_INDEX, uri=True)
+        try:
+            window = db.execute('SELECT window FROM meta').fetchone()[0]
+            if db.execute('SELECT 1 FROM h LIMIT 1').fetchone() is None:
+                raise ValueError('empty')
+            return [Span(s, e, 'private_code') for digest, s, e in window_hashes(text, window)
+                    if db.execute('SELECT 1 FROM h WHERE k = ?', (index_key(digest),)).fetchone()]
+        finally:
+            db.close()
+    except (sqlite3.Error, ValueError, TypeError) as e:
+        raise RuntimeError('fingerprint index unavailable: ' + FINGERPRINT_INDEX) from e
+
+
 def _private_spans(text):
+    if FINGERPRINT_INDEX.endswith('.sqlite'):
+        return _indexed_spans(text)
     window, known = _fingerprints()
     return [Span(s, e, 'private_code') for digest, s, e in window_hashes(text, window) if digest in known]
 
@@ -87,7 +115,7 @@ def _secret_spans(text):
     if tool_log._scrub(text) != text:
         for pattern in (tool_log._SECRET_INLINE, tool_log._BEARER):
             spans += [Span(m.start(), m.end(), 'secret') for m in pattern.finditer(text)]
-    for pattern in (_AKIA, _GHP, _PEM):
+    for pattern in (_AKIA, _GHP, _PEM, _PREFIXED_KEY):
         spans += [Span(m.start(), m.end(), 'secret') for m in pattern.finditer(text)]
     return spans
 

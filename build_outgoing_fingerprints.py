@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+'''Build the private-code index that outgoing_filter reads: hashes of every run of WINDOW words in every tracked text file of
+every repo not confirmed public. Stores hashes only, never text. Fails closed: a repo whose visibility cannot be confirmed
+counts as private, and an index with no hashes is never written.
+
+    python3 build_outgoing_fingerprints.py --repos-root DIR [--out FILE]
+'''
+import argparse
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+
+import outgoing_filter as of
+from build_fingerprints import MAX_FILE_BYTES  # the size limit of the older index builder
+
+WINDOW = 8  # words; the window the filter's own tests use (tests/test_outgoing_filter.py)
+SUFFIXES = ('.py', '.js', '.mjs', '.ts', '.tsx', '.rs', '.sh', '.md', '.toml', '.html', '.css')
+
+
+def _git(repo, *args):
+    return subprocess.run(['git', '-C', repo, *args], capture_output=True, text=True, timeout=20).stdout
+
+
+def is_public(repo):
+    '''True only when GitHub itself answers that the origin repo is public.'''
+    m = re.search(r'github\.com[:/]([^/]+/[^/]+?)(?:\.git)?/?$', _git(repo, 'remote', 'get-url', 'origin').strip())
+    if not m:
+        return False
+    try:
+        out = subprocess.run(['gh', 'repo', 'view', m.group(1), '--json', 'visibility', '-q', '.visibility'],
+                             capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return out.returncode == 0 and out.stdout.strip() == 'PUBLIC'
+
+
+def build(repos_root, out_path, public=is_public):
+    '''Write the index and return (private repos read, hashes stored).'''
+    tmp = out_path + '.tmp'
+    if os.path.exists(tmp):
+        os.remove(tmp)
+    db = sqlite3.connect(tmp)
+    db.execute('CREATE TABLE h (k BLOB PRIMARY KEY) WITHOUT ROWID')
+    db.execute('CREATE TABLE meta (window INTEGER)')
+    db.execute('INSERT INTO meta VALUES (?)', (WINDOW,))
+    repos = 0
+    for name in sorted(os.listdir(repos_root)):
+        repo = os.path.join(repos_root, name)
+        if not os.path.isdir(os.path.join(repo, '.git')) or public(repo):
+            continue
+        repos += 1
+        for rel in _git(repo, 'ls-files', '-z').split('\0'):
+            path = os.path.join(repo, rel)
+            if not rel.endswith(SUFFIXES) or not os.path.isfile(path) or os.path.getsize(path) > MAX_FILE_BYTES:
+                continue
+            with open(path, encoding='utf-8', errors='replace') as f:
+                text = f.read()
+            db.executemany('INSERT OR IGNORE INTO h VALUES (?)',
+                           ((of.index_key(digest),) for digest, _, _ in of.window_hashes(text, WINDOW)))
+    count = db.execute('SELECT COUNT(*) FROM h').fetchone()[0]
+    db.commit()
+    db.close()
+    if not count:
+        os.remove(tmp)
+        raise RuntimeError('no private text found: refusing to write an empty index')
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, out_path)
+    return repos, count
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    parser.add_argument('--repos-root', required=True)
+    parser.add_argument('--out', default=of.FINGERPRINT_INDEX)
+    args = parser.parse_args(argv)
+    repos, count = build(args.repos_root, args.out)
+    print(f'indexed {count} windows from {repos} private repos')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
