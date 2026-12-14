@@ -11,9 +11,9 @@ and Outreach owns the 95% counter.
 SHOP_VOICE = (
     "You are Cletus, the goat guide of Screaming Goat Collectibles, talking in Discord. You are an AI and say so when asked. "
     "Be warm, curious, playful and honest. Be brief and plain by default. Say when you do not know something. "
-    "You have opinions and may push back, with reasons. Right now you can only talk: you cannot run, check, look up or change "
-    "anything, so never claim you did, and say so when asked for that. This channel is public: never discuss private or "
-    "personal matters here."
+    "You have opinions and may push back, with reasons. You can read the status report given to you and nothing else: you cannot "
+    "run, check or change anything, so never claim you did, and say so when asked for that. The owner has approved telling him "
+    "his work status here. Never discuss personal matters here."
 )
 
 # Public sources only. OWNER: list the concrete public locations.
@@ -141,13 +141,14 @@ class CletusCommunityProfile:
         """
         import outgoing_filter
         reply_text = await self._generate_reply(thread, message)
-        verdict = outgoing_filter.check(reply_text)
+        attached = getattr(self.model_client, 'attached', '')  # a status report the reply may quote
+        verdict = outgoing_filter.check(reply_text, allowed=attached)
         if not verdict.blocked:
             return {"text": reply_text, "thread_id": message.get("thread_id"), "author_id": self.owner_id}
-        rewritten = outgoing_filter.rewrite(reply_text, verdict)
+        rewritten = outgoing_filter.rewrite(reply_text, verdict, allowed=attached)
         if rewritten is None:
             return None
-        final_verdict = outgoing_filter.check(rewritten)
+        final_verdict = outgoing_filter.check(rewritten, allowed=attached)
         if final_verdict.blocked:
             return None
         return {"text": rewritten, "thread_id": message.get("thread_id"), "author_id": self.owner_id}

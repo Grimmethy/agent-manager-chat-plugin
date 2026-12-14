@@ -1,0 +1,107 @@
+'''Tests for Cletus's read-only status report. Run with: python -m unittest test_cletus_status'''
+import asyncio
+import datetime
+import json
+import os
+import tempfile
+import types
+import unittest
+from unittest import mock
+
+import cletus_reply as cr
+import cletus_status as cs
+import outgoing_filter as of
+
+ANSWERS = {
+    '/api/instances': [{'instanceId': 'w1', 'currentTaskId': 'fix-the-thing', 'currentPass': 'review', 'projectLabel': 'alpha'},
+                       {'instanceId': 'w2', 'currentTaskId': None},
+                       {'instanceId': 'w3', 'currentTaskId': 'old', 'stale': True}],
+    '/api/owner-holds': {'rows': [{'mode': 'on', 'project': 'alpha', 'question': 'Older question?', 'ageS': 900},
+                                  {'mode': 'on', 'project': 'beta', 'question': 'Newer question?', 'ageS': 5},
+                                  {'mode': 'off', 'project': 'beta', 'question': 'Not held?', 'ageS': 1}]},
+}
+
+
+class StatusTests(unittest.TestCase):
+    def test_busy_lanes_and_waiting_items_are_named(self):
+        head, lines = cs.busy_lanes(ANSWERS.get)
+        self.assertEqual((head, lines), ('Busy lanes: 1', ['w1 (review, alpha): fix-the-thing']))
+        head, lines = cs.waiting_on_owner(ANSWERS.get)
+        self.assertEqual(lines, ['beta: Newer question?', 'alpha: Older question?'])
+
+    def test_a_long_list_says_how_many_more(self):
+        rows = [{'mode': 'on', 'project': 'p', 'question': str(n), 'ageS': n} for n in range(cs.LIST_LINES + 3)]
+        head, lines = cs.waiting_on_owner(lambda path: {'rows': rows})
+        self.assertIn(str(len(rows)), head)
+        self.assertEqual(lines[-1], 'and 3 more')
+
+    def test_only_todays_merges_are_counted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            done = os.path.join(tmp, 'queue', 'done')
+            os.makedirs(done)
+            now = datetime.datetime.now().astimezone()
+            for name, when in (('today', now), ('earlier', now - datetime.timedelta(days=2))):
+                with open(os.path.join(done, name + '.json'), 'w') as f:
+                    json.dump({'title': name + ' work', 'mergedAt': when.isoformat()}, f)
+            projects = os.path.join(tmp, 'projects.json')
+            with open(projects, 'w') as f:
+                json.dump([{'label': 'alpha', 'pipelineDir': tmp}], f)
+            self.assertEqual(cs.merged_today(projects), ('Merged today: 1 (newest first)', ['alpha: today work']))
+
+    def test_an_unreachable_part_says_so_and_the_others_still_report(self):
+        def down():
+            raise OSError('connection refused')
+        with self.assertLogs('cletus_status', level='ERROR'):
+            text = cs.report((('Busy lanes', down), ('Waiting on the owner', lambda: cs.waiting_on_owner(ANSWERS.get))))
+        self.assertIn('Busy lanes: ' + cs.UNSEEN, text)
+        self.assertIn('Newer question?', text)
+
+    def test_the_tool_only_reads(self):
+        with open(cs.__file__) as f:
+            source = f.read()
+        for word in ("method=", "data=", "'w'", "'a'", 'os.remove', 'os.replace', 'subprocess'):
+            self.assertNotIn(word, source)
+
+    def test_the_report_reaches_the_model_and_the_reply_may_quote_it(self):
+        prompts, sent = [], []
+
+        def generate(prompt, num_predict=0):
+            prompts.append(prompt)
+            return {'response': 'One lane is busy.'}
+
+        async def send(text):
+            sent.append(text)
+            return types.SimpleNamespace(id=1)
+
+        message = types.SimpleNamespace(id=1, content='what is running?', author=types.SimpleNamespace(id=222, bot=False),
+                                        channel=types.SimpleNamespace(id=1, name='c', send=send))
+        verdict = types.SimpleNamespace(blocked=False)
+        with mock.patch.object(of, 'check', return_value=verdict) as check:
+            asyncio.run(cr.make_handler('222', generate, lambda: 'Busy lanes: 1').reply(message))
+        self.assertIn('Busy lanes: 1', prompts[0])
+        self.assertEqual(sent, ['One lane is busy.'])
+        self.assertEqual(check.call_args.kwargs, {'allowed': 'Busy lanes: 1'})
+
+
+class QuotingTests(unittest.TestCase):
+    TITLE = 'Make the hidden margin table load before any offer is shown to sellers'
+
+    def check(self, text, allowed):
+        everything_private = lambda t: [of.Span(0, len(t), 'private_code')]
+        with mock.patch.object(of, '_private_spans', everything_private), mock.patch.object(of, '_client_spans', lambda t: []), \
+                mock.patch.object(of, '_log_block'):
+            return of.check(text, allowed=allowed)
+
+    def test_private_text_quoted_from_the_report_passes(self):
+        self.assertFalse(self.check(self.TITLE, 'Merged today: 1\n- alpha: ' + self.TITLE).blocked)
+
+    def test_private_text_from_anywhere_else_is_still_blocked(self):
+        self.assertTrue(self.check(self.TITLE, 'Busy lanes: 0').blocked)
+
+    def test_a_secret_or_email_in_the_report_is_still_blocked(self):
+        for text in ('write to someone@example.com', 'use sk-ant-' + 'A' * 30):
+            self.assertTrue(self.check(text, text).blocked)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -48,7 +48,7 @@ class ReplyTests(unittest.TestCase):
         cdc.set_status('connected')
 
     def run_reply(self, msg, generate):
-        asyncio.run(cr.make_handler(OWNER, generate).reply(msg))
+        asyncio.run(cr.make_handler(OWNER, generate, lambda: 'Busy lanes: 0').reply(msg))
 
     def test_owner_message_gets_one_reply_in_that_channel(self):
         channel, generate = Channel(), model()
@@ -107,7 +107,7 @@ class ReplyTests(unittest.TestCase):
         channel = Channel()
 
         async def run():
-            handler = cr.make_handler(OWNER, model())
+            handler = cr.make_handler(OWNER, model(), lambda: 'Busy lanes: 0')
             handler('message', message(channel))
             handler('reaction', None)
             await asyncio.gather(*[t for t in asyncio.all_tasks() if t is not asyncio.current_task()])
