@@ -1,0 +1,108 @@
+'''Cletus answers the owner in Discord (awake FF-2).
+
+An owner message in his channel or its threads gets one answer from the local model, in the same place, through the Community
+profile (shop voice, sharing filter C1/C2). Everyone else, and every bot, gets no reply. He can only talk here: no tools.
+The model is reached through the plugin's ollama_client, which labels each call with the arbiter class.
+'''
+import asyncio
+import logging
+
+import cletus_community_profile as ccp
+import cletus_discord_config as cdc
+import ollama_client
+import outgoing_filter
+
+log = logging.getLogger('cletus_reply')
+
+MESSAGE_LIMIT = 2000  # Discord's maximum length for one message
+BLOCKED_NOTICE = 'I had an answer, but it did not pass my privacy check, so I did not send it.'
+UNAVAILABLE_NOTICE = 'My privacy check is not available, so I cannot answer yet.'
+
+
+class _LocalModel:
+    '''The model_client the Community profile expects. Local only: its second-chance cloud model is refused.'''
+
+    def __init__(self, generate):
+        self._generate = generate
+
+    # A raise here does not reach the handler. The existing caller, CletusCommunityProfile._generate_reply, does:
+    #     try: response = await self.model_client.generate(prompt, max_tokens=500)
+    #     except Exception:
+    #         try: response = await self.model_client.generate(prompt, max_tokens=500, model="haiku")   # refused below
+    #         except Exception: return "I couldn't generate a reply right now. Try again later."
+    # so a failed or empty model call is said in the channel.
+
+    async def generate(self, prompt, max_tokens=500, model=None):
+        if model:
+            raise RuntimeError('Discord replies stay on the local model')
+        text = f"{prompt['system']}\n\nThe owner says: {prompt['user']}\n\nCletus:"
+        try:
+            answer = await asyncio.to_thread(self._generate, text, num_predict=max_tokens)
+        except Exception:
+            log.exception('Cletus model call failed')
+            raise
+        reply = (answer.get('response') or '').strip()
+        if not reply:
+            log.error('Cletus model call returned no text')
+            raise RuntimeError('empty reply')
+        return {'text': reply}
+
+
+class _ChannelPoster:
+    '''The outreach_poster the Community profile expects: releases the filtered draft into the channel it came from.'''
+
+    def __init__(self, channel):
+        self.channel = channel
+
+    def queue_reply(self, draft):
+        pass
+
+    async def release_reply(self, draft):
+        sent = None
+        text = draft['text']
+        for start in range(0, len(text), MESSAGE_LIMIT):
+            sent = await self.channel.send(text[start:start + MESSAGE_LIMIT])
+        return getattr(sent, 'id', True)
+
+
+def make_handler(owner_id, generate=ollama_client.generate):
+    '''Return the gateway's on_allowed_event. Its .reply coroutine answers one message.'''
+    async def reply(message):
+        content = (message.content or '').strip()
+        if message.author.bot or str(message.author.id) != str(owner_id) or not content:
+            return
+        channel = message.channel
+        profile = ccp.CletusCommunityProfile(owner_id, _ChannelPoster(channel), _LocalModel(generate))
+        thread = {'id': str(channel.id), 'name': getattr(channel, 'name', ''),
+                  'parent_id': getattr(channel, 'parent_id', None), 'channel_id': str(channel.id)}
+        try:
+            try:
+                outgoing_filter.check('ready')
+            except RuntimeError as exc:
+                # A fixed sentence with no model text in it, so it needs no check.
+                cdc.set_status('error', 'the privacy check is unavailable')
+                log.error('Cletus privacy check unavailable: %s', exc)
+                await channel.send(UNAVAILABLE_NOTICE)
+                return
+            sent = await profile.handle_message(thread, {'id': str(message.id), 'content': content,
+                                                         'author_id': str(owner_id), 'thread_id': str(channel.id)})
+            if sent is None:
+                await channel.send(BLOCKED_NOTICE)
+        except Exception as exc:
+            cdc.set_status('error', f'a reply could not be sent ({type(exc).__name__})')
+            log.exception('Cletus reply could not be sent')
+            return
+        if cdc.get_status()['state'] == 'error':
+            cdc.set_status('connected')
+
+    tasks = set()
+
+    def on_event(kind, message):
+        if kind != 'message':
+            return
+        task = asyncio.get_running_loop().create_task(reply(message))
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
+
+    on_event.reply = reply
+    return on_event
