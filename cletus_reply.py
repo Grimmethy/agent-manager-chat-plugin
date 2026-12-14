@@ -11,6 +11,7 @@ import cletus_community_profile as ccp
 import cletus_discord_config as cdc
 import cletus_history
 import cletus_status
+import cletus_voice
 import ollama_client
 import outgoing_filter
 
@@ -18,6 +19,8 @@ log = logging.getLogger('cletus_reply')
 
 MESSAGE_LIMIT = 2000  # Discord's maximum length for one message
 BLOCKED_NOTICE = 'I had an answer, but it did not pass my privacy check, so I did not send it.'
+NOTED = '(Noted in my voice file.)'
+NOT_NOTED = '(I could not save that to my voice file.)'
 UNAVAILABLE_NOTICE = 'My privacy check is not available, so I cannot answer yet.'
 NO_HISTORY_NOTE = "(I couldn't read the earlier messages.)"
 
@@ -25,7 +28,8 @@ NO_HISTORY_NOTE = "(I couldn't read the earlier messages.)"
 class _LocalModel:
     '''The model_client the Community profile expects. Local only: its second-chance cloud model is refused.'''
 
-    def __init__(self, generate, status, history=''):
+    def __init__(self, generate, status, history='', voice_file=''):
+        self._voice_file = voice_file
         self._generate = generate
         self._status = status
         self._history = history
@@ -42,9 +46,13 @@ class _LocalModel:
         if model:
             raise RuntimeError('Discord replies stay on the local model')
         report = await asyncio.to_thread(self._status)
+        voice, missing = cletus_voice.load(self._voice_file)  # read on every reply, so an edit counts at once
+        if missing:
+            await asyncio.to_thread(cletus_voice.file_gap, self._voice_file)
+        system = f'{voice}\n\n{ccp.RULES}\n\n{cletus_voice.INSTRUCTION}'
         earlier = f'\n\n{cletus_history.HEADING}\n\n{self._history}\n\n{cletus_history.ENDING}' if self._history else ''
         self.attached = f'{report}\n{self._history}'
-        text = (f"{prompt['system']}\n\nStatus report, read just now (use it only when the owner asks about the work):\n"
+        text = (f"{system}\n\nStatus report, read just now (use it only when the owner asks about the work):\n"
                 f"{report}{earlier}\n\nThe owner now says: {prompt['user']}\n\nCletus:")
         try:
             answer = await asyncio.to_thread(self._generate, text, num_predict=max_tokens)
@@ -55,7 +63,17 @@ class _LocalModel:
         if not reply:
             log.error('Cletus model call returned no text')
             raise RuntimeError('empty reply')
-        return {'text': cletus_history.add_links(reply, self._history)}
+        reply, note = cletus_voice.split_note(reply)
+        reply = cletus_history.add_links(reply, self._history)
+        # Only the owner's messages get this far, so only the owner can add to the file.
+        if note:
+            try:
+                cletus_voice.add_note(self._voice_file, note)
+                reply = f'{reply}\n\n{NOTED}'.strip()
+            except OSError:
+                log.exception('Cletus could not write his voice file')
+                reply = f'{reply}\n\n{NOT_NOTED}'.strip()
+        return {'text': reply}
 
 
 async def _answer(message, text):
@@ -84,7 +102,7 @@ class _ChannelPoster:
         return getattr(sent, 'id', True)
 
 
-def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status.report, history_chars=None):
+def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status.report, history_chars=None, voice_file=''):
     '''Return the gateway's on_allowed_event. Its .reply coroutine answers one message.'''
     async def reply(message):
         content = (message.content or '').strip()
@@ -98,7 +116,7 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
         except Exception:
             log.exception('Cletus could not read the earlier messages')
             note = NO_HISTORY_NOTE
-        profile = ccp.CletusCommunityProfile(owner_id, _ChannelPoster(message, note), _LocalModel(generate, status, history))
+        profile = ccp.CletusCommunityProfile(owner_id, _ChannelPoster(message, note), _LocalModel(generate, status, history, voice_file))
         thread = {'id': str(channel.id), 'name': getattr(channel, 'name', ''),
                   'parent_id': getattr(channel, 'parent_id', None), 'channel_id': str(channel.id)}
         try:

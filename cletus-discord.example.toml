@@ -5,5 +5,5 @@ owner_user_id = ""       # the only account that may command him (required)
 token_file = ""          # a KEY=value file holding the bot token (required)
 token_key = "DISCORD_BOT_TOKEN"
 opt_in_role_id = ""      # optional: without it no opt-in role button is posted
-voice_file = ""          # optional
+voice_file = ""          # optional: his voice file; unset, voice.md beside this config
 history_chars = ""       # optional: how much of the earlier conversation he reads; unset, what fits the model
