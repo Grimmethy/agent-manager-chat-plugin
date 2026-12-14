@@ -1,4 +1,5 @@
 '''Tests for Cletus's read-only status report. Run with: python -m unittest test_cletus_status'''
+import cletus_voice
 import asyncio
 import datetime
 import json
@@ -20,6 +21,13 @@ ANSWERS = {
                                   {'mode': 'on', 'project': 'beta', 'question': 'Newer question?', 'ageS': 5},
                                   {'mode': 'off', 'project': 'beta', 'question': 'Not held?', 'ageS': 1}]},
 }
+
+
+def setUpModule():
+    # These tests must not read this machine's voice file or file a task about it.
+    for patch in (mock.patch.object(cletus_voice, 'load', lambda path='': (cletus_voice.DEFAULT_VOICE, False)),):
+        patch.start()
+        unittest.addModuleCleanup(patch.stop)
 
 
 class StatusTests(unittest.TestCase):

@@ -1,4 +1,5 @@
 '''Tests for what Cletus reads of the earlier conversation. Run with: python -m unittest test_cletus_history'''
+import cletus_voice
 import asyncio
 import datetime
 import types
@@ -16,6 +17,13 @@ def said(n, author, words):
     return types.SimpleNamespace(id=n, content=words, jump_url=f'https://discord.test/c/1/{n}',
                                  created_at=datetime.datetime(2026, 12, 14, 10, n),
                                  author=types.SimpleNamespace(id=author, display_name='Pat', bot=author == ME))
+
+
+def setUpModule():
+    # These tests must not read this machine's voice file or file a task about it.
+    for patch in (mock.patch.object(cletus_voice, 'load', lambda path='': (cletus_voice.DEFAULT_VOICE, False)),):
+        patch.start()
+        unittest.addModuleCleanup(patch.stop)
 
 
 class Channel:

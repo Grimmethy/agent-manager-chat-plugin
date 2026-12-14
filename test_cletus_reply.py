@@ -1,4 +1,5 @@
 '''Tests for Cletus's Discord replies. Run with: python -m unittest test_cletus_reply'''
+import cletus_voice
 import asyncio
 import types
 import unittest
@@ -9,6 +10,13 @@ import cletus_reply as cr
 import outgoing_filter
 
 OWNER = '222'
+
+
+def setUpModule():
+    # These tests must not read this machine's voice file or file a task about it.
+    for patch in (mock.patch.object(cletus_voice, 'load', lambda path='': (cletus_voice.DEFAULT_VOICE, False)),):
+        patch.start()
+        unittest.addModuleCleanup(patch.stop)
 
 
 class Channel:
