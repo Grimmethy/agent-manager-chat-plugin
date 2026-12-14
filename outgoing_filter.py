@@ -160,8 +160,16 @@ def _log_block(text, verdict):
     os.chmod(target, 0o600)
 
 
-def check(text):
-    found = _private_spans(text) + _secret_spans(text) + _client_spans(text) + _email_spans(text)
+def _plain(text):
+    return ' '.join(text.lower().split())
+
+
+def check(text, allowed=''):
+    '''`allowed` is text the caller may repeat (Cletus's status report): a private-code match quoted from it is let
+    through. Secrets, client data and email addresses are never let through.'''
+    quotable = _plain(allowed) if isinstance(allowed, str) else ''
+    private = [s for s in _private_spans(text) if _plain(text[s.start:s.end]) not in quotable]
+    found = private + _secret_spans(text) + _client_spans(text) + _email_spans(text)
     spans = _merge(found)
     verdict = Verdict(blocked=bool(spans), spans=spans, categories=sorted({s.category for s in found}))
     if verdict.blocked:
@@ -176,7 +184,7 @@ def attribution_line():
     return 'Source: %s (%s @ %s, licence %s)' % (a.get('url', ''), a.get('path', ''), a.get('commit', ''), a.get('licence', ''))
 
 
-def rewrite(text, verdict):
+def rewrite(text, verdict, allowed=''):
     if not verdict.blocked:
         return text
     out = text
@@ -187,6 +195,6 @@ def rewrite(text, verdict):
     if attribution:
         parts.append(attribution)
     result = '\n'.join(parts)
-    if check(result).blocked:
+    if check(result, allowed).blocked:
         return FALLBACK
     return result

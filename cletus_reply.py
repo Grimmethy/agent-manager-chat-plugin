@@ -1,7 +1,7 @@
 '''Cletus answers the owner in Discord (awake FF-2).
 
 An owner message in his channel or its threads gets one answer from the local model, in the same place, through the Community
-profile (shop voice, sharing filter C1/C2). Everyone else, and every bot, gets no reply. He can only talk here: no tools.
+profile (shop voice, sharing filter C1/C2). Everyone else, and every bot, gets no reply. He can read a status report (cletus_status) and talk; he cannot run or change anything.
 The model is reached through the plugin's ollama_client, which labels each call with the arbiter class.
 '''
 import asyncio
@@ -9,6 +9,7 @@ import logging
 
 import cletus_community_profile as ccp
 import cletus_discord_config as cdc
+import cletus_status
 import ollama_client
 import outgoing_filter
 
@@ -22,8 +23,10 @@ UNAVAILABLE_NOTICE = 'My privacy check is not available, so I cannot answer yet.
 class _LocalModel:
     '''The model_client the Community profile expects. Local only: its second-chance cloud model is refused.'''
 
-    def __init__(self, generate):
+    def __init__(self, generate, status):
         self._generate = generate
+        self._status = status
+        self.attached = ''  # the status report given to the model; the filter lets a reply quote it
 
     # A raise here does not reach the handler. The existing caller, CletusCommunityProfile._generate_reply, does:
     #     try: response = await self.model_client.generate(prompt, max_tokens=500)
@@ -35,7 +38,9 @@ class _LocalModel:
     async def generate(self, prompt, max_tokens=500, model=None):
         if model:
             raise RuntimeError('Discord replies stay on the local model')
-        text = f"{prompt['system']}\n\nThe owner says: {prompt['user']}\n\nCletus:"
+        self.attached = await asyncio.to_thread(self._status)
+        text = (f"{prompt['system']}\n\nStatus report, read just now (use it only when the owner asks about the work; "
+                f"it is all you can see):\n{self.attached}\n\nThe owner says: {prompt['user']}\n\nCletus:")
         try:
             answer = await asyncio.to_thread(self._generate, text, num_predict=max_tokens)
         except Exception:
@@ -65,14 +70,14 @@ class _ChannelPoster:
         return getattr(sent, 'id', True)
 
 
-def make_handler(owner_id, generate=ollama_client.generate):
+def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status.report):
     '''Return the gateway's on_allowed_event. Its .reply coroutine answers one message.'''
     async def reply(message):
         content = (message.content or '').strip()
         if message.author.bot or str(message.author.id) != str(owner_id) or not content:
             return
         channel = message.channel
-        profile = ccp.CletusCommunityProfile(owner_id, _ChannelPoster(channel), _LocalModel(generate))
+        profile = ccp.CletusCommunityProfile(owner_id, _ChannelPoster(channel), _LocalModel(generate, status))
         thread = {'id': str(channel.id), 'name': getattr(channel, 'name', ''),
                   'parent_id': getattr(channel, 'parent_id', None), 'channel_id': str(channel.id)}
         try:
