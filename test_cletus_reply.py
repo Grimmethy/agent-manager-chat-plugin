@@ -19,6 +19,10 @@ class Channel:
         self.sent = []
         self.fail = fail
 
+    async def history(self, limit=None, before=None):
+        for earlier in ():
+            yield earlier
+
     async def send(self, text):
         if self.fail:
             raise ConnectionError('send refused')

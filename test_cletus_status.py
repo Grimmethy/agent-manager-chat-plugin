@@ -69,18 +69,22 @@ class StatusTests(unittest.TestCase):
             prompts.append(prompt)
             return {'response': 'One lane is busy.'}
 
+        async def history(limit=None, before=None):
+            for earlier in ():
+                yield earlier
+
         async def send(text):
             sent.append(text)
             return types.SimpleNamespace(id=1)
 
         message = types.SimpleNamespace(id=1, content='what is running?', author=types.SimpleNamespace(id=222, bot=False),
-                                        channel=types.SimpleNamespace(id=1, name='c', send=send))
+                                        channel=types.SimpleNamespace(id=1, name='c', send=send, history=history))
         verdict = types.SimpleNamespace(blocked=False)
         with mock.patch.object(of, 'check', return_value=verdict) as check:
             asyncio.run(cr.make_handler('222', generate, lambda: 'Busy lanes: 1').reply(message))
         self.assertIn('Busy lanes: 1', prompts[0])
         self.assertEqual(sent, ['One lane is busy.'])
-        self.assertEqual(check.call_args.kwargs, {'allowed': 'Busy lanes: 1'})
+        self.assertEqual(check.call_args.kwargs, {'allowed': 'Busy lanes: 1\n'})
 
 
 class QuotingTests(unittest.TestCase):
