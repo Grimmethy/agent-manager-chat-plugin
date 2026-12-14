@@ -23,7 +23,7 @@ class Channel:
         for earlier in ():
             yield earlier
 
-    async def send(self, text):
+    async def send(self, text, **reply):
         if self.fail:
             raise ConnectionError('send refused')
         self.sent.append(text)
@@ -31,7 +31,7 @@ class Channel:
 
 
 def message(channel, author=OWNER, text='hello there', bot=False):
-    return types.SimpleNamespace(id=1, content=text, channel=channel, author=types.SimpleNamespace(id=int(author), bot=bot))
+    return types.SimpleNamespace(id=1, content=text, channel=channel, to_reference=lambda **k: 'ref', author=types.SimpleNamespace(id=int(author), bot=bot))
 
 
 def model(text='Baa. Hello!'):
@@ -60,6 +60,17 @@ class ReplyTests(unittest.TestCase):
         self.assertEqual(channel.sent, ['Baa. Hello!'])
         self.assertIn('what are you?', generate.calls[0])
         self.assertIn('Cletus', generate.calls[0])
+
+    def test_the_answer_is_a_discord_reply_that_notifies_the_asker_once(self):
+        channel = Channel()
+        sends = []
+
+        async def send(text, **reply):
+            sends.append(reply)
+            return types.SimpleNamespace(id=len(sends))
+        channel.send = send
+        self.run_reply(message(channel), model('a' * 2500))
+        self.assertEqual(sends, [{'reference': 'ref', 'mention_author': True}, {}])
 
     def test_member_bot_and_empty_messages_get_nothing(self):
         for msg_args in ({'author': '333'}, {'bot': True}, {'text': '   '}):

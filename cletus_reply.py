@@ -58,11 +58,17 @@ class _LocalModel:
         return {'text': cletus_history.add_links(reply, self._history)}
 
 
+async def _answer(message, text):
+    '''Post `text` as a Discord reply to `message`, which pings its author and nobody else (the client allows no other
+    mention). A message deleted meanwhile still gets the text, just not as a reply.'''
+    return await message.channel.send(text, reference=message.to_reference(fail_if_not_exists=False), mention_author=True)
+
+
 class _ChannelPoster:
     '''The outreach_poster the Community profile expects: releases the filtered draft into the channel it came from.'''
 
-    def __init__(self, channel, note=''):
-        self.channel = channel
+    def __init__(self, message, note=''):
+        self.message = message
         self.note = note
 
     def queue_reply(self, draft):
@@ -72,7 +78,9 @@ class _ChannelPoster:
         sent = None
         text = draft['text'] + (f'\n\n{self.note}' if self.note else '')
         for start in range(0, len(text), MESSAGE_LIMIT):
-            sent = await self.channel.send(text[start:start + MESSAGE_LIMIT])
+            part = text[start:start + MESSAGE_LIMIT]
+            # One ping: the first part is the reply, the rest follow it.
+            sent = await (self.message.channel.send(part) if start else _answer(self.message, part))
         return getattr(sent, 'id', True)
 
 
@@ -90,7 +98,7 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
         except Exception:
             log.exception('Cletus could not read the earlier messages')
             note = NO_HISTORY_NOTE
-        profile = ccp.CletusCommunityProfile(owner_id, _ChannelPoster(channel, note), _LocalModel(generate, status, history))
+        profile = ccp.CletusCommunityProfile(owner_id, _ChannelPoster(message, note), _LocalModel(generate, status, history))
         thread = {'id': str(channel.id), 'name': getattr(channel, 'name', ''),
                   'parent_id': getattr(channel, 'parent_id', None), 'channel_id': str(channel.id)}
         try:
@@ -100,12 +108,12 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
                 # A fixed sentence with no model text in it, so it needs no check.
                 cdc.set_status('error', 'the privacy check is unavailable')
                 log.error('Cletus privacy check unavailable: %s', exc)
-                await channel.send(UNAVAILABLE_NOTICE)
+                await _answer(message, UNAVAILABLE_NOTICE)
                 return
             sent = await profile.handle_message(thread, {'id': str(message.id), 'content': content,
                                                          'author_id': str(owner_id), 'thread_id': str(channel.id)})
             if sent is None:
-                await channel.send(BLOCKED_NOTICE)
+                await _answer(message, BLOCKED_NOTICE)
         except Exception as exc:
             cdc.set_status('error', f'a reply could not be sent ({type(exc).__name__})')
             log.exception('Cletus reply could not be sent')
