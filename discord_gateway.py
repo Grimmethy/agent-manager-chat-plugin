@@ -12,6 +12,7 @@ import threading
 
 import cletus_community_profile as ccp
 import cletus_discord_config as cdc
+import cletus_reply
 
 log = logging.getLogger('discord_gateway')
 
@@ -90,7 +91,8 @@ def build_discord_client(gateway):
         async def on_resumed(self):
             gateway.on_resumed()
 
-    return CletusClient(intents=intents)
+    # No reply may ping anyone, whatever the model writes.
+    return CletusClient(intents=intents, allowed_mentions=discord.AllowedMentions.none())
 
 
 def describe_failure(exc):
@@ -124,7 +126,8 @@ def start_discord_gateway(config_path=None, on_allowed_event=None):
         cdc.set_status('off', str(exc))
         raise RuntimeError(f'Discord gateway not started: {exc}') from None
 
-    gateway = CletusGateway(config['channel_id'], config['opt_in_role_id'], on_allowed_event)
+    handler = on_allowed_event or cletus_reply.make_handler(config['owner_user_id'])
+    gateway = CletusGateway(config['channel_id'], config['opt_in_role_id'], handler)
     gateway.owner_user_id = config['owner_user_id']
     ccp.PLACE['channel_id'] = config['channel_id']
     try:

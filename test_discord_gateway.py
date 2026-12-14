@@ -99,6 +99,7 @@ class ConnectionTests(unittest.TestCase):
             self.assertEqual(ccp.PLACE['channel_id'], CHANNEL)
         self.assertEqual(fake.started_with, self.TOKEN)
         self.assertEqual(gateway.owner_user_id, '222')
+        self.assertEqual(gateway.on_allowed_event.__name__, 'on_event')
 
     def test_rejected_token_shows_in_status_and_never_in_a_log_line(self):
         token = self.TOKEN
