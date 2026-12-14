@@ -1,0 +1,72 @@
+'''This machine's Discord settings for Cletus, and the connection status the plugin page shows.
+
+The settings live outside the repo (default ~/.config/cletus-discord/config.toml, or CLETUS_DISCORD_CONFIG); see
+cletus-discord.example.toml. The bot token is read from a KEY=value file named by token_file, so a token another tool
+already saved can be reused. No error message or status ever contains the token.
+'''
+import datetime
+import os
+import threading
+import tomllib
+
+CONFIG_PATH = '~/.config/cletus-discord/config.toml'
+DEFAULT_TOKEN_KEY = 'DISCORD_BOT_TOKEN'
+REQUIRED = ('channel_id', 'owner_user_id', 'token_file')
+
+_lock = threading.Lock()
+_status = {'state': 'off', 'detail': 'not started', 'since': None}
+
+
+class ConfigError(RuntimeError):
+    '''A setting is missing or unusable. The message names it.'''
+
+
+def set_status(state, detail=''):
+    '''state is one of off, connecting, connected, disconnected, error.'''
+    with _lock:
+        _status.update(state=state, detail=detail, since=datetime.datetime.now(datetime.timezone.utc).isoformat())
+
+
+def get_status():
+    with _lock:
+        return dict(_status)
+
+
+def _read_token(path, key):
+    try:
+        with open(path, encoding='utf-8') as f:
+            lines = f.read().splitlines()
+    except (OSError, UnicodeDecodeError):
+        raise ConfigError(f'token_file cannot be read: {path}') from None
+    for line in lines:
+        name, sep, value = line.strip().partition('=')
+        if sep and name.strip() == key:
+            value = value.strip().strip('"\'')
+            if value:
+                return value
+    raise ConfigError(f'token_file has no {key} value: {path}')
+
+
+def load(path=None):
+    '''Return channel_id, owner_user_id, token, opt_in_role_id and voice_file. Raises ConfigError naming what is wrong.'''
+    p = os.path.expanduser(path or os.environ.get('CLETUS_DISCORD_CONFIG') or CONFIG_PATH)
+    if not os.path.isfile(p):
+        raise ConfigError(f'config file is missing: {p}')
+    try:
+        with open(p, 'rb') as f:
+            section = tomllib.load(f).get('discord', {})
+    except (OSError, tomllib.TOMLDecodeError, UnicodeDecodeError):
+        raise ConfigError(f'config file is not valid TOML: {p}') from None
+    if not isinstance(section, dict):
+        raise ConfigError(f'config file has no [discord] table: {p}')
+    missing = [name for name in REQUIRED if not str(section.get(name) or '').strip()]
+    if missing:
+        raise ConfigError(f"missing from [discord] in {p}: {', '.join(missing)}")
+    ids = {}
+    for name in ('channel_id', 'owner_user_id', 'opt_in_role_id'):
+        value = str(section.get(name) or '').strip()
+        if value and not value.isdigit():
+            raise ConfigError(f'{name} in {p} must be the numeric Discord id')
+        ids[name] = value
+    token = _read_token(os.path.expanduser(str(section['token_file'])), str(section.get('token_key') or DEFAULT_TOKEN_KEY))
+    return {**ids, 'token': token, 'voice_file': os.path.expanduser(str(section.get('voice_file') or ''))}

@@ -7,6 +7,7 @@ import unittest
 from unittest import mock
 
 import cletus_community_profile as ccp
+import cletus_discord_config as cdc
 import discord_gateway as dg
 
 CHANNEL = '111'
@@ -45,28 +46,75 @@ class FakeDiscordClient:
         self.started_with = token
 
 
-class SecretsTests(NoNetworkTestCase):
-    def test_missing_secrets_file_raises_clear_message(self):
-        with tempfile.TemporaryDirectory() as d:
-            with self.assertRaisesRegex(RuntimeError, 'is missing'):
-                dg.load_secrets(os.path.join(d, 'secrets.toml'))
+class ConfigTests(NoNetworkTestCase):
+    TOKEN = 'tok-' + 'abc123'
 
-    def test_present_secrets_return_discord_table(self):
-        with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, 'secrets.toml')
-            with open(path, 'w', encoding='utf-8') as f:
-                f.write('discord = { bot_token = "t", opt_in_role_id = "9" }')
-            section = dg.load_secrets(path)
-            self.assertEqual(section['bot_token'], 't')
-            self.assertEqual(section['opt_in_role_id'], '9')
+    def write(self, d, **values):
+        token_file = os.path.join(d, 'token.env')
+        with open(token_file, 'w', encoding='utf-8') as f:
+            f.write(f'OTHER=1\nDISCORD_BOT_TOKEN="{self.TOKEN}"\n')
+        settings = {'channel_id': CHANNEL, 'owner_user_id': '222', 'token_file': token_file, **values}
+        path = os.path.join(d, 'config.toml')
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write('[discord]\n' + ''.join(f'{k} = "{v}"\n' for k, v in settings.items()))
+        return path
 
-    def test_missing_token_raises_without_echoing_values(self):
+    def test_full_config_is_read(self):
         with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, 'secrets.toml')
-            with open(path, 'w', encoding='utf-8') as f:
-                f.write('discord = { opt_in_role_id = "9" }')
-            with self.assertRaisesRegex(RuntimeError, 'bot_token'):
-                dg.load_secrets(path)
+            config = cdc.load(self.write(d))
+        self.assertEqual((config['channel_id'], config['owner_user_id'], config['token']), (CHANNEL, '222', self.TOKEN))
+        self.assertEqual(config['opt_in_role_id'], '')
+
+    def test_each_missing_value_is_named_in_error_and_status(self):
+        for name in ('channel_id', 'owner_user_id', 'token_file'):
+            with tempfile.TemporaryDirectory() as d:
+                path = self.write(d, **{name: ''})
+                with self.assertRaisesRegex(RuntimeError, name):
+                    dg.start_discord_gateway(path)
+            self.assertEqual(cdc.get_status()['state'], 'off')
+            self.assertIn(name, cdc.get_status()['detail'])
+
+    def test_missing_file_and_non_numeric_id_and_missing_token_key(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaisesRegex(cdc.ConfigError, 'is missing'):
+                cdc.load(os.path.join(d, 'nope.toml'))
+            with self.assertRaisesRegex(cdc.ConfigError, 'numeric'):
+                cdc.load(self.write(d, owner_user_id='someone'))
+            with self.assertRaisesRegex(cdc.ConfigError, 'NO_SUCH_KEY'):
+                cdc.load(self.write(d, token_key='NO_SUCH_KEY'))
+
+
+class ConnectionTests(unittest.TestCase):
+    '''These run an event loop, which needs a local socket pair, so the no-network guard does not apply. The client is fake.'''
+
+    TOKEN = ConfigTests.TOKEN
+    write = ConfigTests.write
+
+    def test_gateway_starts_with_the_configured_channel_and_fake_client(self):
+        fake = FakeDiscordClient()
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(dg, 'build_discord_client', return_value=fake), \
+                mock.patch.dict(ccp.PLACE):
+            thread, gateway = dg.start_discord_gateway(self.write(d))
+            thread.join(timeout=5)
+            self.assertEqual(ccp.PLACE['channel_id'], CHANNEL)
+        self.assertEqual(fake.started_with, self.TOKEN)
+        self.assertEqual(gateway.owner_user_id, '222')
+
+    def test_rejected_token_shows_in_status_and_never_in_a_log_line(self):
+        token = self.TOKEN
+
+        class LoginFailure(Exception):
+            pass
+
+        class Rejecting(FakeDiscordClient):
+            async def start(self, given):
+                raise LoginFailure(f'bad token {token}')
+
+        with self.assertLogs('discord_gateway', level='ERROR') as logs:
+            dg.start_in_background(Rejecting(), token).join(timeout=5)
+        self.assertNotIn(token, '\n'.join(logs.output))
+        self.assertEqual(cdc.get_status()['detail'], 'Discord rejected the token')
+        self.assertNotIn(token, str(cdc.get_status()))
 
 
 class PlaceholderTests(NoNetworkTestCase):

@@ -1,0 +1,8 @@
+# Copy to ~/.config/cletus-discord/config.toml and fill in. Turn on Developer Mode in Discord to copy ids.
+[discord]
+channel_id = ""          # the channel Cletus lives in (required)
+owner_user_id = ""       # the only account that may command him (required)
+token_file = ""          # a KEY=value file holding the bot token (required)
+token_key = "DISCORD_BOT_TOKEN"
+opt_in_role_id = ""      # optional: without it no opt-in role button is posted
+voice_file = ""          # optional

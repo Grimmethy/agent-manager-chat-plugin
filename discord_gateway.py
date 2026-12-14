@@ -8,37 +8,17 @@ and counted (cletus_community_profile.in_place is the allowlist check).
 '''
 import asyncio
 import logging
-import os
 import threading
-import tomllib
 
 import cletus_community_profile as ccp
+import cletus_discord_config as cdc
 
 log = logging.getLogger('discord_gateway')
 
-SECRETS_PATH = '~/.config/sgc-discord/secrets.toml'
 PLACEHOLDER_CHANNEL_ID = 'OWNER_SET_CHANNEL_ID'
 # Least intents: guild events, guild messages, guild reactions, and message content
 # (needed to read replies; the owner enables it in the developer portal).
 REQUIRED_INTENTS = ('guilds', 'guild_messages', 'guild_reactions', 'message_content')
-
-
-def load_secrets(path=None):
-    '''Return the [discord] table of secrets.toml. Raises RuntimeError with a clear message when
-    the file or a required key is missing. The token value never appears in any message.'''
-    p = os.path.expanduser(path or SECRETS_PATH)
-    if not os.path.isfile(p):
-        raise RuntimeError(f'Discord gateway not started: {p} is missing. Create it with a [discord] table holding bot_token and opt_in_role_id.')
-    try:
-        with open(p, 'rb') as f:
-            data = tomllib.load(f)
-    except tomllib.TOMLDecodeError:
-        raise RuntimeError(f'Discord gateway not started: {p} is not valid TOML.') from None
-    section = data.get('discord', {})
-    for key in ('bot_token', 'opt_in_role_id'):
-        if not section.get(key):
-            raise RuntimeError(f'Discord gateway not started: {p} has no [discord] {key}.')
-    return section
 
 
 def refuse_placeholder(channel_id):
@@ -77,9 +57,11 @@ class CletusGateway:
             await member.remove_roles(role)
 
     def on_disconnect(self):
+        cdc.set_status('disconnected', 'reconnecting')
         log.warning('Discord gateway disconnected; discord.py will reconnect')
 
     def on_resumed(self):
+        cdc.set_status('connected')
         log.info('Discord gateway resumed after a drop')
 
 
@@ -92,6 +74,12 @@ def build_discord_client(gateway):
         setattr(intents, name, True)
 
     class CletusClient(discord.Client):
+        async def on_ready(self):
+            cdc.set_status('connected')
+            hook = getattr(self, '_on_ready_hook', None)
+            if hook is not None:
+                await hook()
+
         async def on_message(self, message):
             channel = message.channel
             gateway.handle_event('message', channel.id, getattr(channel, 'parent_id', None), message)
@@ -105,33 +93,56 @@ def build_discord_client(gateway):
     return CletusClient(intents=intents)
 
 
+def describe_failure(exc):
+    '''A status line for a connection that stopped. Built from the exception type, never from its text.'''
+    name = type(exc).__name__
+    known = {'LoginFailure': 'Discord rejected the token',
+             'PrivilegedIntentsRequired': 'Message Content Intent is off in the Discord developer portal'}
+    return known.get(name, f'connection stopped ({name})')
+
+
 def start_in_background(client, token):
     '''Run client.start(token) on its own event loop in a daemon thread. Called once, at app startup.'''
     def _run():
         try:
             asyncio.run(client.start(token))
-        except Exception:
-            log.exception('Discord gateway stopped with an error')
+        except Exception as exc:
+            cdc.set_status('error', describe_failure(exc))
+            log.error('Discord gateway stopped with an error: %s: %s', type(exc).__name__, str(exc).replace(token, '***'))
+    cdc.set_status('connecting')
     thread = threading.Thread(target=_run, name='discord-gateway', daemon=True)
     thread.start()
     return thread
 
 
-def start_discord_gateway(secrets_path=None, on_allowed_event=None):
-    '''Load config and start the single gateway connection. Raises RuntimeError with a clear message
-    when config is missing or discord.py is not installed; the caller logs it and carries on.'''
-    import cletus_role_button as crb
+def start_discord_gateway(config_path=None, on_allowed_event=None):
+    '''Load this machine's settings and start the single gateway connection. Raises RuntimeError with a clear message
+    when a setting is missing or discord.py is not installed; the caller logs it and carries on.'''
+    try:
+        config = cdc.load(config_path)
+    except cdc.ConfigError as exc:
+        cdc.set_status('off', str(exc))
+        raise RuntimeError(f'Discord gateway not started: {exc}') from None
 
-    secrets = load_secrets(secrets_path)
-    gateway = CletusGateway(ccp.CLANKERS_CHANNEL_ID, secrets['opt_in_role_id'], on_allowed_event)
+    gateway = CletusGateway(config['channel_id'], config['opt_in_role_id'], on_allowed_event)
+    gateway.owner_user_id = config['owner_user_id']
+    ccp.PLACE['channel_id'] = config['channel_id']
     try:
         client = build_discord_client(gateway)
     except ImportError:
+        cdc.set_status('off', 'discord.py is not installed')
         raise RuntimeError('Discord gateway not started: discord.py is not installed.') from None
 
+    if config['opt_in_role_id']:
+        _attach_role_button(client, gateway, config)
+    return start_in_background(client, config['token']), gateway
+
+
+def _attach_role_button(client, gateway, config):
+    import cletus_role_button as crb
+
     tracker = crb.EngagementTracker()
-    role_button = crb.RoleButton(client, ccp.CLANKERS_CHANNEL_ID, secrets['opt_in_role_id'],
-                                  engagement_tracker=tracker)
+    role_button = crb.RoleButton(client, config['channel_id'], config['opt_in_role_id'], engagement_tracker=tracker)
     gateway._role_button = role_button
     gateway._engagement_tracker = tracker
 
@@ -142,4 +153,3 @@ def start_discord_gateway(secrets_path=None, on_allowed_event=None):
             log.exception('Failed to post opt-in role button')
 
     client._on_ready_hook = _on_ready
-    return start_in_background(client, secrets['bot_token']), gateway
