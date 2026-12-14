@@ -16,6 +16,7 @@ import time
 
 from flask import Blueprint, Response, jsonify, request, stream_with_context
 
+import cletus_discord_config
 import cletus_gateway as gw
 
 cletus_bp = Blueprint("cletus-bp", __name__)
@@ -60,6 +61,12 @@ def _stream(ticket, data):
             yield _sse({"type": "error", "code": "napping"})
     finally:
         ticket.release()
+
+
+@cletus_bp.route("/api/cletus/discord/status", methods=["GET"])
+def discord_status():
+    """Whether Cletus is connected to Discord, and if not, why. Never carries the token."""
+    return jsonify(cletus_discord_config.get_status())
 
 
 @cletus_bp.route("/api/cletus/ask", methods=["POST"])
