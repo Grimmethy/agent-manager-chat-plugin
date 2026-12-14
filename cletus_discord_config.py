@@ -48,7 +48,7 @@ def _read_token(path, key):
 
 
 def load(path=None):
-    '''Return channel_id, owner_user_id, token, opt_in_role_id and voice_file. Raises ConfigError naming what is wrong.'''
+    '''Return channel_id, owner_user_id, token, opt_in_role_id, voice_file and history_chars. Raises ConfigError naming what is wrong.'''
     p = os.path.expanduser(path or os.environ.get('CLETUS_DISCORD_CONFIG') or CONFIG_PATH)
     if not os.path.isfile(p):
         raise ConfigError(f'config file is missing: {p}')
@@ -68,5 +68,9 @@ def load(path=None):
         if value and not value.isdigit():
             raise ConfigError(f'{name} in {p} must be the numeric Discord id')
         ids[name] = value
+    history = str(section.get('history_chars') or '').strip()
+    if history and not history.isdigit():
+        raise ConfigError(f'history_chars in {p} must be a whole number of characters')
     token = _read_token(os.path.expanduser(str(section['token_file'])), str(section.get('token_key') or DEFAULT_TOKEN_KEY))
-    return {**ids, 'token': token, 'voice_file': os.path.expanduser(str(section.get('voice_file') or ''))}
+    return {**ids, 'token': token, 'voice_file': os.path.expanduser(str(section.get('voice_file') or '')),
+            'history_chars': int(history) if history else None}

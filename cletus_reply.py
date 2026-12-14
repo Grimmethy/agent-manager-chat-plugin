@@ -1,7 +1,7 @@
 '''Cletus answers the owner in Discord (awake FF-2).
 
 An owner message in his channel or its threads gets one answer from the local model, in the same place, through the Community
-profile (shop voice, sharing filter C1/C2). Everyone else, and every bot, gets no reply. He can read a status report (cletus_status) and talk; he cannot run or change anything.
+profile (shop voice, sharing filter C1/C2). Everyone else, and every bot, gets no reply. He can read a status report (cletus_status) and the earlier messages (cletus_history), and talk; he cannot run or change anything.
 The model is reached through the plugin's ollama_client, which labels each call with the arbiter class.
 '''
 import asyncio
@@ -9,6 +9,7 @@ import logging
 
 import cletus_community_profile as ccp
 import cletus_discord_config as cdc
+import cletus_history
 import cletus_status
 import ollama_client
 import outgoing_filter
@@ -18,15 +19,17 @@ log = logging.getLogger('cletus_reply')
 MESSAGE_LIMIT = 2000  # Discord's maximum length for one message
 BLOCKED_NOTICE = 'I had an answer, but it did not pass my privacy check, so I did not send it.'
 UNAVAILABLE_NOTICE = 'My privacy check is not available, so I cannot answer yet.'
+NO_HISTORY_NOTE = "(I couldn't read the earlier messages.)"
 
 
 class _LocalModel:
     '''The model_client the Community profile expects. Local only: its second-chance cloud model is refused.'''
 
-    def __init__(self, generate, status):
+    def __init__(self, generate, status, history=''):
         self._generate = generate
         self._status = status
-        self.attached = ''  # the status report given to the model; the filter lets a reply quote it
+        self._history = history
+        self.attached = ''  # the status report and earlier messages given to the model; the filter lets a reply quote them
 
     # A raise here does not reach the handler. The existing caller, CletusCommunityProfile._generate_reply, does:
     #     try: response = await self.model_client.generate(prompt, max_tokens=500)
@@ -38,9 +41,11 @@ class _LocalModel:
     async def generate(self, prompt, max_tokens=500, model=None):
         if model:
             raise RuntimeError('Discord replies stay on the local model')
-        self.attached = await asyncio.to_thread(self._status)
-        text = (f"{prompt['system']}\n\nStatus report, read just now (use it only when the owner asks about the work; "
-                f"it is all you can see):\n{self.attached}\n\nThe owner says: {prompt['user']}\n\nCletus:")
+        report = await asyncio.to_thread(self._status)
+        earlier = f'\n\n{cletus_history.HEADING}\n\n{self._history}' if self._history else ''
+        self.attached = f'{report}\n{self._history}'
+        text = (f"{prompt['system']}\n\nStatus report, read just now (use it only when the owner asks about the work):\n"
+                f"{report}{earlier}\n\nThe owner now says: {prompt['user']}\n\nCletus:")
         try:
             answer = await asyncio.to_thread(self._generate, text, num_predict=max_tokens)
         except Exception:
@@ -56,28 +61,36 @@ class _LocalModel:
 class _ChannelPoster:
     '''The outreach_poster the Community profile expects: releases the filtered draft into the channel it came from.'''
 
-    def __init__(self, channel):
+    def __init__(self, channel, note=''):
         self.channel = channel
+        self.note = note
 
     def queue_reply(self, draft):
         pass
 
     async def release_reply(self, draft):
         sent = None
-        text = draft['text']
+        text = draft['text'] + (f'\n\n{self.note}' if self.note else '')
         for start in range(0, len(text), MESSAGE_LIMIT):
             sent = await self.channel.send(text[start:start + MESSAGE_LIMIT])
         return getattr(sent, 'id', True)
 
 
-def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status.report):
+def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status.report, history_chars=None):
     '''Return the gateway's on_allowed_event. Its .reply coroutine answers one message.'''
     async def reply(message):
         content = (message.content or '').strip()
         if message.author.bot or str(message.author.id) != str(owner_id) or not content:
             return
         channel = message.channel
-        profile = ccp.CletusCommunityProfile(owner_id, _ChannelPoster(channel), _LocalModel(generate, status))
+        history, note = '', ''
+        try:
+            # Unset: as many characters as the model's context has tokens, which leaves most of the context free.
+            history = await cletus_history.read(message, owner_id, history_chars or ollama_client.pinned_num_ctx())
+        except Exception:
+            log.exception('Cletus could not read the earlier messages')
+            note = NO_HISTORY_NOTE
+        profile = ccp.CletusCommunityProfile(owner_id, _ChannelPoster(channel, note), _LocalModel(generate, status, history))
         thread = {'id': str(channel.id), 'name': getattr(channel, 'name', ''),
                   'parent_id': getattr(channel, 'parent_id', None), 'channel_id': str(channel.id)}
         try:
