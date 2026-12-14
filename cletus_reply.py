@@ -42,7 +42,7 @@ class _LocalModel:
         if model:
             raise RuntimeError('Discord replies stay on the local model')
         report = await asyncio.to_thread(self._status)
-        earlier = f'\n\n{cletus_history.HEADING}\n\n{self._history}' if self._history else ''
+        earlier = f'\n\n{cletus_history.HEADING}\n\n{self._history}\n\n{cletus_history.ENDING}' if self._history else ''
         self.attached = f'{report}\n{self._history}'
         text = (f"{prompt['system']}\n\nStatus report, read just now (use it only when the owner asks about the work):\n"
                 f"{report}{earlier}\n\nThe owner now says: {prompt['user']}\n\nCletus:")
@@ -55,7 +55,7 @@ class _LocalModel:
         if not reply:
             log.error('Cletus model call returned no text')
             raise RuntimeError('empty reply')
-        return {'text': reply}
+        return {'text': cletus_history.add_links(reply, self._history)}
 
 
 class _ChannelPoster:
