@@ -41,6 +41,11 @@ def busy_lanes(get=_get):
     return f'Busy lanes: {len(lines)}', _listed(lines)
 
 
+def lane_free(get=_get):
+    # True when at least one non-stale worker has no current task. Read failures raise.
+    return any(not i.get('stale') and not i.get('currentTaskId') for i in get('/api/instances'))
+
+
 def waiting_on_owner(get=_get):
     rows = [r for r in get('/api/owner-holds')['rows'] if r.get('mode') == 'on']
     rows.sort(key=lambda r: r.get('ageS') or 0)
