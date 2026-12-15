@@ -54,6 +54,25 @@ def resolve_member(client, server, query):
     return (matches[0], None) if matches else (None, 'not_found')
 
 
+async def handle_ping_one_member(client, channel, owner, query):
+    '''Ping exactly one member the owner named. Never @everyone, @here or a role.'''
+    import discord  # local import: this module must import without discord.py (see discord_gateway.py)
+    server = channel.guild
+    member, error = resolve_member(client, server, query)
+    if error is not None:
+        log.info('handle_ping_one_member: result=%s', error)
+        await channel.send(
+            f"{owner.mention} I could not pick one member for that. Who do you mean?",
+            allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=[owner]),
+        )
+        return
+    log.info('handle_ping_one_member: result=found')
+    await channel.send(
+        f"Pinging {member.mention}",
+        allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=[member]),
+    )
+
+
 class _LocalModel:
     '''The model_client the Community profile expects. Local only: its second-chance cloud model is refused.'''
 
