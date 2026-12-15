@@ -1,5 +1,6 @@
 '''Tests for the list Cletus passes to his handler. Run with: python -m unittest test_cletus_requests'''
 import asyncio
+import datetime
 import json
 import os
 import subprocess
@@ -10,6 +11,7 @@ import types
 import unittest
 from unittest import mock
 
+import cletus_history
 import cletus_reply as cr
 import cletus_requests as rq
 import cletus_status as cs
@@ -114,6 +116,37 @@ class ListTests(Base):
         head, lines = cs.handler_list()
         self.assertEqual(head, 'Waiting on your handler: 1 (newest first)')
         self.assertIn('two', lines[0])
+
+
+class HistoryTests(Base):
+    def read(self):
+        me = types.SimpleNamespace(id=999, display_name='Cletus')
+
+        def said(number, text):
+            return types.SimpleNamespace(id=number, content=text, author=me, jump_url=f'https://discord.com/channels/1/2/{number}',
+                                         created_at=datetime.datetime(2026, 12, 14))
+
+        class Past(Channel):
+            guild = types.SimpleNamespace(me=me)
+
+            async def history(self, limit=None, before=None):
+                for earlier in (said(50, 'I fixed it'), said(51, 'It is merged.')):
+                    yield earlier
+        msg = message('and?')
+        msg.channel = Past()
+        return asyncio.run(cletus_history.read(msg, OWNER, 10000))
+
+    def test_the_history_marks_the_messages_the_handler_wrote(self):
+        with open(os.path.join(self.state, 'log.jsonl'), 'w') as f:
+            f.write(json.dumps({'message': '1', 'posted': '51', 'by': 'handler'}) + '\n')
+        text = self.read()
+        self.assertIn('you (Cletus), checked result from your handler (https://discord.com/channels/1/2/51):\nIt is merged.', text)
+        self.assertIn('you (Cletus) (https://discord.com/channels/1/2/50):\nI fixed it', text)
+
+    def test_an_unreadable_log_leaves_the_lines_as_claims(self):
+        os.mkdir(os.path.join(self.state, 'log.jsonl'))
+        with self.assertLogs('cletus_history', 'ERROR'):
+            self.assertNotIn('checked result', self.read())
 
 
 if __name__ == '__main__':
