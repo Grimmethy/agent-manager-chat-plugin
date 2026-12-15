@@ -149,5 +149,43 @@ class HistoryTests(Base):
             self.assertNotIn('checked result', self.read())
 
 
+class OrderTests(Base):
+    def write_rows(self, name, rows):
+        with open(os.path.join(self.state, name), 'w', encoding='utf-8') as f:
+            for row in rows:
+                f.write(json.dumps(row) + '\n')
+
+    @staticmethod
+    def req(rid, asker):
+        return {'id': rid, 'asker': asker, 'asker_id': 'u', 'channel_id': 'c', 'words': 'w', 'at': 't'}
+
+    def test_tier_order_keeps_file_order_within_tier(self):
+        self.write_rows('requests.jsonl', [self.req('1', 'owner'), self.req('2', 'member'),
+                                           self.req('3', 'background'), self.req('4', 'owner')])
+        self.assertEqual([r['id'] for r in rq.open_requests()], ['1', '4', '2', '3'])
+
+    def test_closed_request_is_excluded_from_order(self):
+        self.write_rows('requests.jsonl', [self.req('1', 'owner'), self.req('2', 'member')])
+        self.write_rows('log.jsonl', [{'message': '1', 'outcome': 'done'}])
+        self.assertEqual([r['id'] for r in rq.open_requests()], ['2'])
+
+    def test_ahead_count_counts_records_sorted_before(self):
+        self.write_rows('requests.jsonl', [self.req('1', 'owner'), self.req('2', 'member'),
+                                           self.req('3', 'background')])
+        self.assertEqual(rq.ahead_count({'id': '1'}), 0)
+        self.assertEqual(rq.ahead_count({'id': '2'}), 1)
+        self.assertEqual(rq.ahead_count({'id': '3'}), 2)
+
+    def test_ahead_count_is_none_when_not_open(self):
+        self.write_rows('requests.jsonl', [self.req('1', 'owner')])
+        self.write_rows('log.jsonl', [{'message': '1', 'outcome': 'done'}])
+        self.assertIsNone(rq.ahead_count({'id': '1'}))
+        self.assertIsNone(rq.ahead_count({'id': 'nope'}))
+
+    def test_unknown_asker_sorts_last(self):
+        self.write_rows('requests.jsonl', [self.req('1', 'stranger'), self.req('2', 'member')])
+        self.assertEqual([r['id'] for r in rq.open_requests()], ['2', '1'])
+
+
 if __name__ == '__main__':
     unittest.main()
