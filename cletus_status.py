@@ -4,6 +4,7 @@ report() returns a short plain text: which lanes are busy and on what, what is w
 It only reads: two GETs on the core dashboard and the finished-task records of each project's pipeline. A part that cannot
 be read says so in the text, so Cletus says he cannot see it instead of guessing.
 '''
+import collections
 import datetime
 import json
 import logging
@@ -19,6 +20,7 @@ log = logging.getLogger('cletus_status')
 # Lines listed per part, so the report stays about one Discord message long; the rest are counted, never dropped silently.
 LIST_LINES = 10
 UNSEEN = 'cannot be read right now'
+BUILT = 'What we built today (work merged into the system)'
 
 
 def _get(path):
@@ -70,10 +72,15 @@ def merged_today(projects_file=None, now=None):
                     merged.append((when, f"{project.get('label')}: {record.get('title')}"))
             except (OSError, ValueError, TypeError, AttributeError):
                 unreadable += 1
-    lines = _listed([line for _, line in sorted(merged, reverse=True)])
+    newest = [line for _, line in sorted(merged, reverse=True)]
+    lines = _listed(newest)
+    if newest:
+        # Only the newest titles are listed, so the counts are what lets him sum up the whole day.
+        counts = collections.Counter(line.split(': ', 1)[0] for line in newest).most_common()
+        lines.insert(0, 'By project: ' + ', '.join(f'{name} {count}' for name, count in counts))
     if unreadable:
         lines.append(f'{unreadable} task records could not be read')
-    return f'Merged today: {len(merged)} (newest first)', lines
+    return f'{BUILT}: {len(merged)} (newest first)', lines
 
 
 def handler_list(read=cletus_requests.open_requests):
@@ -86,7 +93,7 @@ def report(parts=None):
     '''The whole report. Each part fails on its own.'''
     out = []
     for name, part in parts or (('Busy lanes', busy_lanes), ('Waiting on the owner', waiting_on_owner),
-                               ('Waiting on your handler', handler_list), ('Merged today', merged_today)):
+                               ('Waiting on your handler', handler_list), (BUILT, merged_today)):
         try:
             head, lines = part()
         except Exception:
