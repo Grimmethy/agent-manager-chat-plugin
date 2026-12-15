@@ -1,0 +1,76 @@
+'''Tests for Cletus reading the character book. Run with: python -m unittest test_cletus_characters'''
+import os
+import tempfile
+import unittest
+
+import cletus_characters as cb
+import cletus_discord_config as cdc
+
+SETTINGS = {'url': 'http://book', 'projects': ['game'], 'slugs': ['Lucky']}
+LIST = [{'slug': 'Hooble', 'name': 'Hooble', 'project': 'game', 'species': 'gnome', 'role': 'wizard'},
+        {'slug': 'Lucky', 'name': 'Lucky the Pocket Gnome', 'project': ''},
+        {'slug': 'Clients', 'name': 'Clients', 'project': ''}]
+
+
+def get(url):
+    get.asked.append(url)
+    if url.endswith('/api/characters'):
+        return LIST
+    slug = url.rsplit('/', 1)[1]
+    return {'name': slug, 'species': 'gnome', 'answers': {'blind_spots': f'{slug} blind spot'}, 'backstory': f'{slug} story',
+            'keywords': 'PROMPT WORDS'}
+
+
+class BookTests(unittest.TestCase):
+    def setUp(self):
+        get.asked = []
+
+    def load(self, message, history='', **kwargs):
+        return cb.load(message, history, SETTINGS, get=get, **kwargs)
+
+    def test_a_named_character_gives_its_page_without_prompt_fields(self):
+        text, missing = self.load('What is hooble afraid of?')
+        self.assertFalse(missing)
+        self.assertIn('Hooble blind spot', text)
+        self.assertIn('Hooble story', text)
+        self.assertNotIn('PROMPT WORDS', text)
+
+    def test_only_allowed_entries_are_listed_or_read(self):
+        text, _ = self.load('Tell me about Clients and Lucky')
+        self.assertIn('Lucky the Pocket Gnome', text)
+        self.assertNotIn('Clients', text)
+        self.assertEqual([u.rsplit('/', 1)[1] for u in get.asked[1:]], ['Lucky'])
+
+    def test_a_follow_up_reads_the_character_named_last(self):
+        self.load('what does she carry?', history='Lucky said hi. Then Hooble left.')
+        self.assertEqual(get.asked[-1], 'http://book/api/characters/Hooble')
+
+    def test_a_page_that_does_not_fit_is_named(self):
+        text, _ = self.load('Hooble', room=5)
+        self.assertIn('lack of room: Hooble', text)
+
+    def test_an_unreachable_book_is_reported(self):
+        def down(url):
+            raise OSError('refused')
+        self.assertEqual(cb.load('Hooble', '', SETTINGS, get=down), ('', True))
+
+
+class SettingsTests(unittest.TestCase):
+    def test_the_book_settings_are_read_and_checked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            token, conf = os.path.join(tmp, 't.env'), os.path.join(tmp, 'c.toml')
+            with open(token, 'w') as f:
+                f.write('DISCORD_BOT_TOKEN=x\n')
+            base = f'[discord]\nchannel_id="1"\nowner_user_id="2"\ntoken_file="{token}"\n'
+            for extra, wanted in (('', None), ('[characters]\nurl="http://b"\nprojects=["g"]\n', {'url': 'http://b', 'projects': ['g']})):
+                with open(conf, 'w') as f:
+                    f.write(base + extra)
+                self.assertEqual(cdc.load(conf)['book'], wanted)
+            with open(conf, 'w') as f:
+                f.write(base + '[characters]\nprojects="g"\n')
+            with self.assertRaises(cdc.ConfigError):
+                cdc.load(conf)
+
+
+if __name__ == '__main__':
+    unittest.main()

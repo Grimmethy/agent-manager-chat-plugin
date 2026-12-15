@@ -131,7 +131,8 @@ def start_discord_gateway(config_path=None, on_allowed_event=None):
                                                              voice_file=config['voice_file'],
                                                              pools_dir=config['pools_dir'],
                                                              channel_pools=config['channel_pools'],
-                                                             use_pools=True)
+                                                             use_pools=True,
+                                                             book=config['book'])
     gateway = CletusGateway(config['channel_id'], config['opt_in_role_id'], handler)
     gateway.owner_user_id = config['owner_user_id']
     ccp.PLACE['channel_id'] = config['channel_id']
