@@ -10,6 +10,7 @@ import unittest
 from unittest import mock
 
 import cletus_reply as cr
+import cletus_community_profile as ccp
 import cletus_status as cs
 import outgoing_filter as of
 
@@ -54,7 +55,7 @@ class StatusTests(unittest.TestCase):
             projects = os.path.join(tmp, 'projects.json')
             with open(projects, 'w') as f:
                 json.dump([{'label': 'alpha', 'pipelineDir': tmp}], f)
-            self.assertEqual(cs.merged_today(projects), ('Merged today: 1 (newest first)', ['alpha: today work']))
+            self.assertEqual(cs.merged_today(projects), (f'{cs.BUILT}: 1 (newest first)', ['By project: alpha 1', 'alpha: today work']))
 
     def test_an_unreachable_part_says_so_and_the_others_still_report(self):
         def down():
@@ -113,6 +114,27 @@ class QuotingTests(unittest.TestCase):
     def test_a_secret_or_email_in_the_report_is_still_blocked(self):
         for text in ('write to someone@example.com', 'use sk-ant-' + 'A' * 30):
             self.assertTrue(self.check(text, text).blocked)
+
+
+class PartOfTheSystemTests(unittest.TestCase):
+    def test_the_rules_say_he_is_part_of_it_and_what_we_means(self):
+        for words in ('You are part of the system', "'We' means the owner, you and the system", 'what we built today'):
+            self.assertIn(words, ccp.RULES)
+
+    def test_the_counts_cover_what_is_past_the_listed_titles(self):
+        with tempfile.TemporaryDirectory() as root:
+            done = os.path.join(root, 'queue', 'done')
+            os.makedirs(done)
+            now = datetime.datetime.now().astimezone()
+            for i in range(cs.LIST_LINES + 3):
+                with open(os.path.join(done, f'{i}.json'), 'w') as f:
+                    json.dump({'title': f't{i}', 'mergedAt': now.isoformat()}, f)
+            projects = os.path.join(root, 'projects.json')
+            with open(projects, 'w') as f:
+                json.dump([{'label': 'alpha', 'pipelineDir': root}], f)
+            head, lines = cs.merged_today(projects, now)
+        self.assertIn(f': {cs.LIST_LINES + 3} ', head)
+        self.assertEqual(lines[0], f'By project: alpha {cs.LIST_LINES + 3}')
 
 
 if __name__ == '__main__':
