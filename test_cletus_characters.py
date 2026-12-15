@@ -35,6 +35,12 @@ class BookTests(unittest.TestCase):
         self.assertIn('Hooble story', text)
         self.assertNotIn('PROMPT WORDS', text)
 
+    def test_he_is_told_not_to_fill_gaps_before_and_after_the_pages(self):
+        text, _ = self.load('What is Hooble afraid of?')
+        first, last = text.index(cb.ONLY_THE_PAGE), text.rindex(cb.ONLY_THE_PAGE)
+        self.assertTrue(first < text.index('## Hooble') < last)
+        self.assertEqual(self.load('hello')[0].count(cb.ONLY_THE_PAGE), 1)
+
     def test_only_allowed_entries_are_listed_or_read(self):
         text, _ = self.load('Tell me about Clients and Lucky')
         self.assertIn('Lucky the Pocket Gnome', text)
