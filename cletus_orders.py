@@ -10,10 +10,12 @@ _CODE_BLOCK = re.compile(r'```.*?(```|\Z)', re.S)
 
 PASS_MARKER = 'PASS:'
 PASS_INSTRUCTION = (
-    f'Only if the owner is asking for something you cannot do yourself (look up more than the status report and earlier '
-    f'messages hold, change, build, fix or file something), end your answer with one extra line starting "{PASS_MARKER}" '
-    'that says in one short sentence what is asked. Never write it for chat that asks for nothing, and never say yourself '
-    'that you passed it on: a line saying so is added for you.'
+    'When the owner asks you for something you cannot answer or do from what you are given (a question whose answer you do '
+    'not know, a name or thing you do not recognise, or something to look up, change, build, fix or file), say plainly what '
+    f'you do not know or cannot do, and end your answer with one extra line starting "{PASS_MARKER}" that says in one short '
+    'sentence what is asked. This holds even when you also ask the owner for more detail. Never write it for chat that asks '
+    'for nothing or when your answer already covers what was asked, and never say yourself that you passed it on: a line '
+    'saying so is added for you.'
 )
 PASSED = '(Passed to my handler.)'
 QUEUED = '(Queued for my handler. No handler is waiting right now, so it is not picked up yet.)'
