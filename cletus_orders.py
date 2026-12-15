@@ -20,6 +20,8 @@ PASS_INSTRUCTION = (
 PASSED = '(Passed to my handler.)'
 QUEUED = '(Queued for my handler. No handler is waiting right now, so it is not picked up yet.)'
 NOT_PASSED = '(I could not pass that on to my handler.)'
+ACK_AHEAD_TEXT = '(There are {} jobs ahead of you.)'
+ACK_FAILED_TEXT = '(I could not get an answer.)'
 
 
 _PASS_NOTE = re.compile(r'[ \t]*\(\s*(?:passed to my handler|queued for my handler|i could not pass that on)[^)]*\)', re.I)
