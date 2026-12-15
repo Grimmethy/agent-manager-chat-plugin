@@ -54,16 +54,34 @@ def _last_named(entries, history):
     return [best[1]] if best else []
 
 
+_PRIVATE = re.compile(r'never public|\bprivate (?:notes|truth)\b|\(private\)|\b(?:dm|gm) only\b', re.I)
+_HEADING_LINE = re.compile(r'^\s*(#{1,6}\s.*|\*\*[^*]+\*\*:?)\s*$')
+
+
+def public(text):
+    '''The text without what is marked private. A marked paragraph goes; a marked heading takes everything up to the next
+    heading with it.'''
+    kept, inside = [], False
+    for block in re.split(r'\n[ \t]*\n', text):
+        lines = block.strip().split('\n')
+        if inside and not (_HEADING_LINE.match(lines[0]) and not _PRIVATE.search(lines[0])):
+            continue
+        inside = any(_HEADING_LINE.match(line) and _PRIVATE.search(line) for line in lines)
+        if not inside and not _PRIVATE.search(block):
+            kept.append(block)
+    return '\n\n'.join(kept).strip()
+
+
 def _value(value):
-    return ', '.join(str(v) for v in value) if isinstance(value, list) else str(value).strip()
+    return public(', '.join(str(v) for v in value) if isinstance(value, list) else str(value))
 
 
 def page(entry):
     lines = [f"## {entry.get('name')}"]
-    lines += [f'{key}: {_value(entry[key])}' for key in _FIELDS if entry.get(key)]
+    lines += [f'{key}: {_value(entry[key])}' for key in _FIELDS if _value(entry.get(key) or '')]
     answers = entry.get('answers') if isinstance(entry.get('answers'), dict) else {}
-    lines += [f"{key.replace('_', ' ')}: {_value(v)}" for key, v in answers.items() if v and key != 'name']
-    if entry.get('backstory'):
+    lines += [f"{key.replace('_', ' ')}: {_value(v)}" for key, v in answers.items() if v and key != 'name' and _value(v)]
+    if _value(entry.get('backstory') or ''):
         lines.append(f"backstory: {_value(entry['backstory'])}")
     return '\n'.join(lines)
 

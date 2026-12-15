@@ -97,5 +97,11 @@ class PassRuleTests(unittest.TestCase):
             self.assertIn(wanted, rule)
 
 
+class OwnNoteTests(unittest.TestCase):
+    def test_a_pass_note_he_wrote_himself_is_removed_and_noticed(self):
+        for note in (co.PASSED, co.QUEUED, co.NOT_PASSED):
+            self.assertEqual(co.strip_pass_notes(f'I do not know.\n\n{note}'), ('I do not know.', True))
+        self.assertEqual(co.strip_pass_notes('My handler (the terminal) has it.'), ('My handler (the terminal) has it.', False))
+
 if __name__ == '__main__':
     unittest.main()

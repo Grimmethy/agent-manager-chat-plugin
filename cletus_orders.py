@@ -22,6 +22,16 @@ QUEUED = '(Queued for my handler. No handler is waiting right now, so it is not 
 NOT_PASSED = '(I could not pass that on to my handler.)'
 
 
+_PASS_NOTE = re.compile(r'[ \t]*\(\s*(?:passed to my handler|queued for my handler|i could not pass that on)[^)]*\)', re.I)
+
+
+def strip_pass_notes(text):
+    '''Take out "(Passed to my handler.)" and its like, which only the code may add: the model copies them from the channel.
+    Returns (text without them, whether there was one).'''
+    cleaned, found = _PASS_NOTE.subn('', text or '')
+    return cleaned.strip(), bool(found)
+
+
 def split_pass(reply):
     '''Take the PASS line(s) out of a reply. Returns (reply without them, whether there was one).'''
     kept = [line for line in reply.split('\n') if not line.strip().strip('*_ ').upper().startswith(PASS_MARKER)]

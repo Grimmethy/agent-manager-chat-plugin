@@ -96,7 +96,8 @@ class _LocalModel:
         known = await asyncio.to_thread(self._background)
         book = await asyncio.to_thread(self._characters, prompt['user'])
         system = f'{voice}\n\n{ccp.RULES}{known}{book}\n\n{cletus_voice.INSTRUCTION}\n\n{cletus_orders.PASS_INSTRUCTION}'
-        earlier = f'\n\n{cletus_history.HEADING}\n\n{self._history}\n\n{cletus_history.ENDING}' if self._history else ''
+        shown = cletus_orders.strip_pass_notes(self._history)[0]  # or he writes them himself, with nothing behind them
+        earlier = f'\n\n{cletus_history.HEADING}\n\n{shown}\n\n{cletus_history.ENDING}' if self._history else ''
         self.attached = f'{report}\n{self._history}{book}'
         text = (f"{system}\n\nStatus report, read just now (use it only when the owner asks about the work):\n"
                 f"{report}{earlier}\n\nThe owner now says: {prompt['user']}\n\nCletus:")
@@ -111,6 +112,8 @@ class _LocalModel:
             raise RuntimeError('empty reply')
         reply, note = cletus_voice.split_note(reply)
         reply, asks = cletus_orders.split_pass(reply)
+        reply, claimed = cletus_orders.strip_pass_notes(reply)
+        asks = asks or claimed  # he meant to pass it on, so it is really passed on
         reply = cletus_history.add_links(reply, self._history)
         if self.pool_note:
             reply = f'{reply}\n\n{self.pool_note}'.strip()
