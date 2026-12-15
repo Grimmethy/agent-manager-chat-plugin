@@ -90,5 +90,12 @@ class ReplyGateTests(unittest.TestCase):
         add.assert_called_once()
 
 
+class PassRuleTests(unittest.TestCase):
+    def test_an_unanswerable_ask_is_passed_and_chat_or_a_full_answer_is_not(self):
+        rule = co.PASS_INSTRUCTION
+        for wanted in ('do not know', 'do not recognise', 'also ask the owner for more detail', 'chat that asks', 'already covers'):
+            self.assertIn(wanted, rule)
+
+
 if __name__ == '__main__':
     unittest.main()
