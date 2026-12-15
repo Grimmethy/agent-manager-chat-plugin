@@ -50,6 +50,11 @@ def open_requests():
     return [r for r in all_requests() if str(r.get('id')) not in closed]
 
 
+def handler_posts():
+    '''The ids of the Discord messages the handler wrote as Cletus.'''
+    return {str(e['posted']) for e in _lines('log.jsonl') if e.get('posted')}
+
+
 def add(message_id, asker_id, channel_id, words, asker='owner', now=None):
     '''Put one request on the list; a message already there is not added again. Returns True when it was added.
     Raises OSError when the list cannot be read or written.'''
