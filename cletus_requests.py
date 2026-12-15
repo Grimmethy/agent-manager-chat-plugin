@@ -1,0 +1,113 @@
+'''The list of requests Cletus passes to his handler (runs-the-work FF-1).
+
+One file, requests.jsonl, one JSON line per request, in the handler's state folder (CHAT_HANDLER_STATE, default
+~/.local/state/chat-handler). Cletus adds to it; the handler (a terminal today, a worker lane later) waits on it with
+`python cletus_requests.py wait`, which is woken by the file changing, never by a timer. A request is open until the
+handler's log.jsonl records an outcome for its message id.
+
+  python cletus_requests.py open    the requests not yet dealt with, one JSON line each
+  python cletus_requests.py wait    the same, blocking until there is at least one
+'''
+import ctypes
+import datetime
+import fcntl
+import json
+import os
+import sys
+
+_IN_MODIFY, _IN_CLOSE_WRITE, _IN_MOVED_TO, _IN_CREATE = 0x2, 0x8, 0x80, 0x100
+
+
+def state_dir():
+    path = os.path.expanduser(os.environ.get('CHAT_HANDLER_STATE', '~/.local/state/chat-handler'))
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    return path
+
+
+def _lines(name):
+    try:
+        with open(os.path.join(state_dir(), name), encoding='utf-8') as f:
+            text = f.read()
+    except FileNotFoundError:
+        return []
+    out = []
+    for line in text.splitlines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue  # a half-written line; the write that finishes it wakes the handler again
+        if isinstance(entry, dict):
+            out.append(entry)
+    return out
+
+
+def all_requests():
+    return _lines('requests.jsonl')
+
+
+def open_requests():
+    closed = {str(e.get('message')) for e in _lines('log.jsonl') if e.get('outcome')}
+    return [r for r in all_requests() if str(r.get('id')) not in closed]
+
+
+def add(message_id, asker_id, channel_id, words, asker='owner', now=None):
+    '''Put one request on the list; a message already there is not added again. Returns True when it was added.
+    Raises OSError when the list cannot be read or written.'''
+    path = os.path.join(state_dir(), 'requests.jsonl')
+    with open(path, 'a', encoding='utf-8') as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        if any(str(r.get('id')) == str(message_id) for r in all_requests()):
+            return False
+        at = (now or datetime.datetime.now(datetime.timezone.utc)).isoformat(timespec='seconds')
+        f.write(json.dumps({'id': str(message_id), 'asker': asker, 'asker_id': str(asker_id),
+                            'channel_id': str(channel_id), 'words': words, 'at': at}, ensure_ascii=False) + '\n')
+    return True
+
+
+def _lock_file():
+    return open(os.path.join(state_dir(), 'handler.lock'), 'a')
+
+
+def handler_waiting():
+    '''True while some handler is inside wait(), so a new request is picked up at once.'''
+    with _lock_file() as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        return False
+
+
+def wait():
+    '''Return the open requests, blocking until there is one.'''
+    libc = ctypes.CDLL(None, use_errno=True)
+    watch = libc.inotify_init()
+    if watch < 0:
+        raise OSError(ctypes.get_errno(), 'inotify_init failed')
+    try:
+        # Watch before reading, so an entry written in between still wakes us.
+        mask = _IN_MODIFY | _IN_CLOSE_WRITE | _IN_MOVED_TO | _IN_CREATE
+        if libc.inotify_add_watch(watch, state_dir().encode(), mask) < 0:
+            raise OSError(ctypes.get_errno(), 'inotify_add_watch failed')
+        with _lock_file() as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            while True:
+                found = open_requests()
+                if found:
+                    return found
+                os.read(watch, 4096)
+    finally:
+        os.close(watch)
+
+
+def main(argv):
+    if argv not in (['open'], ['wait']):
+        print(__doc__, file=sys.stderr)
+        return 2
+    for request in wait() if argv == ['wait'] else open_requests():
+        print(json.dumps(request, ensure_ascii=False))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

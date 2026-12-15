@@ -11,6 +11,7 @@ import cletus_community_profile as ccp
 import cletus_discord_config as cdc
 import cletus_history
 import cletus_orders
+import cletus_requests
 import cletus_status
 import cletus_voice
 import ollama_client
@@ -29,7 +30,8 @@ NO_HISTORY_NOTE = "(I couldn't read the earlier messages.)"
 class _LocalModel:
     '''The model_client the Community profile expects. Local only: its second-chance cloud model is refused.'''
 
-    def __init__(self, generate, status, history='', voice_file='', order=''):
+    def __init__(self, generate, status, history='', voice_file='', order='', ticket=None):
+        self._ticket = ticket  # (message id, author id, channel id), to put a request on the handler's list
         self._voice_file = voice_file
         self._order = order  # the owner's own words in this message; '' when there is no order
         self._generate = generate
@@ -44,6 +46,15 @@ class _LocalModel:
     #         except Exception: return "I couldn't generate a reply right now. Try again later."
     # so a failed or empty model call is said in the channel.
 
+    def _pass_on(self):
+        try:
+            message_id, author_id, channel_id = self._ticket
+            cletus_requests.add(message_id, author_id, channel_id, self._order)
+            return cletus_orders.PASSED if cletus_requests.handler_waiting() else cletus_orders.QUEUED
+        except OSError:
+            log.exception('Cletus could not pass a request to his handler')
+            return cletus_orders.NOT_PASSED
+
     async def generate(self, prompt, max_tokens=500, model=None):
         if model:
             raise RuntimeError('Discord replies stay on the local model')
@@ -51,7 +62,7 @@ class _LocalModel:
         voice, missing = cletus_voice.load(self._voice_file)  # read on every reply, so an edit counts at once
         if missing:
             await asyncio.to_thread(cletus_voice.file_gap, self._voice_file)
-        system = f'{voice}\n\n{ccp.RULES}\n\n{cletus_voice.INSTRUCTION}'
+        system = f'{voice}\n\n{ccp.RULES}\n\n{cletus_voice.INSTRUCTION}\n\n{cletus_orders.PASS_INSTRUCTION}'
         earlier = f'\n\n{cletus_history.HEADING}\n\n{self._history}\n\n{cletus_history.ENDING}' if self._history else ''
         self.attached = f'{report}\n{self._history}'
         text = (f"{system}\n\nStatus report, read just now (use it only when the owner asks about the work):\n"
@@ -66,7 +77,11 @@ class _LocalModel:
             log.error('Cletus model call returned no text')
             raise RuntimeError('empty reply')
         reply, note = cletus_voice.split_note(reply)
+        reply, asks = cletus_orders.split_pass(reply)
         reply = cletus_history.add_links(reply, self._history)
+        # The list holds the owner's own words, never the model's or anything quoted.
+        if asks and self._order and self._ticket:
+            reply = f'{reply}\n\n{await asyncio.to_thread(self._pass_on)}'.strip()
         # A note changes his voice file, so it takes the owner's own words, not only quoted or forwarded ones.
         if note and self._order:
             try:
@@ -119,7 +134,8 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
             log.exception('Cletus could not read the earlier messages')
             note = NO_HISTORY_NOTE
         profile = ccp.CletusCommunityProfile(owner_id, _ChannelPoster(message, note), _LocalModel(generate, status, history, voice_file,
-                                                                                          cletus_orders.order_words(message, owner_id)))
+                                                                                          cletus_orders.order_words(message, owner_id),
+                                                                                          (message.id, message.author.id, channel.id)))
         thread = {'id': str(channel.id), 'name': getattr(channel, 'name', ''),
                   'parent_id': getattr(channel, 'parent_id', None), 'channel_id': str(channel.id)}
         try:
