@@ -10,6 +10,7 @@ import logging
 import os
 import urllib.request
 
+import cletus_requests
 import config
 from internal_api_client import CORE_DASHBOARD_URL
 
@@ -75,10 +76,17 @@ def merged_today(projects_file=None, now=None):
     return f'Merged today: {len(merged)} (newest first)', lines
 
 
+def handler_list(read=cletus_requests.open_requests):
+    rows = read()
+    lines = [f"{r.get('at')}: {str(r.get('words'))[:120]}" for r in reversed(rows)]
+    return f'Waiting on your handler: {len(rows)} (newest first)', _listed(lines)
+
+
 def report(parts=None):
     '''The whole report. Each part fails on its own.'''
     out = []
-    for name, part in parts or (('Busy lanes', busy_lanes), ('Waiting on the owner', waiting_on_owner), ('Merged today', merged_today)):
+    for name, part in parts or (('Busy lanes', busy_lanes), ('Waiting on the owner', waiting_on_owner),
+                               ('Waiting on your handler', handler_list), ('Merged today', merged_today)):
         try:
             head, lines = part()
         except Exception:

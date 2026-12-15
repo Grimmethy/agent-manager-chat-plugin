@@ -58,7 +58,7 @@ class VoiceTests(unittest.TestCase):
             f.write('Speak like a lighthouse keeper.')
         prompts, _ = self.ask('Aye.')
         self.assertIn('Speak like a lighthouse keeper.', prompts[0])
-        self.assertIn('cannot run, check or change anything', prompts[0])
+        self.assertIn('cannot run, check or change anything yourself', prompts[0])
         self.assertEqual(self.filed, [])
 
     def test_a_correction_from_the_owner_adds_one_dated_line_and_says_so(self):

@@ -8,6 +8,23 @@ import re
 
 _CODE_BLOCK = re.compile(r'```.*?(```|\Z)', re.S)
 
+PASS_MARKER = 'PASS:'
+PASS_INSTRUCTION = (
+    f'Only if the owner is asking for something you cannot do yourself (look up more than the status report and earlier '
+    f'messages hold, change, build, fix or file something), end your answer with one extra line starting "{PASS_MARKER}" '
+    'that says in one short sentence what is asked. Never write it for chat that asks for nothing, and never say yourself '
+    'that you passed it on: a line saying so is added for you.'
+)
+PASSED = '(Passed to my handler.)'
+QUEUED = '(Queued for my handler. No handler is waiting right now, so it is not picked up yet.)'
+NOT_PASSED = '(I could not pass that on to my handler.)'
+
+
+def split_pass(reply):
+    '''Take the PASS line(s) out of a reply. Returns (reply without them, whether there was one).'''
+    kept = [line for line in reply.split('\n') if not line.strip().strip('*_ ').upper().startswith(PASS_MARKER)]
+    return '\n'.join(kept).strip(), len(kept) != len(reply.split('\n'))
+
 
 def is_owner(message, owner_id):
     '''True for a message typed by the configured owner account. With no owner id set nobody is the owner.'''
