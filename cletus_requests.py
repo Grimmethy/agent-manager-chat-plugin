@@ -45,9 +45,24 @@ def all_requests():
     return _lines('requests.jsonl')
 
 
+# Lower tier is served first: the owner, then members, then background asks.
+TIER = {'owner': 0, 'member': 1, 'background': 2}
+
+
 def open_requests():
+    '''The open requests, by tier (owner, member, background, unknown last); first-in within a tier.'''
     closed = {str(e.get('message')) for e in _lines('log.jsonl') if e.get('outcome')}
-    return [r for r in all_requests() if str(r.get('id')) not in closed]
+    found = [r for r in all_requests() if str(r.get('id')) not in closed]
+    # sorted() is stable, so records in the same tier keep their file (append) order.
+    return sorted(found, key=lambda r: TIER.get(r.get('asker'), 2))
+
+
+def ahead_count(record):
+    '''How many open requests sort before this one, or None when it is not open.'''
+    for index, r in enumerate(open_requests()):
+        if str(r.get('id')) == str(record.get('id')):
+            return index
+    return None
 
 
 def handler_posts():
