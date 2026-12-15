@@ -59,6 +59,13 @@ class PlaceTests(NoNetworkTestCase):
     def test_message_in_a_thread_of_the_clankers_channel_is_in_place(self):
         self.assertTrue(ccp.in_place("222", "111", self.place))
 
+    def test_extra_channels_and_their_threads_are_in_place(self):
+        place = {"channel_id": "111", "channel_ids": ["444", "555"], "include_threads": True}
+        self.assertTrue(ccp.in_place("444", None, place))
+        self.assertTrue(ccp.in_place("999", "555", place))
+        self.assertFalse(ccp.in_place("333", None, place))
+        self.assertFalse(ccp.in_place("999", "333", place))
+
     def test_message_in_another_channel_is_not_in_place(self):
         self.assertFalse(ccp.in_place("333", None, self.place))
 

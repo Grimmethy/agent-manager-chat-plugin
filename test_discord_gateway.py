@@ -142,6 +142,13 @@ class RoutingTests(NoNetworkTestCase):
         self.assertFalse(self.gw.handle_event('message', '333', '444'))
         self.assertEqual(self.gw.ignored_count, 1)
 
+    def test_extra_channels_and_their_forum_posts_are_handled(self):
+        gw = dg.CletusGateway(CHANNEL, '9', on_allowed_event=lambda kind, payload: self.seen.append(kind), extra_channel_ids=['700', '800'])
+        self.assertTrue(gw.handle_event('message', '700', None))
+        self.assertTrue(gw.handle_event('message', '901', '800'))
+        self.assertFalse(gw.handle_event('message', '902', '999'))
+        self.assertEqual((gw.handled_count, gw.ignored_count), (2, 1))
+
     def test_channel_and_thread_events_are_handled(self):
         self.assertTrue(self.gw.handle_event('message', CHANNEL, None))
         self.assertTrue(self.gw.handle_event('message', '333', CHANNEL))

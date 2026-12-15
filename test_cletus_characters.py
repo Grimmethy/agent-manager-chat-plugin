@@ -89,6 +89,13 @@ class SettingsTests(unittest.TestCase):
                 f.write(base + '[characters]\nprojects="g"\n')
             with self.assertRaises(cdc.ConfigError):
                 cdc.load(conf)
+            with open(conf, 'w') as f:
+                f.write(base.replace('[discord]\n', '[discord]\nextra_channel_ids=["44","55"]\n'))
+            self.assertEqual(cdc.load(conf)['extra_channel_ids'], ['44', '55'])
+            with open(conf, 'w') as f:
+                f.write(base.replace('[discord]\n', '[discord]\nextra_channel_ids=["x"]\n'))
+            with self.assertRaises(cdc.ConfigError):
+                cdc.load(conf)
 
 
 if __name__ == '__main__':

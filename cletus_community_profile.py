@@ -48,11 +48,11 @@ REPLY_ROUTE = "outreach_queue"
 
 
 def in_place(channel_id, parent_id=None, place=PLACE):
-    """True when a message is in the clankers channel itself, or in a thread whose parent is that channel."""
-    target = place["channel_id"]
-    if channel_id == target:
+    """True when a message is in the clankers channel or one of the extra channels, or in a thread whose parent is one of them."""
+    targets = {place["channel_id"], *place.get("channel_ids", ())}
+    if channel_id in targets:
         return True
-    return bool(place.get("include_threads")) and parent_id == target
+    return bool(place.get("include_threads")) and parent_id in targets
 
 
 def route_reply(reply_text, outreach_queue):
