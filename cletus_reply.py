@@ -30,6 +30,30 @@ UNAVAILABLE_NOTICE = 'My privacy check is not available, so I cannot answer yet.
 NO_HISTORY_NOTE = "(I couldn't read the earlier messages.)"
 
 
+def resolve_member(client, server, query):
+    '''Resolve a Discord member by user ID (numeric) or by username/display name search.
+
+    Returns (member, None) on exact match, (None, 'not_found') if no match, or
+    (None, 'ambiguous') if multiple members match. Pure lookup: no Discord API
+    side effects beyond iterating server.members.
+    '''
+    if query.isdigit():
+        # Numeric query: exact user ID match.
+        for member in server.members:
+            if str(member.id) == query:
+                return member, None
+        return None, 'not_found'
+    # Non-numeric query: search by username or display name (case-insensitive).
+    query_lower = query.lower()
+    matches = []
+    for member in server.members:
+        if member.name.lower() == query_lower or (member.display_name and member.display_name.lower() == query_lower):
+            matches.append(member)
+            if len(matches) > 1:
+                return None, 'ambiguous'
+    return (matches[0], None) if matches else (None, 'not_found')
+
+
 class _LocalModel:
     '''The model_client the Community profile expects. Local only: its second-chance cloud model is refused.'''
 
