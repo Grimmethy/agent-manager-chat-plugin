@@ -61,6 +61,19 @@ class BookTests(unittest.TestCase):
         self.assertEqual(cb.load('Hooble', '', SETTINGS, get=down), ('', True))
 
 
+class PrivateTests(unittest.TestCase):
+    TEXT = ('Likes tea.\n\nInternal reference (never public): SOURCE.\n\n---\n**Private notes (never public)**\n\n*Meta.* SECRET ONE\n\n'
+            '*Open thread.* SECRET TWO\n\n**Character (session)**\n\nRides a snail.\n\n*Meta (private).* SECRET THREE\n\n'
+            '**Private truth.** SECRET FOUR\n\nOwns a hat.')
+
+    def test_marked_paragraphs_and_sections_are_removed_and_the_rest_kept(self):
+        text = cb.page({'name': 'X', 'backstory': self.TEXT, 'answers': {'want': 'Meta (private). SECRET FIVE', 'speech': 'soft'}})
+        for gone in ('SECRET', 'SOURCE', 'want:'):
+            self.assertNotIn(gone, text)
+        for kept in ('Likes tea.', 'Character (session)', 'Rides a snail.', 'Owns a hat.', 'speech: soft'):
+            self.assertIn(kept, text)
+
+
 class SettingsTests(unittest.TestCase):
     def test_the_book_settings_are_read_and_checked(self):
         with tempfile.TemporaryDirectory() as tmp:
