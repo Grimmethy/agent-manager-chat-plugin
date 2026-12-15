@@ -10,6 +10,7 @@ import logging
 import cletus_community_profile as ccp
 import cletus_discord_config as cdc
 import cletus_history
+import cletus_orders
 import cletus_status
 import cletus_voice
 import ollama_client
@@ -28,8 +29,9 @@ NO_HISTORY_NOTE = "(I couldn't read the earlier messages.)"
 class _LocalModel:
     '''The model_client the Community profile expects. Local only: its second-chance cloud model is refused.'''
 
-    def __init__(self, generate, status, history='', voice_file=''):
+    def __init__(self, generate, status, history='', voice_file='', order=''):
         self._voice_file = voice_file
+        self._order = order  # the owner's own words in this message; '' when there is no order
         self._generate = generate
         self._status = status
         self._history = history
@@ -65,8 +67,8 @@ class _LocalModel:
             raise RuntimeError('empty reply')
         reply, note = cletus_voice.split_note(reply)
         reply = cletus_history.add_links(reply, self._history)
-        # Only the owner's messages get this far, so only the owner can add to the file.
-        if note:
+        # A note changes his voice file, so it takes the owner's own words, not only quoted or forwarded ones.
+        if note and self._order:
             try:
                 cletus_voice.add_note(self._voice_file, note)
                 reply = f'{reply}\n\n{NOTED}'.strip()
@@ -106,7 +108,7 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
     '''Return the gateway's on_allowed_event. Its .reply coroutine answers one message.'''
     async def reply(message):
         content = (message.content or '').strip()
-        if message.author.bot or str(message.author.id) != str(owner_id) or not content:
+        if not cletus_orders.is_owner(message, owner_id) or not content:
             return
         channel = message.channel
         history, note = '', ''
@@ -116,7 +118,8 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
         except Exception:
             log.exception('Cletus could not read the earlier messages')
             note = NO_HISTORY_NOTE
-        profile = ccp.CletusCommunityProfile(owner_id, _ChannelPoster(message, note), _LocalModel(generate, status, history, voice_file))
+        profile = ccp.CletusCommunityProfile(owner_id, _ChannelPoster(message, note), _LocalModel(generate, status, history, voice_file,
+                                                                                          cletus_orders.order_words(message, owner_id)))
         thread = {'id': str(channel.id), 'name': getattr(channel, 'name', ''),
                   'parent_id': getattr(channel, 'parent_id', None), 'channel_id': str(channel.id)}
         try:
