@@ -8,6 +8,7 @@ import asyncio
 import logging
 import os
 
+import cletus_characters
 import cletus_community_profile as ccp
 import cletus_discord_config as cdc
 import cletus_history
@@ -32,7 +33,9 @@ NO_HISTORY_NOTE = "(I couldn't read the earlier messages.)"
 class _LocalModel:
     '''The model_client the Community profile expects. Local only: its second-chance cloud model is refused.'''
 
-    def __init__(self, generate, status, history='', voice_file='', order='', ticket=None, pools=None):
+    def __init__(self, generate, status, history='', voice_file='', order='', ticket=None, pools=None, book=None):
+        self._book = book  # the character book settings, or None without one
+        self.book_note = ''
         self._pools = pools  # (channel id, pools folder, {channel id: pool}), or None with no pools
         self.pool_note = ''
         self._ticket = ticket  # (message id, author id, channel id), to put a request on the handler's list
@@ -72,6 +75,17 @@ class _LocalModel:
                                    'links outside the pools folder. Restore it, or remove the channel from [pools] in his settings.')
         return f'\n\n{text}' if text else ''
 
+    def _characters(self, message):
+        if not self._book:
+            return ''
+        text, missing = cletus_characters.load(message, self._history, self._book)
+        if missing:
+            self.book_note = cletus_characters.MISSING_NOTE
+            cletus_voice.file_once(os.path.join(cletus_requests.state_dir(), 'book-gap-filed'), "Cletus cannot open the character book",
+                                   'Cletus answered without CharacterForge: it did not answer or sent something unreadable. Check '
+                                   'that it is running and that url under [characters] in his settings is right.')
+        return f'\n\n{text}' if text else ''
+
     async def generate(self, prompt, max_tokens=500, model=None):
         if model:
             raise RuntimeError('Discord replies stay on the local model')
@@ -80,9 +94,10 @@ class _LocalModel:
         if missing:
             await asyncio.to_thread(cletus_voice.file_gap, self._voice_file)
         known = await asyncio.to_thread(self._background)
-        system = f'{voice}\n\n{ccp.RULES}{known}\n\n{cletus_voice.INSTRUCTION}\n\n{cletus_orders.PASS_INSTRUCTION}'
+        book = await asyncio.to_thread(self._characters, prompt['user'])
+        system = f'{voice}\n\n{ccp.RULES}{known}{book}\n\n{cletus_voice.INSTRUCTION}\n\n{cletus_orders.PASS_INSTRUCTION}'
         earlier = f'\n\n{cletus_history.HEADING}\n\n{self._history}\n\n{cletus_history.ENDING}' if self._history else ''
-        self.attached = f'{report}\n{self._history}'
+        self.attached = f'{report}\n{self._history}{book}'
         text = (f"{system}\n\nStatus report, read just now (use it only when the owner asks about the work):\n"
                 f"{report}{earlier}\n\nThe owner now says: {prompt['user']}\n\nCletus:")
         try:
@@ -99,6 +114,8 @@ class _LocalModel:
         reply = cletus_history.add_links(reply, self._history)
         if self.pool_note:
             reply = f'{reply}\n\n{self.pool_note}'.strip()
+        if self.book_note:
+            reply = f'{reply}\n\n{self.book_note}'.strip()
         # The list holds the owner's own words, never the model's or anything quoted.
         if asks and self._order and self._ticket:
             reply = f'{reply}\n\n{await asyncio.to_thread(self._pass_on)}'.strip()
@@ -140,7 +157,7 @@ class _ChannelPoster:
 
 
 def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status.report, history_chars=None, voice_file='', pools_dir='', channel_pools=None,
-                 use_pools=False):
+                 use_pools=False, book=None):
     '''Return the gateway's on_allowed_event. Its .reply coroutine answers one message.'''
     async def reply(message):
         content = (message.content or '').strip()
@@ -158,7 +175,8 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
                                                                                           cletus_orders.order_words(message, owner_id),
                                                                                           (message.id, message.author.id, channel.id),
                                                                                           # a thread reads its channel's pool
-                                                                                          (getattr(channel, 'parent_id', None) or channel.id, pools_dir, channel_pools) if use_pools else None))
+                                                                                          (getattr(channel, 'parent_id', None) or channel.id, pools_dir, channel_pools) if use_pools else None,
+                                                                                          book))
         thread = {'id': str(channel.id), 'name': getattr(channel, 'name', ''),
                   'parent_id': getattr(channel, 'parent_id', None), 'channel_id': str(channel.id)}
         try:

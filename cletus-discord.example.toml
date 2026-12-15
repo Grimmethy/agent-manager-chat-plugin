@@ -11,3 +11,8 @@ pools_dir = ""           # optional: folder of context pools; unset, pools besid
 
 [pools]                  # optional: channel id = the pool folder read in that channel, as well as core
 # "1234567890" = "shop"
+
+# [characters]           # optional: the character book (CharacterForge). Only the entries allowed here are read.
+# url = "http://127.0.0.1:7433"
+# projects = []          # every entry of these projects
+# slugs = []             # and these single entries
