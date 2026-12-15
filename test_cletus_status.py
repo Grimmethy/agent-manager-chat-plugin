@@ -38,6 +38,24 @@ class StatusTests(unittest.TestCase):
         head, lines = cs.waiting_on_owner(ANSWERS.get)
         self.assertEqual(lines, ['beta: Newer question?', 'alpha: Older question?'])
 
+    def test_lane_free_is_true_when_a_worker_has_no_task(self):
+        self.assertIs(cs.lane_free(ANSWERS.get), True)
+
+    def test_lane_free_ignores_stale_free_workers(self):
+        self.assertIs(cs.lane_free(lambda path: [{'instanceId': 's', 'currentTaskId': None, 'stale': True}]), False)
+
+    def test_lane_free_is_false_when_all_are_busy(self):
+        self.assertIs(cs.lane_free(lambda path: [{'instanceId': 'b', 'currentTaskId': 'x'}]), False)
+
+    def test_lane_free_is_false_when_there_are_no_workers(self):
+        self.assertIs(cs.lane_free(lambda path: []), False)
+
+    def test_lane_free_raises_when_the_read_fails(self):
+        def down(path):
+            raise OSError('connection refused')
+        with self.assertRaises(OSError):
+            cs.lane_free(down)
+
     def test_a_long_list_says_how_many_more(self):
         rows = [{'mode': 'on', 'project': 'p', 'question': str(n), 'ageS': n} for n in range(cs.LIST_LINES + 3)]
         head, lines = cs.waiting_on_owner(lambda path: {'rows': rows})
