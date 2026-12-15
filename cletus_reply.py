@@ -6,11 +6,13 @@ The model is reached through the plugin's ollama_client, which labels each call 
 '''
 import asyncio
 import logging
+import os
 
 import cletus_community_profile as ccp
 import cletus_discord_config as cdc
 import cletus_history
 import cletus_orders
+import cletus_pools
 import cletus_requests
 import cletus_status
 import cletus_voice
@@ -30,7 +32,9 @@ NO_HISTORY_NOTE = "(I couldn't read the earlier messages.)"
 class _LocalModel:
     '''The model_client the Community profile expects. Local only: its second-chance cloud model is refused.'''
 
-    def __init__(self, generate, status, history='', voice_file='', order='', ticket=None):
+    def __init__(self, generate, status, history='', voice_file='', order='', ticket=None, pools=None):
+        self._pools = pools  # (channel id, pools folder, {channel id: pool}), or None with no pools
+        self.pool_note = ''
         self._ticket = ticket  # (message id, author id, channel id), to put a request on the handler's list
         self._voice_file = voice_file
         self._order = order  # the owner's own words in this message; '' when there is no order
@@ -55,6 +59,19 @@ class _LocalModel:
             log.exception('Cletus could not pass a request to his handler')
             return cletus_orders.NOT_PASSED
 
+    def _background(self):
+        if not self._pools:
+            return ''
+        surface, root, surfaces = self._pools
+        text, missing = cletus_pools.load(surface, root, surfaces)
+        if missing:
+            self.pool_note = cletus_pools.MISSING_NOTE
+            names = ', '.join(missing)
+            cletus_voice.file_once(os.path.join(cletus_requests.state_dir(), 'pool-gap-filed'), "A Cletus context pool cannot be read",
+                                   f'Cletus answered without the pool(s) {names}: the folder is missing, empty, unreadable or '
+                                   'links outside the pools folder. Restore it, or remove the channel from [pools] in his settings.')
+        return f'\n\n{text}' if text else ''
+
     async def generate(self, prompt, max_tokens=500, model=None):
         if model:
             raise RuntimeError('Discord replies stay on the local model')
@@ -62,7 +79,8 @@ class _LocalModel:
         voice, missing = cletus_voice.load(self._voice_file)  # read on every reply, so an edit counts at once
         if missing:
             await asyncio.to_thread(cletus_voice.file_gap, self._voice_file)
-        system = f'{voice}\n\n{ccp.RULES}\n\n{cletus_voice.INSTRUCTION}\n\n{cletus_orders.PASS_INSTRUCTION}'
+        known = await asyncio.to_thread(self._background)
+        system = f'{voice}\n\n{ccp.RULES}{known}\n\n{cletus_voice.INSTRUCTION}\n\n{cletus_orders.PASS_INSTRUCTION}'
         earlier = f'\n\n{cletus_history.HEADING}\n\n{self._history}\n\n{cletus_history.ENDING}' if self._history else ''
         self.attached = f'{report}\n{self._history}'
         text = (f"{system}\n\nStatus report, read just now (use it only when the owner asks about the work):\n"
@@ -79,6 +97,8 @@ class _LocalModel:
         reply, note = cletus_voice.split_note(reply)
         reply, asks = cletus_orders.split_pass(reply)
         reply = cletus_history.add_links(reply, self._history)
+        if self.pool_note:
+            reply = f'{reply}\n\n{self.pool_note}'.strip()
         # The list holds the owner's own words, never the model's or anything quoted.
         if asks and self._order and self._ticket:
             reply = f'{reply}\n\n{await asyncio.to_thread(self._pass_on)}'.strip()
@@ -119,7 +139,8 @@ class _ChannelPoster:
         return getattr(sent, 'id', True)
 
 
-def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status.report, history_chars=None, voice_file=''):
+def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status.report, history_chars=None, voice_file='', pools_dir='', channel_pools=None,
+                 use_pools=False):
     '''Return the gateway's on_allowed_event. Its .reply coroutine answers one message.'''
     async def reply(message):
         content = (message.content or '').strip()
@@ -135,7 +156,9 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
             note = NO_HISTORY_NOTE
         profile = ccp.CletusCommunityProfile(owner_id, _ChannelPoster(message, note), _LocalModel(generate, status, history, voice_file,
                                                                                           cletus_orders.order_words(message, owner_id),
-                                                                                          (message.id, message.author.id, channel.id)))
+                                                                                          (message.id, message.author.id, channel.id),
+                                                                                          # a thread reads its channel's pool
+                                                                                          (getattr(channel, 'parent_id', None) or channel.id, pools_dir, channel_pools) if use_pools else None))
         thread = {'id': str(channel.id), 'name': getattr(channel, 'name', ''),
                   'parent_id': getattr(channel, 'parent_id', None), 'channel_id': str(channel.id)}
         try:

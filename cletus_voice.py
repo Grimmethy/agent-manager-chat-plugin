@@ -72,11 +72,9 @@ def _post_task(body):
         response.read()
 
 
-def file_gap(path='', post=_post_task, today=None):
-    '''File "the voice file is missing" once a day. A failure is logged and tried again at the next reply.'''
-    target = resolve(path)
+def file_once(marker, title, text, post=_post_task, today=None):
+    '''File one task about a gap, at most once a day per marker file. A failure is logged and tried again next time.'''
     day = (today or datetime.date.today()).isoformat()
-    marker = target + '.gap-filed'
     try:
         with open(marker, encoding='utf-8') as f:
             if f.read().strip() == day:
@@ -84,11 +82,17 @@ def file_gap(path='', post=_post_task, today=None):
     except OSError:
         pass
     try:
-        post({'title': "Cletus's voice file is missing on this machine", 'repo': 'agent-manager-chat-plugin-am',
-              'raisedFrom': 'cletus-discord', 'text': f'{day}: Cletus answered with his built-in voice because {target} is '
-              'missing, empty or unreadable. Restore the file, or remove voice_file from his settings if it points elsewhere.'})
-        os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
+        post({'title': title, 'repo': 'agent-manager-chat-plugin-am', 'raisedFrom': 'cletus-discord', 'text': f'{day}: {text}'})
+        os.makedirs(os.path.dirname(marker), mode=0o700, exist_ok=True)
         with open(marker, 'w', encoding='utf-8') as f:
             f.write(day)
     except (OSError, ValueError):
-        log.exception('Cletus could not file the missing voice file')
+        log.exception('Cletus could not file: %s', title)
+
+
+def file_gap(path='', post=_post_task, today=None):
+    '''File "the voice file is missing" once a day.'''
+    target = resolve(path)
+    file_once(target + '.gap-filed', "Cletus's voice file is missing on this machine",
+              f'Cletus answered with his built-in voice because {target} is missing, empty or unreadable. Restore the file, '
+              'or remove voice_file from his settings if it points elsewhere.', post, today)

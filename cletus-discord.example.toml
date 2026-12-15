@@ -7,3 +7,7 @@ token_key = "DISCORD_BOT_TOKEN"
 opt_in_role_id = ""      # optional: without it no opt-in role button is posted
 voice_file = ""          # optional: his voice file; unset, voice.md beside this config
 history_chars = ""       # optional: how much of the earlier conversation he reads; unset, what fits the model
+pools_dir = ""           # optional: folder of context pools; unset, pools beside this config. "core" is always read
+
+[pools]                  # optional: channel id = the pool folder read in that channel, as well as core
+# "1234567890" = "shop"
