@@ -28,9 +28,9 @@ def refuse_placeholder(channel_id):
 
 
 class CletusGateway:
-    def __init__(self, channel_id, opt_in_role_id, on_allowed_event=None):
+    def __init__(self, channel_id, opt_in_role_id, on_allowed_event=None, extra_channel_ids=()):
         refuse_placeholder(channel_id)
-        self.place = {'channel_id': str(channel_id), 'include_threads': True}
+        self.place = {'channel_id': str(channel_id), 'channel_ids': [str(c) for c in extra_channel_ids], 'include_threads': True}
         self.opt_in_role_id = str(opt_in_role_id)
         self.on_allowed_event = on_allowed_event
         self.handled_count = 0
@@ -133,9 +133,10 @@ def start_discord_gateway(config_path=None, on_allowed_event=None):
                                                              channel_pools=config['channel_pools'],
                                                              use_pools=True,
                                                              book=config['book'])
-    gateway = CletusGateway(config['channel_id'], config['opt_in_role_id'], handler)
+    gateway = CletusGateway(config['channel_id'], config['opt_in_role_id'], handler, config['extra_channel_ids'])
     gateway.owner_user_id = config['owner_user_id']
     ccp.PLACE['channel_id'] = config['channel_id']
+    ccp.PLACE['channel_ids'] = list(config['extra_channel_ids'])
     try:
         client = build_discord_client(gateway)
     except ImportError:
