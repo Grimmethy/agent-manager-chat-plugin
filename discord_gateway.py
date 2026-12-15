@@ -128,7 +128,10 @@ def start_discord_gateway(config_path=None, on_allowed_event=None):
 
     handler = on_allowed_event or cletus_reply.make_handler(config['owner_user_id'],
                                                              history_chars=config['history_chars'],
-                                                             voice_file=config['voice_file'])
+                                                             voice_file=config['voice_file'],
+                                                             pools_dir=config['pools_dir'],
+                                                             channel_pools=config['channel_pools'],
+                                                             use_pools=True)
     gateway = CletusGateway(config['channel_id'], config['opt_in_role_id'], handler)
     gateway.owner_user_id = config['owner_user_id']
     ccp.PLACE['channel_id'] = config['channel_id']

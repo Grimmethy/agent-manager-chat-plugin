@@ -48,13 +48,14 @@ def _read_token(path, key):
 
 
 def load(path=None):
-    '''Return channel_id, owner_user_id, token, opt_in_role_id, voice_file and history_chars. Raises ConfigError naming what is wrong.'''
+    '''Return channel_id, owner_user_id, token, opt_in_role_id, voice_file, history_chars, pools_dir and channel_pools. Raises ConfigError naming what is wrong.'''
     p = os.path.expanduser(path or os.environ.get('CLETUS_DISCORD_CONFIG') or CONFIG_PATH)
     if not os.path.isfile(p):
         raise ConfigError(f'config file is missing: {p}')
     try:
         with open(p, 'rb') as f:
-            section = tomllib.load(f).get('discord', {})
+            data = tomllib.load(f)
+            section, pools = data.get('discord', {}), data.get('pools', {})
     except (OSError, tomllib.TOMLDecodeError, UnicodeDecodeError):
         raise ConfigError(f'config file is not valid TOML: {p}') from None
     if not isinstance(section, dict):
@@ -71,6 +72,9 @@ def load(path=None):
     history = str(section.get('history_chars') or '').strip()
     if history and not history.isdigit():
         raise ConfigError(f'history_chars in {p} must be a whole number of characters')
+    if not isinstance(pools, dict) or not all(isinstance(v, str) for v in pools.values()):
+        raise ConfigError(f'[pools] in {p} must map a channel id to a pool folder name')
     token = _read_token(os.path.expanduser(str(section['token_file'])), str(section.get('token_key') or DEFAULT_TOKEN_KEY))
     return {**ids, 'token': token, 'voice_file': os.path.expanduser(str(section.get('voice_file') or '')),
-            'history_chars': int(history) if history else None}
+            'history_chars': int(history) if history else None,
+            'pools_dir': os.path.expanduser(str(section.get('pools_dir') or '')), 'channel_pools': dict(pools)}
