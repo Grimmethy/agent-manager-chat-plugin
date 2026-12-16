@@ -270,5 +270,92 @@ class EngagementEventIntegrationTests(NoNetworkTestCase):
         self.assertEqual(event["project"], "proj-1")
 
 
+class ArayaIdeaExtractorTests(NoNetworkTestCase):
+    """Tests for ArayaIdeaExtractor (FF-4)."""
+
+    def test_extract_ideas_two_ideas(self):
+        """A reply with two improvement ideas extracts two ideas."""
+        extractor = ce.ArayaIdeaExtractor()
+        reply = "You should add input validation. Also, you could improve the error handling."
+        ideas = extractor.extract_ideas(reply, "conv-1", "topic-1")
+        self.assertEqual(len(ideas), 2)
+        self.assertEqual(ideas[0]["metadata"]["source"], "cletus-araya")
+        self.assertEqual(ideas[1]["metadata"]["source"], "cletus-araya")
+
+    def test_extract_ideas_no_ideas(self):
+        """A reply with no improvement ideas extracts none."""
+        extractor = ce.ArayaIdeaExtractor()
+        reply = "I agree with that approach."
+        ideas = extractor.extract_ideas(reply, "conv-1", "topic-1")
+        self.assertEqual(len(ideas), 0)
+
+    def test_write_ideas_two_entries(self):
+        """A reply with two ideas writes two brain-dump entries."""
+        intake_queue = []
+        extractor = ce.ArayaIdeaExtractor(brain_dump_intake=ce.BrainDumpIntake(intake_queue=intake_queue))
+        reply = "You should add input validation. Also, you could improve the error handling."
+        entries = extractor.write_ideas_to_brain_dump(reply, "conv-1", "topic-1", project="proj-1")
+        self.assertEqual(len(entries), 2)
+        self.assertEqual(len(intake_queue), 2)
+        self.assertEqual(entries[0]["source"], "cletus-araya")
+        self.assertEqual(entries[1]["source"], "cletus-araya")
+        self.assertEqual(entries[0]["person"], "araya")
+        self.assertEqual(entries[0]["thread"], "conv-1")
+        self.assertEqual(entries[0]["project"], "proj-1")
+
+    def test_write_ideas_no_entries(self):
+        """A reply with no ideas writes no brain-dump entries."""
+        intake_queue = []
+        extractor = ce.ArayaIdeaExtractor(brain_dump_intake=ce.BrainDumpIntake(intake_queue=intake_queue))
+        reply = "I agree with that approach."
+        entries = extractor.write_ideas_to_brain_dump(reply, "conv-1", "topic-1")
+        self.assertEqual(len(entries), 0)
+        self.assertEqual(len(intake_queue), 0)
+
+    def test_extract_ideas_empty_reply(self):
+        """An empty reply extracts no ideas."""
+        extractor = ce.ArayaIdeaExtractor()
+        ideas = extractor.extract_ideas("", "conv-1", "topic-1")
+        self.assertEqual(len(ideas), 0)
+
+    def test_extract_ideas_none_reply(self):
+        """A None reply extracts no ideas."""
+        extractor = ce.ArayaIdeaExtractor()
+        ideas = extractor.extract_ideas(None, "conv-1", "topic-1")
+        self.assertEqual(len(ideas), 0)
+
+    def test_extract_ideas_metadata_includes_conversation_id(self):
+        """Extracted ideas include the conversation ID in metadata."""
+        extractor = ce.ArayaIdeaExtractor()
+        reply = "You should add input validation."
+        ideas = extractor.extract_ideas(reply, "conv-123", "topic-1")
+        self.assertEqual(len(ideas), 1)
+        self.assertEqual(ideas[0]["metadata"]["conversation_id"], "conv-123")
+
+    def test_extract_ideas_metadata_includes_topic(self):
+        """Extracted ideas include the topic in metadata."""
+        extractor = ce.ArayaIdeaExtractor()
+        reply = "You should add input validation."
+        ideas = extractor.extract_ideas(reply, "conv-1", "my-topic")
+        self.assertEqual(len(ideas), 1)
+        self.assertEqual(ideas[0]["metadata"]["topic"], "my-topic")
+
+    def test_extract_ideas_metadata_includes_project(self):
+        """Extracted ideas include the project in metadata."""
+        extractor = ce.ArayaIdeaExtractor()
+        reply = "You should add input validation."
+        ideas = extractor.extract_ideas(reply, "conv-1", "topic-1", project="proj-456")
+        self.assertEqual(len(ideas), 1)
+        self.assertEqual(ideas[0]["metadata"]["project"], "proj-456")
+
+    def test_extract_ideas_metadata_project_none_when_not_provided(self):
+        """Extracted ideas have project=None when not provided."""
+        extractor = ce.ArayaIdeaExtractor()
+        reply = "You should add input validation."
+        ideas = extractor.extract_ideas(reply, "conv-1", "topic-1")
+        self.assertEqual(len(ideas), 1)
+        self.assertIsNone(ideas[0]["metadata"]["project"])
+
+
 if __name__ == "__main__":
     unittest.main()
