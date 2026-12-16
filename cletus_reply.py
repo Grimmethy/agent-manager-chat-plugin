@@ -44,33 +44,71 @@ def resolve_member(client, server, query):
                 return member, None
         return None, 'not_found'
     # Non-numeric query: search by username or display name (case-insensitive).
-    query_lower = query.lower()
-    matches = []
-    for member in server.members:
-        if member.name.lower() == query_lower or (member.display_name and member.display_name.lower() == query_lower):
-            matches.append(member)
-            if len(matches) > 1:
-                return None, 'ambiguous'
+    matches = _name_matches(server, query)
+    if len(matches) > 1:
+        return None, 'ambiguous'
     return (matches[0], None) if matches else (None, 'not_found')
 
 
-async def handle_ping_one_member(client, channel, owner, query):
-    '''Ping exactly one member the owner named. Never @everyone, @here or a role.'''
+def _name_matches(server, query):
+    '''The members whose username or display name equals the query, ignoring case.'''
+    query_lower = query.lower()
+    return [m for m in getattr(server, 'members', [])
+            if m.name.lower() == query_lower or (m.display_name and m.display_name.lower() == query_lower)]
+
+
+async def handle_ping_one_member(client, channel, owner, query, text=''):
+    '''Ping exactly one member the owner named. Never @everyone, @here or a role.
+    Returns None when the ping was posted, or the refusal ('not_found' or 'ambiguous') after asking the owner which one.'''
     import discord  # local import: this module must import without discord.py (see discord_gateway.py)
     server = channel.guild
     member, error = resolve_member(client, server, query)
     if error is not None:
         log.info('handle_ping_one_member: result=%s', error)
+        ask = 'I could not pick one member for that. Who do you mean?'
+        if error == 'ambiguous':
+            names = ', '.join(m.display_name or m.name for m in _name_matches(server, query))
+            ask = f'More than one member matches ({names}). Which one do you mean?'
         await channel.send(
-            f"{owner.mention} I could not pick one member for that. Who do you mean?",
+            f"{owner.mention} {ask}",
             allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=[owner]),
         )
-        return
+        return error
     log.info('handle_ping_one_member: result=found')
     await channel.send(
-        f"Pinging {member.mention}",
+        f"Pinging {member.mention}" + (f': {text}' if text else ''),
         allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=[member]),
     )
+    return None
+
+
+PING_COMMAND = '!ping'
+
+
+def parse_ping(content):
+    '''"!ping <member> [text]" -> (member, text), or None when the message is not a ping command. A bare "!ping" gives ('', '').'''
+    parts = (content or '').strip().split(None, 2)
+    if not parts or parts[0].lower() != PING_COMMAND:
+        return None
+    return (parts[1] if len(parts) > 1 else ''), (parts[2] if len(parts) > 2 else '')
+
+
+async def handle_ping_command(message, owner_id, client=None):
+    '''Deal with "!ping <member> [text]". Returns True when the message was a ping command (the model must not answer it).
+    Only the owner's ping is carried out; a refused one (not the owner, no member named, not found, ambiguous) is filed on the handler's list.'''
+    parsed = parse_ping(message.content)
+    if parsed is None or message.author.bot:
+        return False
+    member, text = parsed
+    refused = not cletus_orders.is_owner(message, owner_id) or not member
+    if not refused:
+        refused = await handle_ping_one_member(client, message.channel, message.author, member, text) is not None
+    if refused:
+        try:
+            cletus_requests.add(message.id, message.author.id, message.channel.id, message.content)
+        except OSError:
+            log.exception('Cletus could not file a refused ping on his handler list')
+    return True
 
 
 class _LocalModel:
@@ -206,6 +244,8 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
                  use_pools=False, book=None):
     '''Return the gateway's on_allowed_event. Its .reply coroutine answers one message.'''
     async def reply(message):
+        if await handle_ping_command(message, owner_id, getattr(on_event, 'client', None)):
+            return
         content = (message.content or '').strip()
         if not cletus_orders.is_owner(message, owner_id) or not content:
             return
