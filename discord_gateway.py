@@ -142,6 +142,9 @@ def start_discord_gateway(config_path=None, on_allowed_event=None):
     except ImportError:
         cdc.set_status('off', 'discord.py is not installed')
         raise RuntimeError('Discord gateway not started: discord.py is not installed.') from None
+    if hasattr(handler, 'reply'):
+        # io-ok: only stores the client object on the handler (the function make_handler returns); no model call, no reload
+        handler.client = client  # the handler's !ping command passes it to handle_ping_one_member
 
     if config['opt_in_role_id']:
         _attach_role_button(client, gateway, config)
