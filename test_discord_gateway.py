@@ -158,7 +158,7 @@ class RoutingTests(NoNetworkTestCase):
 
 class IntentTests(unittest.TestCase):
     def test_only_required_intents(self):
-        self.assertEqual(dg.REQUIRED_INTENTS, ('guilds', 'guild_messages', 'guild_reactions', 'message_content'))
+        self.assertEqual(dg.REQUIRED_INTENTS, ('guilds', 'guild_messages', 'guild_reactions', 'message_content', 'members'))
 
 
 class RoleTests(unittest.TestCase):

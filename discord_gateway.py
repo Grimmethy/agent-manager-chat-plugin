@@ -17,9 +17,9 @@ import cletus_reply
 log = logging.getLogger('discord_gateway')
 
 PLACEHOLDER_CHANNEL_ID = 'OWNER_SET_CHANNEL_ID'
-# Least intents: guild events, guild messages, guild reactions, and message content
-# (needed to read replies; the owner enables it in the developer portal).
-REQUIRED_INTENTS = ('guilds', 'guild_messages', 'guild_reactions', 'message_content')
+# Least intents: guild events, guild messages, guild reactions, message content and server members
+# (content is needed to read replies, members to look a member up by name; the owner enables both in the developer portal).
+REQUIRED_INTENTS = ('guilds', 'guild_messages', 'guild_reactions', 'message_content', 'members')
 
 
 def refuse_placeholder(channel_id):
