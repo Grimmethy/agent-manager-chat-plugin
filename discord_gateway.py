@@ -82,8 +82,12 @@ def build_discord_client(gateway):
                 await hook()
 
         async def on_message(self, message):
+            if message.author.bot:
+                return
             channel = message.channel
-            gateway.handle_event('message', channel.id, getattr(channel, 'parent_id', None), message)
+            is_owner = str(message.author.id) == gateway.owner_user_id
+            if is_owner or cletus_reply.is_addressed_to_cletus(message, self.user.id):
+                gateway.handle_event('message', channel.id, getattr(channel, 'parent_id', None), message)
 
         async def on_disconnect(self):
             gateway.on_disconnect()
