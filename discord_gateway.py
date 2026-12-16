@@ -45,6 +45,16 @@ class CletusGateway:
             return False
         self.handled_count += 1
         if self.on_allowed_event is not None:
+            # Ping-one-member: detect !ping commands before passing to the handler.
+            if kind == 'message' and payload is not None:
+                content = (getattr(payload, 'content', '') or '').strip()
+                if content.startswith('!ping '):
+                    query = content[len('!ping '):].strip()
+                    if query:
+                        asyncio.get_event_loop().create_task(
+                            cletus_reply.handle_ping_one_member(payload.author, payload.channel.guild, payload.author, query)
+                        )
+                        return
             self.on_allowed_event(kind, payload)
         return True
 
