@@ -1,0 +1,5 @@
+{
+ "names": [],
+ "client_keywords": [],
+ "_comment": "TEMPLATE, no names here. Copy to ~/.config/cletus-discord/outgoing_denylist.json (or the path in CLETUS_OUTGOING_DENYLIST) and fill in there; never put names in this tracked file."
+}

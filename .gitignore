@@ -4,3 +4,4 @@ __pycache__/
 *.db
 outgoing_filter.log.jsonl
 outgoing_fingerprints.sqlite
+outgoing_denylist.json

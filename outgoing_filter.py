@@ -15,7 +15,10 @@ import tool_log
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FINGERPRINT_INDEX = os.path.join(HERE, 'outgoing_fingerprints.sqlite')
-DENYLIST_PATH = os.path.join(HERE, 'outgoing_denylist.json')
+# The client-name list lives outside the repo (owner decision 2026-12-15): the tracked outgoing_denylist.example.json is a template with
+# no names. Same place as the other Cletus settings (cletus_discord_config.py); CLETUS_OUTGOING_DENYLIST overrides the path.
+DENYLIST_DEFAULT = '~/.config/cletus-discord/outgoing_denylist.json'
+DENYLIST_PATH = os.path.expanduser(os.environ.get('CLETUS_OUTGOING_DENYLIST') or DENYLIST_DEFAULT)
 LOG_PATH = os.path.join(HERE, 'outgoing_filter.log.jsonl')
 ATTRIBUTION_INDEX = os.path.join(HERE, 'outgoing_attribution.json')
 FALLBACK = 'I cannot share that.'
