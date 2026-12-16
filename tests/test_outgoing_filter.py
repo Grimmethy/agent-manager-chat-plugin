@@ -88,5 +88,46 @@ class OutgoingFilterTest(unittest.TestCase):
         self.assertNotIn(raw, self.log.read_text())
 
 
+class LocalClientListTest(unittest.TestCase):
+    '''The client-name list lives in a local file outside the repo; the tracked file is a template with no names.'''
+
+    def setUp(self):
+        of._cache.clear()
+        self.addCleanup(of._cache.clear)
+
+    def test_default_list_path_is_outside_the_repo(self):
+        self.assertFalse(of.DENYLIST_PATH.startswith(of.HERE))
+        self.assertTrue(of.DENYLIST_PATH.endswith('outgoing_denylist.json'))
+        self.assertTrue(Path(of.DENYLIST_PATH).is_absolute())
+
+    def test_tracked_template_has_no_names_and_the_real_name_is_ignored_by_git(self):
+        repo = Path(of.HERE)
+        data = json.loads((repo / 'outgoing_denylist.example.json').read_text())
+        self.assertEqual(data['names'], [])
+        self.assertEqual(data['client_keywords'], [])
+        self.assertIn('outgoing_denylist.json', (repo / '.gitignore').read_text().split())
+
+    def test_environment_variable_moves_the_list(self):
+        import importlib
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict('os.environ', {'CLETUS_OUTGOING_DENYLIST': str(Path(d) / 'mine.json')}):
+            self.addCleanup(importlib.reload, of)
+            importlib.reload(of)
+            self.assertEqual(of.DENYLIST_PATH, str(Path(d) / 'mine.json'))
+
+    def test_a_listed_name_in_the_local_list_is_blocked_as_client_data(self):
+        with tempfile.TemporaryDirectory() as d:
+            lst = Path(d) / 'list.json'
+            lst.write_text(json.dumps({'names': ['Zzyzx Fixture Co'], 'client_keywords': []}))
+            with mock.patch.object(of, 'DENYLIST_PATH', str(lst)), mock.patch.object(of, 'LOG_PATH', str(Path(d) / 'log.jsonl')):
+                self.assertEqual(of._client_spans('we shipped it to zzyzx fixture co today')[0].category, 'client_data')
+                self.assertEqual(of._client_spans('nothing listed here'), [])
+
+    def test_a_missing_local_list_raises_unavailable(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(of, 'DENYLIST_PATH', str(Path(d) / 'absent.json')):
+            with self.assertRaises(RuntimeError) as cm:
+                of._client_spans('anything')
+            self.assertIn('denylist unavailable', str(cm.exception))
+
+
 if __name__ == '__main__':
     unittest.main()
