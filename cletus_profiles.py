@@ -49,19 +49,20 @@ RESTRICTED_PROFILES = {
 REQUIRED_KEYS = ('name', 'persona', 'tools', 'sources', 'sharing', 'allowedUrls', 'approval')
 
 # Profession fields (profession-per-chat): optional, so the profiles that have none (builder, property-forager, conversational) are unchanged.
-#   skill               the skill the profession activates, by name; None when it has none. Whether the skill exists is checked by
+#   skill               the skill the profession activates, by name, or a list of names when it has more than one; None when it has none. Whether the skill exists is checked by
 #                       effective_profession(), because the skills live outside this repo.
 #   folders             [{name, access}] the folders the profession sees, by name (the machine config maps names to paths); access from KNOWN_FOLDER_ACCESS
 #   provider, model     the default provider ('local' or 'claude') and model name (None = the provider's default)
-#   cloud               'owner-switch': a cloud lane only when the owner switches Cloud on
+#   fallbackProvider    the provider used when the default provider's limits are hit (from KNOWN_PROVIDERS)
+#   cloud               'owner-switch': a cloud lane only when the owner switches Cloud on; 'owner-account': the cloud model through the owner's account
 #   edits               'off' or 'on': the default of the per-chat Edits toggle
 #   mayDoWithoutAsking  names from KNOWN_ACTIONS
 #   signInWhitelist     site names the profession may sign in to without asking
 #   startingPages       titles of the context pages the profession starts with
-PROFESSION_KEYS = ('skill', 'folders', 'provider', 'model', 'cloud', 'edits', 'mayDoWithoutAsking', 'signInWhitelist', 'startingPages')
+PROFESSION_KEYS = ('skill', 'folders', 'provider', 'fallbackProvider', 'model', 'cloud', 'edits', 'mayDoWithoutAsking', 'signInWhitelist', 'startingPages')
 KNOWN_FOLDER_ACCESS = frozenset(['read-only', 'read-write'])
 KNOWN_PROVIDERS = frozenset(['local', 'claude'])
-KNOWN_CLOUD = frozenset(['owner-switch'])
+KNOWN_CLOUD = frozenset(['owner-switch', 'owner-account'])
 KNOWN_EDITS = frozenset(['off', 'on'])
 # The things a profession may do without asking. Edit, file, post and delete are not here, so no profile can list them.
 KNOWN_ACTIONS = frozenset(['read', 'search', 'run-scenarios'])
@@ -104,10 +105,22 @@ def _validate_persona(persona, profiles_dir):
     return None
 
 
+def _skill_names(skill):
+    '''The skill names a profile asks for, as a list: a name, a list of names, or None.'''
+    if skill is None:
+        return []
+    return [skill] if isinstance(skill, str) else list(skill)
+
+
+def _skill_names_ok(skill):
+    names = [skill] if isinstance(skill, str) else skill
+    return isinstance(names, list) and bool(names) and all(isinstance(n, str) and NAME_RE.match(n) for n in names)
+
+
 def _validate_profession_fields(data, name):
     '''Check the optional profession fields that are present. Returns why it is refused, or None.'''
-    if 'skill' in data and data['skill'] is not None and (not isinstance(data['skill'], str) or not NAME_RE.match(data['skill'])):
-        return 'skill must be a skill name or null'
+    if 'skill' in data and data['skill'] is not None and not _skill_names_ok(data['skill']):
+        return 'skill must be a skill name, a list of skill names, or null'
     if 'folders' in data:
         folders = data['folders']
         if not isinstance(folders, list):
@@ -122,6 +135,8 @@ def _validate_profession_fields(data, name):
                 return 'profile ' + name + ' may only have read-only folders'
     if 'provider' in data and data['provider'] not in KNOWN_PROVIDERS:
         return 'provider must be one of ' + ', '.join(sorted(KNOWN_PROVIDERS))
+    if 'fallbackProvider' in data and data['fallbackProvider'] not in KNOWN_PROVIDERS:
+        return 'fallbackProvider must be one of ' + ', '.join(sorted(KNOWN_PROVIDERS))
     if 'model' in data and data['model'] is not None and (not isinstance(data['model'], str) or not data['model'].strip()):
         return 'model must be a model name or null'
     if 'cloud' in data and data['cloud'] not in KNOWN_CLOUD:
@@ -141,10 +156,11 @@ def _validate_profession_fields(data, name):
 def effective_profession(profile, available_skills):
     '''The profession a new chat starts as. A profile that names a skill that does not exist starts the chat as Conversational with a note
     for the first message. Returns {'profession': name, 'note': text or None}.'''
-    skill = profile.get('skill')
-    if skill and skill not in available_skills:
+    missing = [n for n in _skill_names(profile.get('skill')) if n not in available_skills]
+    if missing:
         return {'profession': 'conversational',
-                'note': 'The ' + profile['name'] + ' profile names the skill ' + repr(skill) + ', which does not exist, so this chat started as Conversational.'}
+                'note': 'The ' + profile['name'] + ' profile names the skill ' + ', '.join(repr(n) for n in missing)
+                        + ', which does not exist, so this chat started as Conversational.'}
     return {'profession': profile['name'], 'note': None}
 
 
