@@ -51,6 +51,10 @@ RESTRICTED_PROFILES = {
     'accountant': {'tools': [], 'sharing': 'closed', 'edits': 'off'},
 }
 
+# The profession a chat starts as when none is chosen (and the one a profile that cannot be used falls back to). Choosing it for a chat
+# or for Discord is wiring, which is not here: this only names it.
+DEFAULT_PROFESSION = 'conversational'
+
 REQUIRED_KEYS = ('name', 'persona', 'tools', 'sources', 'sharing', 'allowedUrls', 'approval')
 
 # Profession fields (profession-per-chat): optional, so the profiles that have none (builder, property-forager, conversational) are unchanged.
@@ -257,6 +261,23 @@ def resolve_persona(profile, profiles_dir):
 def offered_tools(profile):
     '''The tools a session with this profile is offered, in profile order.'''
     return [t for t in profile['tools'] if t in KNOWN_TOOLS]
+
+
+def _fallback_offer():
+    '''What a chat is offered when its profile cannot be used: no tools, no sources, no urls, nothing shared, the strictest approval.'''
+    return {'tools': [], 'sources': [], 'sharing': 'closed', 'allowedUrls': [],
+            'approval': {'start': 'owner-starts', 'send': 'brief-approved-until-95'}}
+
+
+def session_offer_or_fallback(profile_name, profiles_dir):
+    '''Like session_offer, but a profile that is unknown, cannot be read or fails its checks never stops the chat: it starts with no
+    tools as the default profession, with a note for the first message. Returns {'profession', 'offer', 'note'}; note is None when
+    the profile loaded.'''
+    try:
+        return {'profession': profile_name, 'offer': session_offer(profile_name, profiles_dir), 'note': None}
+    except ProfileError as e:
+        return {'profession': DEFAULT_PROFESSION, 'offer': _fallback_offer(),
+                'note': 'The profile for this chat could not be used (' + str(e) + '), so this chat started with no tools.'}
 
 
 def session_offer(profile_name, profiles_dir):
