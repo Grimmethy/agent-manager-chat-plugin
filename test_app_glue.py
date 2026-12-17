@@ -263,5 +263,24 @@ class TestStateDirChmodIsBestEffort(unittest.TestCase):
         self.assertIn("Operation not permitted", r.stderr)
 
 
+class TestAppImportsWhenRunAsAScript(unittest.TestCase):
+    """`python app.py` runs app.py as __main__, so any module it pulls in that does
+    `from app import ...` at top level imports app.py a second time while routes.restore_plan is
+    half-loaded (ImportError: cannot import name 'restore_plan_bp'). A plain `import app` hides
+    this, so load app.py by path under a name other than 'app' (and not '__main__', so the
+    Discord gateway and server are not started) in a fresh interpreter."""
+
+    def test_app_py_loads_by_path_and_registers_restore_plan_bp(self):
+        import subprocess
+        code = ("import runpy\n"
+                "ns = runpy.run_path('app.py', run_name='app_script')\n"
+                "print('registered', 'restore-plan-bp' in ns['app'].blueprints)\n")
+        env = dict(os.environ, AGENT_MANAGER_CHAT_STORAGE_DIR=tempfile.mkdtemp())
+        r = subprocess.run([sys.executable, "-c", code], cwd=str(Path(__file__).parent),
+                           env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("registered True", r.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
