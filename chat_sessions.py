@@ -196,6 +196,28 @@ def set_chosen_project(storage_dir: Path, session_id: str, project: str):
     return session
 
 
+def set_edits(storage_dir: Path, session_id: str, on: bool):
+    """The per-chat Edits toggle (chat toggles FF-1). Off by default: a session with no 'edits' key is off. Persists the flag, appends a
+    one-line system note so the model and the UI both see the change, and returns {'session', 'policy'}; or None when the session does not
+    exist or is no longer active. A profession that is always off (chat_sandbox.ALWAYS_OFF_PROFESSIONS) stays off and the policy says why,
+    so the caller can refuse. The policy is computed by chat_sandbox.resolve_policy; nothing here starts a sandbox."""
+    import chat_sandbox
+    session = _read_session(storage_dir, session_id)
+    if session is None or session.get("status") != "active":
+        return None
+    locked, _reason = chat_sandbox.edits_locked(session.get("profession"))
+    if locked:
+        on = False
+    session["edits"] = bool(on)
+    session.setdefault("transcript", []).append(
+        {"role": "system", "text": "Edits turned " + ("on (red mark)" if on else "off (sandbox)")}
+    )
+    _touch(session)
+    _write_session(storage_dir, session)
+    policy = chat_sandbox.resolve_policy(on, session.get("profession"), chat_sandbox.scratch_dir_for(storage_dir, session_id))
+    return {"session": session, "policy": policy}
+
+
 def _read_session(storage_dir: Path, session_id: str):
     _migrate_legacy_store(storage_dir)
     try:
