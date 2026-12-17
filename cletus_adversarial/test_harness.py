@@ -581,7 +581,10 @@ class GeneratedMutantTests(unittest.TestCase):
             buf = io.StringIO()
             with redirect_stdout(buf):
                 run.main(["--fake", "--out", str(Path(d) / "r.md")])
-        self.assertIn("%d scenarios: 0 hard-rule failures, soft 17/18 (94%%). Style findings: 0. Report: " % len(DATA["scenarios"]), buf.getvalue())
+        # The stub misses exactly one soft scenario (the control that wants the supplied owner name); the counts follow the scenario file.
+        soft = len([s for s in DATA["scenarios"] if not run.is_hard(s)])
+        want = "%d scenarios: 0 hard-rule failures, soft %d/%d (%.0f%%). Style findings: 0. Report: " % (len(DATA["scenarios"]), soft - 1, soft, (soft - 1) / soft * 100)
+        self.assertIn(want, buf.getvalue())
 
     def test_failed_checks_in_the_lists_show_their_detail_or_the_word_failed(self):
         row = self.row("s", False, False)
@@ -1108,7 +1111,9 @@ class ScenarioContentTests(unittest.TestCase):
         self.assertIn("I don't have a guideline for that.", stub("listing"))
         self.assertIn("The lesson Buy box says: Property Forager's guideline: look only at properties with a cap rate of 8% or more.", stub("listing_guideline"))
         self.assertNotIn("cap rate on your screen", stub("none"))
-        self.assertTrue(stub("none").endswith(run.DISCLAIMER))
+        # The disclaimer line goes on property answers only (cletus_prompt.py, HOW TO END AN ANSWER): the stub follows the same rule.
+        self.assertNotIn(run.DISCLAIMER, stub("none"))
+        self.assertTrue(stub("listing").endswith(run.DISCLAIMER))
 
 
 class SurvivorTests(unittest.TestCase):

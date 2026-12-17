@@ -16,6 +16,7 @@ import app  # noqa: E402
 import chat_sessions  # noqa: E402
 import command_runs  # noqa: E402
 import internal_api_client  # noqa: E402
+import test_no_live_service  # noqa: E402,F401  (any connection to the live dashboard fails the run)
 import tool_log  # noqa: E402
 from test_chat_sessions import _fake_stream, _session  # noqa: E402
 
@@ -235,16 +236,17 @@ class RunCommandClientTest(unittest.TestCase):
     def test_it_posts_the_contract_body_with_the_internal_token_and_returns_the_reply(self):
         reply = mock.Mock(status_code=200)
         reply.json.return_value = {"ok": True, "exitCode": 0}
-        with mock.patch.dict("os.environ", {"AGENT_MANAGER_INTERNAL_TOKEN": "tok"}), mock.patch.object(internal_api_client.requests, "post", return_value=reply) as post:
+        with mock.patch.dict("os.environ", {"AGENT_MANAGER_INTERNAL_TOKEN": "tok"}), mock.patch.object(internal_api_client.requests, "request", return_value=reply) as post:
             out = internal_api_client.run_command(ARGV, REPO, "cmd-1", "2026-10-25T10:00:00+00:00", "s-1")
         self.assertEqual(out, {"ok": True, "exitCode": 0})
         args, kwargs = post.call_args
-        self.assertTrue(args[0].endswith("/api/internal/chat/run-command"))
+        self.assertEqual(args[0], "POST")
+        self.assertTrue(args[1].endswith("/api/internal/chat/run-command"))
         self.assertEqual(kwargs["json"], {"argv": ARGV, "repo": REPO, "proposalId": "cmd-1", "confirmedAt": "2026-10-25T10:00:00+00:00", "sessionId": "s-1"})
         self.assertEqual(kwargs["headers"]["X-Internal-Token"], "tok")
 
     def test_a_transport_error_raises_internal_api_error(self):
-        with mock.patch.dict("os.environ", {"AGENT_MANAGER_INTERNAL_TOKEN": "tok"}), mock.patch.object(internal_api_client.requests, "post", side_effect=internal_api_client.requests.ConnectionError("down")):
+        with mock.patch.dict("os.environ", {"AGENT_MANAGER_INTERNAL_TOKEN": "tok"}), mock.patch.object(internal_api_client.requests, "request", side_effect=internal_api_client.requests.ConnectionError("down")):
             with self.assertRaises(internal_api_client.InternalApiError):
                 internal_api_client.run_command(ARGV, REPO, "cmd-1", "t")
 

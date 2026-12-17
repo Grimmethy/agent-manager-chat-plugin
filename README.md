@@ -1,51 +1,38 @@
 # agent-manager-chat-plugin
 
-Standalone extraction of agent-manager's in-tree dashboard "Chat" feature (system-wide
-sidebar, Claude + local-model providers, real Read/Grep/Glob/Edit/Write/Bash tool access,
-local-provider worker preemption) into its own toggleable plugin, following the
-`plugins.json` "process + proxy" pattern agent-manager's hardware-tab plugins already use
-(see `agent-manager-hardware-plugin` for the reference shape), extended with a new
-`slotKind: "persistent-sidebar"` since Chat needs to stay visible across every tab, not
-own a single tab region.
+The Chat plugin for agent-manager: a standalone Flask app (`app.py`) that runs as its own process, is started and stopped by the
+dashboard's plugin process manager, and answers `GET /healthz` for liveness. It serves the chat sidebar and its HTTP API, a few
+profile-specific routes (Cletus and Outreach) and a Discord gateway. Default port 7442 (`AGENT_MANAGER_CHAT_PLUGIN_PORT`), bound to
+127.0.0.1.
 
-Full design/rollout plan: `/home/wok/.claude/plans/immutable-noodling-axolotl.md` in the
-agent-manager checkout that authored this repo.
+## What it does
 
-## Status: Phase 1 (in progress)
-
-A standalone Flask app that boots and serves the real Chat routes independently of
-agent-manager's dashboard process -- but Phase 1 deliberately keeps the SAME direct
-filesystem/subprocess coupling to the core agent-manager repo the in-tree feature always
-had (reads its `agent-manager.env`/`plugins.json`/`projects.json`, `instances/`,
-`queue/`, shells out to its `scripts/gpu-arbiter-cli.js`), via `AGENT_MANAGER_CORE_REPO_ROOT`.
-Phase 2/3 of the plan replaces this with a small internal API agent-manager exposes
-instead, so this repo no longer needs read/write access to the core repo's runtime state
-at all. The in-tree Chat feature in `agent-manager` is untouched and fully live until
-cutover (Phase 4).
-
-**What's vendored into this repo** (self-contained, verified): `chat_sessions.py`,
-`chat_preempt.py` (extracted from agent-manager's `app.py` in PR #270 first, then copied
-here verbatim -- see that PR for why: safety-critical SIGKILL/lock logic, extracted as a
-real, tested module rather than hand-transcribed), `single_flight_lock.py`,
-`ollama_client.py`.
-
-**What stays pointed at the core repo, NOT vendored** (confirmed live, not just by
-reading): `src/claude-client.js` and `src/local-tool-client.js`. Both were originally
-assessed as "comparatively self-contained" in the plan's design pass -- that assessment
-was wrong for `claude-client.js`, caught by actually running it: it requires
-`src/local-client.js` (10+ further pipeline-internal modules) plus `sandbox.js`,
-`side-finding.js`, `incident-amplification.js`, `concepts.js` -- genuine pipeline
-features Chat's `allow_amplification=True` path really exercises (a Claude chat turn can
-raise real side-findings into the brain dump and record concept-build tallies), not
-incidental bloat safe to strip. `model_stats_client.py` similarly stays pointed at the
-core repo's `src/model-stats-db.js` (writes into `model-stats.db`, which lives there).
+- **Chat sessions** (`chat_sessions.py`, `routes/chat.py`, `templates/chat.html`, `static/`): a persistent sidebar and a multi-pane page.
+  A chat has a provider (a local model, or Claude through an account from the accounts registry), a transcript, an optional
+  read-only flag and an optional reservation of the local model. Routes live under `/api/chat/` (new, sessions, message, close,
+  reserve, swap, project, inject, command confirmation, templates, terminal sessions).
+- **Providers.** The local provider reaches the dashboard's internal chat API over HTTP through `internal_api_client.py`
+  (`local_tool_client.py` is a thin shim over it): roots, preempt, reserve, run-command and the streamed local turn. This repo holds
+  no GPU lock and reads no queue state itself. The Claude provider is `claude_client.py`, which shells out to the dashboard
+  repo's own Claude client (`AGENT_MANAGER_CORE_REPO_ROOT`), and `model_stats_client.py` records each call in the dashboard's
+  model statistics. `ollama_client.py` holds the local model name and options.
+- **Model swap** (`handoff.py`, `limit_errors.py`): change the provider or model of a live chat without losing the conversation
+  (see "Model swap" below).
+- **Accounts** (`accounts.py`, `routes/accounts.py`): the registry of Claude accounts a chat can use, with token files read at call time.
+- **Terminal sessions** (`session_agent.py`, `statusline_writer.py`): a small stdlib-only agent that lists Claude Code terminal sessions
+  on a machine and serves them read-only to the chat panel (see "Session agent" below).
+- **Cletus** (`cletus_*.py`, `routes/cletus.py`, `cletus_adversarial/`, `profiles/`): a profile that answers a property-research
+  client's questions from supplied data, with a signed, one-at-a-time gateway, a prompt, figure and privacy checks, a Discord community
+  mode (`discord_gateway.py`, `cletus-discord.example.toml`) and an adversarial harness (`cletus_adversarial/run.py`) that plays
+  scenarios against it. `src/cletus/` holds the Node side of the conversation handler and `src/digest/` the weekly digest.
+- **Outreach posting** (`outreach_posting.py`, `routes/outreach.py`): publishes released posts to Discord through an injected client.
 
 ## Running
 
 ```
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-set -a; source /media/model-cache/github/agent-manager/agent-manager.env; set +a
-AGENT_MANAGER_CORE_REPO_ROOT=/media/model-cache/github/agent-manager \
+AGENT_MANAGER_CORE_REPO_ROOT=/path/to/agent-manager \
+AGENT_MANAGER_INTERNAL_TOKEN=<the dashboard's internal token> \
 AGENT_MANAGER_CHAT_PLUGIN_PORT=7442 \
 .venv/bin/python app.py
 
@@ -53,16 +40,25 @@ curl localhost:7442/healthz
 curl localhost:7442/api/chat/active
 ```
 
-Verified live 2026-09-15: `/healthz`, `/api/chat/active` (correctly resolves all 11
-`_chat_roots()` entries from the core repo's real `plugins.json`/`projects.json`), a
-Claude-provider turn (correctly reaches the real `claude-client.js`, correctly refuses
-without `CLAUDE_CODE_OAUTH_TOKEN` set), and a local-provider turn (the chat-preempt chain
-fires against live `instances/`/`queue/` state, `local-tool-client.js` spawns and runs a
-real turn against the live Ollama backend).
+`AGENT_MANAGER_CORE_DASHBOARD_URL` (default `http://localhost:7420`) is where the dashboard's internal API listens. `app.py` currently
+starts Flask's development server; a production server is a separate change.
 
-Session storage lives at `~/.local/state/agent-manager-chat-plugin/sessions/` by
-default (override with `AGENT_MANAGER_CHAT_STORAGE_DIR`) -- independent of the core
-repo's own root, unlike the in-tree feature's hardcoded `CHAT_STORAGE_DIR`.
+Session storage lives at `~/.local/state/agent-manager-chat-plugin/sessions/` by default (override with
+`AGENT_MANAGER_CHAT_STORAGE_DIR`), independent of the dashboard repo.
+
+## Tests
+
+Python tests are the `test_*.py` files in the repo root and in `cletus_adversarial/` (the `tests/` folder is not collected by the command below); the browser-side modules have
+`node --test` tests in `test/`. Run the Python suite from the repo root with the repo's virtualenv:
+
+```
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -p 'test*.py'
+```
+
+No test may reach a live service. `test_no_live_service.py` makes any attempt to open a socket to the dashboard's port 7420 raise
+an error that fails the run, and a whole-suite run loads it; a test that needs the internal API patches `requests.request` or the
+`internal_api_client` function with a fake. A test module that exercises the client imports `test_no_live_service` itself, so
+it is guarded when run alone too.
 
 ## Session agent (`session_agent.py`)
 
@@ -147,18 +143,18 @@ One chat panel can show terminal sessions from several machines, each running it
 - **A host that is down is skipped, not fatal.** `GET api/chat/terminal-sessions` answers `{enabled, reachable, sessions, hosts, skipped}`: `hosts` are the configured names in config order, every row in `sessions` carries a `host`, `skipped` has one `{host, reason}` per host that failed (the reason is the exception class name, or `unexpected shape`), and `reachable` is true while at least one host answered. Hosts that answered are listed as usual.
 - **Events.** `GET api/chat/terminal-sessions/events?host=<name>` streams one host's events, tagged with that host. The `host` parameter is optional with a single configured host; with several it is required (400 when missing, 404 for an unknown name, 502 when that host cannot be reached).
 
-Worked example, wok (this machine) plus grimm. Token files live outside the repository, mode 0600. The grimm address below is the one in use when this was written: check `tailscale status` for the current one.
+Worked example, this machine plus one other. Token files live outside the repository, mode 0600. Use the other machine's own address.
 
 ```
 AGENT_MANAGER_SESSION_AGENT_URLS='[
-  {"host": "wok",   "url": "http://127.0.0.1:7450",      "tokenFile": "/home/wok/.local/state/agent-manager/session-agent.token"},
-  {"host": "grimm", "url": "http://100.96.112.78:7450",  "tokenFile": "/home/wok/.config/agent-manager-chat-plugin/grimm-session-agent.token"}
+  {"host": "local",  "url": "http://127.0.0.1:7450", "tokenFile": "~/.local/state/agent-manager/session-agent.token"},
+  {"host": "second", "url": "http://<second-machine-address>:7450", "tokenFile": "~/.config/agent-manager-chat-plugin/second-session-agent.token"}
 ]'
 ```
 
-The first token file is the default `--token-file` of the local agent (`--token auto`). The second holds a copy of the token the grimm agent printed or wrote; copy it by hand, keep it 0600, and never commit it. On grimm the agent must listen beyond loopback and name the address it is reached by: `session_agent.py --bind 0.0.0.0 --token auto --allow-host 100.96.112.78` (a non-loopback bind refuses to start without a token).
+The first token file is the default `--token-file` of the local agent (`--token auto`). The second holds a copy of the token the second machine's agent printed or wrote; copy it by hand, keep it 0600, and never commit it. On the second machine the agent must listen beyond loopback and name the address it is reached by: `session_agent.py --bind 0.0.0.0 --token auto --allow-host <second-machine-address>` (a non-loopback bind refuses to start without a token).
 
-**Extra chat roots.** `AGENT_MANAGER_CHAT_EXTRA_ROOTS` (colon-separated paths, for example `/media/model-cache/github/crosslister:/media/model-cache/github/books`) adds repos that are neither plugins nor projects to the roots the chat can read. They are appended after the roots core reports, so the primary root does not change; a path that is not an existing directory, or is already listed, is skipped (deduplicated). Unset changes nothing. Roots stay read-only for the local provider.
+**Extra chat roots.** `AGENT_MANAGER_CHAT_EXTRA_ROOTS` (colon-separated paths, for example `/path/to/repo-a:/path/to/repo-b`) adds repos that are neither plugins nor projects to the roots the chat can read. They are appended after the roots core reports, so the primary root does not change; a path that is not an existing directory, or is already listed, is skipped (deduplicated). Unset changes nothing. Roots stay read-only for the local provider.
 
 ## Model swap (multi-chat)
 

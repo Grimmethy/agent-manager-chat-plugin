@@ -115,8 +115,9 @@ class StreamMessageStoresCleanedTextTest(unittest.TestCase):
 
     def test_stream_message_stores_the_cleaned_response_not_the_raw_stream(self):
         session_id = self._seed_active_session()
-        raw = "Real answer.\n\nCONTEXT-LOG: distilled summary\nTASK-REF: t-1"
-        cleaned = "Real answer."
+        cleaned = "Here is the real answer."  # at least chat_sessions._MIN_RECOVERED_CHARS long: a shorter reply is treated as an empty turn
+        self.assertGreaterEqual(len(cleaned), chat_sessions._MIN_RECOVERED_CHARS)
+        raw = cleaned + "\n\nCONTEXT-LOG: distilled summary\nTASK-REF: t-1"
 
         def fake_stream(**kwargs):
             # Simulates local-tool-client.js: streams the RAW text chunk by chunk (as
@@ -136,6 +137,26 @@ class StreamMessageStoresCleanedTextTest(unittest.TestCase):
     def test_stream_message_still_appends_the_footer_to_the_cleaned_text(self):
         session_id = self._seed_active_session()
 
+        reply = "pong, the full answer."  # at least chat_sessions._MIN_RECOVERED_CHARS long
+        self.assertGreaterEqual(len(reply), chat_sessions._MIN_RECOVERED_CHARS)
+
+        def fake_stream(**kwargs):
+            for ch in reply:
+                yield {"type": "chunk", "text": ch}
+            yield {"type": "final", "response": reply, "turnsUsed": 2,
+                   "forcedSummary": True, "forcedSummaryReason": "voluntary-stop"}
+
+        with mock.patch.object(chat_sessions.local_tool_client, "stream_plan_with_tools", fake_stream):
+            list(chat_sessions.stream_message(self.storage_dir, session_id, "hi"))
+
+        stored = chat_sessions._read_sessions(self.storage_dir)[session_id]
+        # voluntary-stop gets no footer at all (see StreamLocalFooterTest) -- confirms
+        # the fix didn't accidentally start adding one.
+        self.assertEqual(stored["transcript"][-1]["text"], reply)
+
+    def test_a_reply_shorter_than_the_minimum_is_stored_as_the_empty_turn_notice(self):
+        session_id = self._seed_active_session()
+
         def fake_stream(**kwargs):
             for ch in "pong":
                 yield {"type": "chunk", "text": ch}
@@ -146,9 +167,7 @@ class StreamMessageStoresCleanedTextTest(unittest.TestCase):
             list(chat_sessions.stream_message(self.storage_dir, session_id, "hi"))
 
         stored = chat_sessions._read_sessions(self.storage_dir)[session_id]
-        # voluntary-stop gets no footer at all (see StreamLocalFooterTest) -- confirms
-        # the fix didn't accidentally start adding one.
-        self.assertEqual(stored["transcript"][-1]["text"], "pong")
+        self.assertTrue(stored["transcript"][-1]["text"].startswith(chat_sessions.EMPTY_REPLY_NOTICE))
 
 
 class StreamLocalContextLogSessionIdTest(unittest.TestCase):
