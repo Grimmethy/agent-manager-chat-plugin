@@ -1,0 +1,41 @@
+/* State effects for a chat pane and its header band (spec: docs/chat-effects.md; classes chosen by static/chat-effects.js).
+   Tokens first, so the owner can tune a number in one place. The two reserved colours repeat static/professions.json. */
+:root {
+  --fx-critical: #F28C28;        /* reserved: critical orange (professions.json reserved.critical) */
+  --fx-disconnected: #808080;    /* reserved: disconnected grey (professions.json reserved.disconnected) */
+  --fx-shake-distance: 2px;      /* sideways nudge each way; small enough to stay inside the pane's own padding at 375 px */
+  --fx-shake-duration: 1.6s;     /* one nudge burst then a rest, repeated until the chat is opened */
+  --fx-pulse-duration: 4s;       /* slow: one breath every four seconds */
+  --fx-pulse-dim: 0.45;          /* lowest border opacity of the transient critical pulse */
+  --fx-border-width: 3px;
+  --fx-desaturate: 0.1;          /* saturation left on a disconnected header */
+}
+
+/* The shake only transforms the pane (no layout change) and the host clips any overhang, so the page never scrolls sideways. */
+.chat-fx-host { overflow-x: clip; }
+.fx-shake { animation: fx-shake var(--fx-shake-duration) ease-in-out infinite; }
+@keyframes fx-shake {
+  0%, 40%, 100% { transform: translateX(0); }
+  8%, 24% { transform: translateX(calc(-1 * var(--fx-shake-distance))); }
+  16%, 32% { transform: translateX(var(--fx-shake-distance)); }
+}
+
+.fx-critical { border: var(--fx-border-width) solid var(--fx-critical); }
+.fx-critical-pulse { border: var(--fx-border-width) solid var(--fx-critical); animation: fx-pulse var(--fx-pulse-duration) ease-in-out infinite; }
+@keyframes fx-pulse {
+  0%, 100% { border-color: var(--fx-critical); opacity: 1; }
+  50% { border-color: var(--fx-critical); opacity: var(--fx-pulse-dim); }
+}
+.fx-critical-static { border: var(--fx-border-width) dashed var(--fx-critical); opacity: 0.8; }
+
+.fx-disconnected { border: var(--fx-border-width) solid var(--fx-disconnected); }
+.fx-disconnected .chat-header-band, .fx-disconnected .chat-switcher { filter: saturate(var(--fx-desaturate)); }
+
+/* The static marker that replaces motion: a short word in the header band; it truncates instead of widening the band. */
+.chat-fx-marker { display: inline-block; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; padding: 0 6px; border: 1px solid currentColor; border-radius: 4px; }
+.fx-needs-marker .chat-fx-marker, .fx-critical-static .chat-fx-marker, .fx-disconnected .chat-fx-marker { font-weight: 600; }
+
+/* Belt and braces: even if a motion class is applied, the system setting stops the animation. */
+@media (prefers-reduced-motion: reduce) {
+  .fx-shake, .fx-critical-pulse { animation: none; }
+}

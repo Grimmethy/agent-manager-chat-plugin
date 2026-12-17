@@ -46,6 +46,8 @@ starts Flask's development server; a production server is a separate change.
 Session storage lives at `~/.local/state/agent-manager-chat-plugin/sessions/` by default (override with
 `AGENT_MANAGER_CHAT_STORAGE_DIR`), independent of the dashboard repo.
 
+Profession colours: `static/professions.json` (preview page `static/professions-preview.html`). State effects (shake, critical pulse, disconnected, reduced motion): `docs/chat-effects.md`.
+
 ## Tests
 
 Python tests are the `test_*.py` files in the repo root and in `cletus_adversarial/` (the `tests/` folder is not collected by the command below); the browser-side modules have
