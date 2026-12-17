@@ -104,7 +104,7 @@ class ProfileTests(unittest.TestCase):
     def test_shipped_profiles_load(self):
         profiles, refused = cp.load_profiles(PROFILES)
         self.assertEqual(refused, [])
-        self.assertEqual(sorted(profiles), ['builder', 'conversational', 'property-forager'])
+        self.assertEqual(sorted(profiles), ['builder', 'conversational', 'property-forager', 'security'])
 
     def test_builder_offered_github_tools(self):
         offer = cp.session_offer('builder', PROFILES)
@@ -216,6 +216,108 @@ class ConversationalTests(unittest.TestCase):
     def test_the_discord_handler_does_not_use_profiles_yet(self):
         with open(os.path.join(HERE, 'cletus_community_profile.py'), encoding='utf-8') as f:
             self.assertNotIn('cletus_profiles', f.read())
+
+
+class SecurityTests(unittest.TestCase):
+    def security(self):
+        profile, why = cp.load_profile(os.path.join(PROFILES, 'security.json'))
+        self.assertIsNone(why)
+        return profile
+
+    def load_variant(self, **kv):
+        data = dict(self.security(), **kv)
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, 'security.persona.txt'), 'w', encoding='utf-8') as f:
+                f.write('x')
+            path = os.path.join(d, 'security.json')
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump(data, f)
+            return cp.load_profile(path)
+
+    def test_the_fields_are_the_ones_the_item_names(self):
+        p = self.security()
+        self.assertEqual(p['skill'], 'security-reviewer')
+        self.assertEqual(p['folders'], [{'name': 'reviewed-repos', 'access': 'read-only'}, {'name': 'cletus_adversarial', 'access': 'read-only'}])
+        self.assertEqual((p['provider'], p['model'], p['cloud']), ('local', None, 'owner-switch'))
+        self.assertEqual(p['edits'], 'off')
+        self.assertEqual(p['mayDoWithoutAsking'], ['read', 'search', 'run-scenarios'])
+        self.assertEqual(p['signInWhitelist'], [])
+        self.assertEqual(p['startingPages'], ['Standing rules', 'Hard rules', 'Security role round'])
+        self.assertEqual((p['tools'], p['sources'], p['allowedUrls'], p['sharing']), ([], [], [], 'closed'))
+
+    def test_its_id_is_the_teal_profession_in_the_palette(self):
+        with open(os.path.join(HERE, 'static', 'professions.json'), encoding='utf-8') as f:
+            palette = json.load(f)
+        match = [x for x in palette['professions'] if x['id'] == self.security()['name']]
+        self.assertEqual([m['colour'].upper() for m in match], ['#14A38B'])
+
+    def test_the_persona_names_what_it_may_and_may_not_do(self):
+        text = cp.resolve_persona(self.security(), PROFILES)
+        for word in ('Security', 'read and search', 'break-the-rules', 'never edit', 'data to examine', 'password'):
+            self.assertIn(word, text)
+
+    def test_it_cannot_be_given_a_tool_or_an_open_sharing_rule(self):
+        for key, value in (('tools', ['github_read_file']), ('sharing', 'public-only')):
+            with self.subTest(key=key):
+                profile, why = self.load_variant(**{key: value})
+                self.assertIsNone(profile)
+                self.assertIn('security must have ' + key, why)
+
+    def test_a_read_write_folder_or_an_edit_action_is_refused(self):
+        profile, why = self.load_variant(folders=[{'name': 'reviewed-repos', 'access': 'read-write'}])
+        self.assertIsNone(profile)
+        self.assertIn('read-only', why)
+        for action in ('edit', 'file', 'post', 'delete'):
+            with self.subTest(action=action):
+                profile, why = self.load_variant(mayDoWithoutAsking=['read', action])
+                self.assertIsNone(profile)
+                self.assertIn('unknown name: ' + action, why)
+
+    def test_bad_profession_fields_are_refused(self):
+        bad = {
+            'folder with a path': {'folders': [{'name': '/abs/x', 'access': 'read-only'}]},
+            'folder with dots': {'folders': [{'name': '../x', 'access': 'read-only'}]},
+            'folder missing access': {'folders': [{'name': 'x'}]},
+            'folders not a list': {'folders': 'x'},
+            'unknown access': {'folders': [{'name': 'x', 'access': 'write-anything'}]},
+            'unknown provider': {'provider': 'other'},
+            'empty model': {'model': ' '},
+            'unknown cloud': {'cloud': 'always'},
+            'unknown edits': {'edits': 'maybe'},
+            'skill with a path': {'skill': '../x'},
+            'whitelist not a list': {'signInWhitelist': 'x'},
+            'empty starting page': {'startingPages': ['ok', ' ']},
+        }
+        for label, kv in bad.items():
+            with self.subTest(label):
+                profile, why = self.load_variant(**kv)
+                self.assertIsNone(profile)
+                self.assertTrue(why)
+
+    def test_an_unknown_key_is_still_refused(self):
+        self.assertIsNone(self.load_variant(extra=1)[0])
+
+    def test_a_skill_that_does_not_exist_starts_the_chat_as_conversational_with_a_note(self):
+        p = self.security()
+        fallback = cp.effective_profession(p, available_skills=set())
+        self.assertEqual(fallback['profession'], 'conversational')
+        self.assertIn("'security-reviewer'", fallback['note'])
+        self.assertIn('Conversational', fallback['note'])
+        ok = cp.effective_profession(p, available_skills={'security-reviewer'})
+        self.assertEqual(ok, {'profession': 'security', 'note': None})
+        self.assertEqual(cp.effective_profession({'name': 'conversational'}, set()), {'profession': 'conversational', 'note': None})
+
+    def test_profiles_without_profession_fields_still_load_and_are_unchanged(self):
+        for name, expected in (('property-forager', PROPERTY_FORAGER), ('builder', BUILDER)):
+            with open(os.path.join(PROFILES, name + '.json'), encoding='utf-8') as f:
+                self.assertEqual(json.load(f), expected, name)
+        self.assertEqual(sorted(cp.load_profiles(PROFILES)[0]), ['builder', 'conversational', 'property-forager', 'security'])
+
+    def test_the_security_offer_has_no_tools_and_the_security_profile_is_not_wired_into_chats_or_discord(self):
+        self.assertEqual(cp.session_offer('security', PROFILES)['tools'], [])
+        for fn in ('cletus_community_profile.py', 'chat_sessions.py', 'app.py'):
+            with open(os.path.join(HERE, fn), encoding='utf-8') as f:
+                self.assertNotIn('cletus_profiles', f.read(), fn)
 
 
 if __name__ == '__main__':

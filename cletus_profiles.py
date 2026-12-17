@@ -43,9 +43,30 @@ KNOWN_PERSONA_REFS = frozenset(['cletus_prompt'])
 # 'conversational' waits for C9; this module only guarantees what the profile can hold.
 RESTRICTED_PROFILES = {
     'conversational': {'tools': [], 'sources': [], 'allowedUrls': [], 'sharing': 'closed'},
+    'security': {'tools': [], 'sharing': 'closed'},
 }
 
 REQUIRED_KEYS = ('name', 'persona', 'tools', 'sources', 'sharing', 'allowedUrls', 'approval')
+
+# Profession fields (profession-per-chat): optional, so the profiles that have none (builder, property-forager, conversational) are unchanged.
+#   skill               the skill the profession activates, by name; None when it has none. Whether the skill exists is checked by
+#                       effective_profession(), because the skills live outside this repo.
+#   folders             [{name, access}] the folders the profession sees, by name (the machine config maps names to paths); access from KNOWN_FOLDER_ACCESS
+#   provider, model     the default provider ('local' or 'claude') and model name (None = the provider's default)
+#   cloud               'owner-switch': a cloud lane only when the owner switches Cloud on
+#   edits               'off' or 'on': the default of the per-chat Edits toggle
+#   mayDoWithoutAsking  names from KNOWN_ACTIONS
+#   signInWhitelist     site names the profession may sign in to without asking
+#   startingPages       titles of the context pages the profession starts with
+PROFESSION_KEYS = ('skill', 'folders', 'provider', 'model', 'cloud', 'edits', 'mayDoWithoutAsking', 'signInWhitelist', 'startingPages')
+KNOWN_FOLDER_ACCESS = frozenset(['read-only', 'read-write'])
+KNOWN_PROVIDERS = frozenset(['local', 'claude'])
+KNOWN_CLOUD = frozenset(['owner-switch'])
+KNOWN_EDITS = frozenset(['off', 'on'])
+# The things a profession may do without asking. Edit, file, post and delete are not here, so no profile can list them.
+KNOWN_ACTIONS = frozenset(['read', 'search', 'run-scenarios'])
+# Professions whose folders must all be read-only, whatever their file says.
+READ_ONLY_FOLDER_PROFILES = frozenset(['security'])
 NAME_RE = re.compile(r'^[a-z0-9][a-z0-9-]*$')
 
 
@@ -83,6 +104,50 @@ def _validate_persona(persona, profiles_dir):
     return None
 
 
+def _validate_profession_fields(data, name):
+    '''Check the optional profession fields that are present. Returns why it is refused, or None.'''
+    if 'skill' in data and data['skill'] is not None and (not isinstance(data['skill'], str) or not NAME_RE.match(data['skill'])):
+        return 'skill must be a skill name or null'
+    if 'folders' in data:
+        folders = data['folders']
+        if not isinstance(folders, list):
+            return 'folders must be a list'
+        for f in folders:
+            if not isinstance(f, dict) or set(f) != {'name', 'access'} or not isinstance(f['name'], str) or not f['name'] \
+                    or os.path.isabs(f['name']) or '/' in f['name'] or '..' in f['name']:
+                return 'each folder must be {name, access} with a plain name, never a path'
+            if f['access'] not in KNOWN_FOLDER_ACCESS:
+                return 'folder access must be one of ' + ', '.join(sorted(KNOWN_FOLDER_ACCESS))
+            if name in READ_ONLY_FOLDER_PROFILES and f['access'] != 'read-only':
+                return 'profile ' + name + ' may only have read-only folders'
+    if 'provider' in data and data['provider'] not in KNOWN_PROVIDERS:
+        return 'provider must be one of ' + ', '.join(sorted(KNOWN_PROVIDERS))
+    if 'model' in data and data['model'] is not None and (not isinstance(data['model'], str) or not data['model'].strip()):
+        return 'model must be a model name or null'
+    if 'cloud' in data and data['cloud'] not in KNOWN_CLOUD:
+        return 'cloud must be one of ' + ', '.join(sorted(KNOWN_CLOUD))
+    if 'edits' in data and data['edits'] not in KNOWN_EDITS:
+        return 'edits must be one of ' + ', '.join(sorted(KNOWN_EDITS))
+    for key, known in (('mayDoWithoutAsking', KNOWN_ACTIONS), ('signInWhitelist', None), ('startingPages', None)):
+        if key in data:
+            why = _check_names(data[key], key, known)
+            if why:
+                return why
+    if 'startingPages' in data and not all(p.strip() for p in data['startingPages']):
+        return 'startingPages must not hold an empty title'
+    return None
+
+
+def effective_profession(profile, available_skills):
+    '''The profession a new chat starts as. A profile that names a skill that does not exist starts the chat as Conversational with a note
+    for the first message. Returns {'profession': name, 'note': text or None}.'''
+    skill = profile.get('skill')
+    if skill and skill not in available_skills:
+        return {'profession': 'conversational',
+                'note': 'The ' + profile['name'] + ' profile names the skill ' + repr(skill) + ', which does not exist, so this chat started as Conversational.'}
+    return {'profession': profile['name'], 'note': None}
+
+
 def validate_profile(data, stem, profiles_dir):
     '''Check a loaded profile. Returns (profile, None) or (None, why it is refused).'''
     if not isinstance(data, dict):
@@ -90,7 +155,7 @@ def validate_profile(data, stem, profiles_dir):
     missing = [k for k in REQUIRED_KEYS if k not in data]
     if missing:
         return None, 'missing key(s): ' + ', '.join(missing)
-    extra = [k for k in data if k not in REQUIRED_KEYS]
+    extra = [k for k in data if k not in REQUIRED_KEYS and k not in PROFESSION_KEYS]
     if extra:
         return None, 'unknown key(s): ' + ', '.join(str(k) for k in extra)
     name = data['name']
@@ -120,6 +185,9 @@ def validate_profile(data, stem, profiles_dir):
         return None, 'approval start must be one of ' + ', '.join(sorted(KNOWN_APPROVAL_START))
     if not isinstance(send, str) or send not in KNOWN_APPROVAL_SEND:
         return None, 'approval send must be one of ' + ', '.join(sorted(KNOWN_APPROVAL_SEND))
+    why = _validate_profession_fields(data, name)
+    if why:
+        return None, why
     for key, required in RESTRICTED_PROFILES.get(name, {}).items():
         if data[key] != required:
             return None, 'profile ' + name + ' must have ' + key + ' = ' + json.dumps(required)
