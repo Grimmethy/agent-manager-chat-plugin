@@ -259,3 +259,40 @@ export function skippedLabel(skipped) {
   return parts.join(', ');
 }
 
+
+// Archive (chat-restore FF-1, the screen half). The server keeps the index and does the move; these helpers only decide what
+// the switcher shows. Nothing here deletes: an archived chat stays listed under "Archived chats" and can be searched.
+
+// One row of the Archived list, from a session-index row ({id, title, archivedAt}). `now` is injected like everywhere else.
+export function formatArchivedRow(row, now) {
+  const secs = secondsSince(row && row.archivedAt, now);
+  return {
+    id: row.id,
+    title: fullTitle(row.title),
+    when: secs == null ? 'archived' : 'archived ' + formatDuration(secs) + ' ago',
+  };
+}
+
+// Why a chat cannot be archived from the switcher right now, or '' when it can. A busy chat and the chat on screen stay put,
+// so the file under a running reply is never moved.
+export function archiveBlock(row, selectedId) {
+  if (row && row.busy) return 'This chat is busy. Archive it when it is idle.';
+  if (row && row.id === selectedId) return 'Switch to another chat first, then archive this one.';
+  return '';
+}
+
+// The one line the switcher shows after an archive request. `status` is the HTTP status (0 for no answer at all) and `body` the
+// parsed JSON answer ({ok, id, reason}) or null.
+export function archiveOutcome(status, body) {
+  if (status === 200 && body && body.ok) {
+    return { ok: true, message: body.reason ? 'Archived. ' + body.reason : 'Archived. Find it under Archived chats.' };
+  }
+  const reason = body && body.reason ? body.reason : (status ? 'HTTP ' + status : 'no answer from the chat plugin');
+  return { ok: false, message: 'Not archived, the chat stays in the list: ' + reason };
+}
+
+// The Archived list's header: the count once the list is open, a plain label before.
+export function archivedHeading(open, rows) {
+  const count = Array.isArray(rows) ? rows.length : 0;
+  return 'Archived chats' + (open ? ' (' + count + ')' : '') + (open ? ' \u25B4' : ' \u25BE');
+}

@@ -376,3 +376,49 @@ test('filterChats: an empty or whitespace query returns the rows as given; no ma
 test('filterChats tolerates null fields and null rows', () => {
   assert.deepEqual(filterChats([null, ...CHAT_ROWS], 'local').map((r) => r.id), ['c1', 'c3']);
 });
+
+import { formatArchivedRow, archiveBlock, archiveOutcome, archivedHeading } from '../static/sessions-view.js';
+
+test('formatArchivedRow: title, and how long ago it was archived', () => {
+  const f = formatArchivedRow({ id: 'a1', title: 'Fix the  login', archivedAt: '2026-10-19T11:00:00Z' }, NOW);
+  assert.deepEqual(f, { id: 'a1', title: 'Fix the login', when: 'archived 1h ago' });
+});
+
+test('formatArchivedRow: no archive time reads plain "archived", no title reads "New chat"', () => {
+  assert.deepEqual(formatArchivedRow({ id: 'a2', title: '' }, NOW), { id: 'a2', title: 'New chat', when: 'archived' });
+  assert.equal(formatArchivedRow({ id: 'a3', title: 't', archivedAt: 'not a date' }, NOW).when, 'archived');
+});
+
+test('archiveBlock: a busy chat and the chat on screen are refused with the reason, an idle other chat is allowed', () => {
+  assert.match(archiveBlock({ id: 'x', busy: true }, 'y'), /busy/);
+  assert.match(archiveBlock({ id: 'y', busy: false }, 'y'), /another chat first/);
+  assert.equal(archiveBlock({ id: 'x', busy: false }, 'y'), '');
+  assert.equal(archiveBlock(undefined, 'y'), '');
+});
+
+test('archiveOutcome: 200 with ok is archived, with or without the index note', () => {
+  assert.deepEqual(archiveOutcome(200, { ok: true, id: 'a', reason: null }), { ok: true, message: 'Archived. Find it under Archived chats.' });
+  const withNote = archiveOutcome(200, { ok: true, id: 'a', reason: 'archived, but the index was not updated (OSError)' });
+  assert.equal(withNote.ok, true);
+  assert.match(withNote.message, /index was not updated/);
+});
+
+test('archiveOutcome: a refusal shows the server reason and says the chat stays; no answer and a bare status are worded too', () => {
+  const refused = archiveOutcome(409, { ok: false, id: 'a', reason: 'no such live session' });
+  assert.equal(refused.ok, false);
+  assert.match(refused.message, /stays in the list: no such live session/);
+  assert.match(archiveOutcome(0, null).message, /no answer from the chat plugin/);
+  assert.match(archiveOutcome(500, null).message, /HTTP 500/);
+  assert.equal(archiveOutcome(200, { ok: false, reason: 'x' }).ok, false);
+});
+
+test('archivedHeading: label closed, count when open', () => {
+  assert.equal(archivedHeading(false, []), 'Archived chats ▾');
+  assert.equal(archivedHeading(true, [{}, {}]), 'Archived chats (2) ▴');
+  assert.equal(archivedHeading(true, null), 'Archived chats (0) ▴');
+});
+
+test('archiveOutcome: only an HTTP 200 counts as archived, whatever the body says', () => {
+  assert.equal(archiveOutcome(500, { ok: true, reason: null }).ok, false);
+  assert.equal(archiveOutcome(409, { ok: true, reason: null }).ok, false);
+});
