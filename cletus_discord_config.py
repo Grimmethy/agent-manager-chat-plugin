@@ -48,7 +48,7 @@ def _read_token(path, key):
 
 
 def load(path=None):
-    '''Return channel_id, owner_user_id, token, opt_in_role_id, voice_file, history_chars, extra_channel_ids, pools_dir, channel_pools and book. Raises ConfigError naming what is wrong.'''
+    '''Return channel_id, owner_user_id, token, opt_in_role_id, voice_file, history_chars, extra_channel_ids, pools_dir, channel_pools, book and the greeting settings (welcome_channel_id, start_channel_id, greeting_text; all empty when unset). Raises ConfigError naming what is wrong.'''
     p = os.path.expanduser(path or os.environ.get('CLETUS_DISCORD_CONFIG') or CONFIG_PATH)
     if not os.path.isfile(p):
         raise ConfigError(f'config file is missing: {p}')
@@ -65,7 +65,7 @@ def load(path=None):
     if missing:
         raise ConfigError(f"missing from [discord] in {p}: {', '.join(missing)}")
     ids = {}
-    for name in ('channel_id', 'owner_user_id', 'opt_in_role_id'):
+    for name in ('channel_id', 'owner_user_id', 'opt_in_role_id', 'welcome_channel_id', 'start_channel_id'):
         value = str(section.get(name) or '').strip()
         if value and not value.isdigit():
             raise ConfigError(f'{name} in {p} must be the numeric Discord id')
@@ -82,9 +82,12 @@ def load(path=None):
                      and all(isinstance(book.get(k, []), list) and all(isinstance(v, str) for v in book.get(k, []))
                              for k in ('projects', 'slugs'))):
         raise ConfigError(f'[characters] in {p} needs a url, and projects and slugs as lists of names')
+    greeting = str(section.get('greeting_text') or '')
+    if greeting and not ('{member}' in greeting and '{start}' in greeting):
+        raise ConfigError(f'greeting_text in {p} must contain {{member}} and {{start}}')
     token = _read_token(os.path.expanduser(str(section['token_file'])), str(section.get('token_key') or DEFAULT_TOKEN_KEY))
     return {**ids, 'token': token, 'voice_file': os.path.expanduser(str(section.get('voice_file') or '')),
             'history_chars': int(history) if history else None,
             'extra_channel_ids': [str(c).strip() for c in extra],
             'pools_dir': os.path.expanduser(str(section.get('pools_dir') or '')), 'channel_pools': dict(pools),
-            'book': dict(book) or None}
+            'book': dict(book) or None, 'greeting_text': greeting}
