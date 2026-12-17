@@ -8,7 +8,8 @@ every function here swallows its own errors.
 2026-09-15 (Phase 1 of the Chat-plugin extraction -- see
 /home/wok/.claude/plans/immutable-noodling-axolotl.md): not vendored -- model-stats.db
 and model-stats-db.js both live in the core repo, so this stays pointed at
-AGENT_MANAGER_CORE_REPO_ROOT/src/model-stats-db.js (via app.py's CORE_REPO_ROOT) rather
+AGENT_MANAGER_CORE_REPO_ROOT/src/model-stats-db.js (via config.py's CORE_REPO_ROOT, the same value app.py uses; importing it from app
+would be a circular import when app.py is run as a script) rather
 than a relative __file__ path, which does not hold from this repo's different directory
 depth.
 """
@@ -19,7 +20,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app import CORE_REPO_ROOT
+from config import CORE_REPO_ROOT
 from node_client_util import run_node_with_tempfile
 
 MODEL_STATS_DB_JS = CORE_REPO_ROOT / "src" / "model-stats-db.js"
