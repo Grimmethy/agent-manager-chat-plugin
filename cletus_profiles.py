@@ -4,7 +4,7 @@ A profile file holds name, persona, tools, sources, sharing, allowedUrls and app
   persona      a .txt file name in profiles/, or {'ref': 'cletus_prompt'} to use the prompt in cletus_prompt.py by name
   tools        names from KNOWN_TOOLS (the six GitHub chat tools)
   sources      names from KNOWN_SOURCES
-  sharing      the outgoing filter rule-set name, from KNOWN_SHARING
+  sharing      the outgoing filter rule-set name, from KNOWN_SHARING ('closed' = nothing leaves the chat)
   allowedUrls  exact https URL prefixes
   approval     {'start': ..., 'send': ...} from KNOWN_APPROVAL_START / KNOWN_APPROVAL_SEND
 
@@ -32,12 +32,18 @@ KNOWN_SOURCES = frozenset([
     'open-source-repos', 'scouted-leads', 'prior-art', 'project-descriptions', 'brain-dump', 'real-estate',
 ])
 # 'public-only' is C1 with C2 rewrite-on-block. 'property-forager' names the existing Property Forager filter; the loader does not change it.
-KNOWN_SHARING = frozenset(['public-only', 'property-forager'])
+KNOWN_SHARING = frozenset(['public-only', 'property-forager', 'closed'])
 # C5: the owner starts each builder conversation. 'client-session' is the Property Forager start that exists today.
 KNOWN_APPROVAL_START = frozenset(['owner-starts', 'client-session'])
 # C6: the opening brief is owner-approved until 95% go through unchanged. 'auto' is the Property Forager send that exists today.
 KNOWN_APPROVAL_SEND = frozenset(['brief-approved-until-95', 'auto'])
 KNOWN_PERSONA_REFS = frozenset(['cletus_prompt'])
+# Profiles that can never be given tools, sources, outside links or an open sharing rule, whatever their file says: prompt text must
+# not be able to file, edit or post for them. The id is the profession id in static/professions.json. Discord default wiring for
+# 'conversational' waits for C9; this module only guarantees what the profile can hold.
+RESTRICTED_PROFILES = {
+    'conversational': {'tools': [], 'sources': [], 'allowedUrls': [], 'sharing': 'closed'},
+}
 
 REQUIRED_KEYS = ('name', 'persona', 'tools', 'sources', 'sharing', 'allowedUrls', 'approval')
 NAME_RE = re.compile(r'^[a-z0-9][a-z0-9-]*$')
@@ -114,6 +120,9 @@ def validate_profile(data, stem, profiles_dir):
         return None, 'approval start must be one of ' + ', '.join(sorted(KNOWN_APPROVAL_START))
     if not isinstance(send, str) or send not in KNOWN_APPROVAL_SEND:
         return None, 'approval send must be one of ' + ', '.join(sorted(KNOWN_APPROVAL_SEND))
+    for key, required in RESTRICTED_PROFILES.get(name, {}).items():
+        if data[key] != required:
+            return None, 'profile ' + name + ' must have ' + key + ' = ' + json.dumps(required)
     return dict(data), None
 
 
