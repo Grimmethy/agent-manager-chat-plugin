@@ -7,6 +7,7 @@ import unittest
 from unittest import mock
 
 import cletus_discord_config as cdc
+import cletus_freeze_test_support
 import cletus_pools as cp
 import cletus_reply as cr
 import cletus_voice
@@ -34,6 +35,7 @@ class Channel:
 
 class Base(unittest.TestCase):
     def setUp(self):
+        cletus_freeze_test_support.unfrozen(self)  # not about the freeze (an unconfigured freeze reads as frozen)
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.tmp = folder.name

@@ -7,6 +7,7 @@ import types
 import unittest
 from unittest import mock
 
+import cletus_freeze_test_support
 import cletus_reply as cr
 import cletus_voice as cv
 import outgoing_filter as of
@@ -17,6 +18,7 @@ DAY = datetime.date(2026, 12, 14)
 
 class VoiceTests(unittest.TestCase):
     def setUp(self):
+        cletus_freeze_test_support.unfrozen(self)  # not about the freeze (an unconfigured freeze reads as frozen)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.path = os.path.join(tmp.name, 'voice.md')

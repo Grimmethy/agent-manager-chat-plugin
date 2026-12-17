@@ -12,6 +12,7 @@ import re
 import cletus_characters
 import cletus_community_profile as ccp
 import cletus_discord_config as cdc
+import cletus_freeze_gate
 import cletus_history
 import cletus_member
 import cletus_orders
@@ -307,6 +308,8 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
                  use_pools=False, book=None, bot_user_id=None):
     '''Return the gateway's on_allowed_event. Its .reply coroutine answers one message.'''
     async def reply(message):
+        if not await cletus_freeze_gate.admit(message, owner_id, _answer):
+            return
         if await handle_ping_command(message, owner_id, getattr(on_event, 'client', None)):
             return
         channel = message.channel

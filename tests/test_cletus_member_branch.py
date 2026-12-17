@@ -11,6 +11,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import cletus_member as cm  # noqa: E402
+import cletus_freeze_test_support  # noqa: E402
 import cletus_reply  # noqa: E402
 
 owner_id, bot_id, member_id = 1, 99, 42
@@ -85,6 +86,7 @@ class MemberBranchTests(unittest.TestCase):
                    mock.patch.object(cletus_reply.outgoing_filter, 'check', lambda text, allowed='': types.SimpleNamespace(blocked=False)),
                    mock.patch.object(cletus_reply.cdc, 'set_status')]
         self.set_status = patches[2].start()
+        cletus_freeze_test_support.unfrozen(self)  # about the member branch, not the freeze
         for patch in patches[:2]:
             patch.start()
         for patch in patches:
