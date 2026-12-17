@@ -12,6 +12,7 @@ import threading
 
 import cletus_community_profile as ccp
 import cletus_discord_config as cdc
+import cletus_greeting
 import cletus_reply
 
 log = logging.getLogger('discord_gateway')
@@ -66,6 +67,13 @@ class CletusGateway:
         log.info('Discord gateway resumed after a drop')
 
 
+async def greet_new_member(gateway, member):
+    '''The member-join event: greet through the gateway's greeter, if one is set (no start channel in the settings means nobody is greeted).'''
+    greeter = getattr(gateway, 'greeter', None)
+    if greeter is not None:
+        await greeter.greet(member)
+
+
 def build_discord_client(gateway):
     '''Build the real discord.py Client. discord.py is imported here, so importing this module needs no discord.py.'''
     import discord
@@ -88,6 +96,9 @@ def build_discord_client(gateway):
             is_owner = str(message.author.id) == gateway.owner_user_id
             if is_owner or cletus_reply.is_addressed_to_cletus(message, self.user.id):
                 gateway.handle_event('message', channel.id, getattr(channel, 'parent_id', None), message)
+
+        async def on_member_join(self, member):
+            await greet_new_member(gateway, member)
 
         async def on_disconnect(self):
             gateway.on_disconnect()
@@ -139,6 +150,8 @@ def start_discord_gateway(config_path=None, on_allowed_event=None):
                                                              book=config['book'])
     gateway = CletusGateway(config['channel_id'], config['opt_in_role_id'], handler, config['extra_channel_ids'])
     gateway.owner_user_id = config['owner_user_id']
+    if config.get('start_channel_id'):  # without a start channel nobody is greeted
+        gateway.greeter = cletus_greeting.Greeter(config['start_channel_id'], config.get('welcome_channel_id', ''), config.get('greeting_text', ''))
     ccp.PLACE['channel_id'] = config['channel_id']
     ccp.PLACE['channel_ids'] = list(config['extra_channel_ids'])
     try:

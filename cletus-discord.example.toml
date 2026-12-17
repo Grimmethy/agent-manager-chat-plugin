@@ -9,6 +9,9 @@ voice_file = ""          # optional: his voice file; unset, voice.md beside this
 history_chars = ""       # optional: how much of the earlier conversation he reads; unset, what fits the model
 extra_channel_ids = []   # optional: more channels he listens in (a forum channel covers its posts)
 pools_dir = ""           # optional: folder of context pools; unset, pools beside this config. "core" is always read
+start_channel_id = ""    # optional: the channel a new member is pointed to (for example the public guide channel); unset, nobody is greeted
+welcome_channel_id = ""  # optional: where the greeting is posted; unset, the server's system channel
+greeting_text = ""       # optional: the greeting; must contain {member} and {start}; unset, a built-in sentence
 
 [pools]                  # optional: channel id = the pool folder read in that channel, as well as core
 # "1234567890" = "shop"

@@ -50,6 +50,11 @@ def _first_notice(state):
         return True
 
 
+def is_frozen():
+    '''True while Cletus is frozen (an unreadable state counts as frozen). For callers that are not a reply to a message, such as the join greeting.'''
+    return bool(_state()['frozen'])
+
+
 async def admit(message, owner_id, send):
     '''True when the message may go on to the handler. See the module text for the three outcomes.'''
     global _noticed
