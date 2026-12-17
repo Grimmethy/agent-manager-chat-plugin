@@ -1,0 +1,1 @@
+{"name": "shopkeeper", "persona": "shopkeeper.persona.txt", "tools": [], "sources": [], "sharing": "closed", "allowedUrls": [], "approval": {"start": "owner-starts", "send": "brief-approved-until-95"}, "skill": "shopkeeper", "edits": "off", "mayDoWithoutAsking": ["read"], "signInWhitelist": []}
