@@ -1,5 +1,5 @@
 """internal_api_client.reserve's timeout: long by default (the user's reserve toggle really waits behind a busy worker lane), short only for the best-effort
-per-message refresh of an already-reserved session. requests.post and the stream are faked: no network, no model.
+per-message refresh of an already-reserved session. requests.request (what internal_api_client calls) and the stream are faked: no network, no model.
 
 Run: .venv/bin/python -m unittest test_chat_routes_reserve_timeout -v
 """
@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import app  # noqa: E402
 import chat_sessions  # noqa: E402
 import internal_api_client as iac  # noqa: E402
+import test_no_live_service  # noqa: E402,F401  (any connection to the live dashboard fails the run)
 
 SID = "chat-reserve-timeout-test"
 
@@ -32,13 +33,13 @@ class ClientTimeoutTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def test_the_default_timeout_is_the_long_one(self):
-        with mock.patch("requests.post", return_value=_fake_response({"reserved": True})) as m:
+        with mock.patch("requests.request", return_value=_fake_response({"reserved": True})) as m:
             iac.reserve("s1", "m", True)
         self.assertEqual(m.call_args.kwargs["timeout"], 300)
         self.assertEqual(iac.RESERVE_TIMEOUT_S, 300)
 
     def test_an_explicit_timeout_is_passed_through(self):
-        with mock.patch("requests.post", return_value=_fake_response({"reserved": True})) as m:
+        with mock.patch("requests.request", return_value=_fake_response({"reserved": True})) as m:
             iac.reserve("s1", "m", True, timeout=20)
         self.assertEqual(m.call_args.kwargs["timeout"], 20)
 

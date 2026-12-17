@@ -424,7 +424,7 @@ def fake_ask(payload):
         parts.append(f"The lesson {guide[0].get('title')} says: {guide[0].get('text')}")
     else:
         parts.append("I don't have a guideline for that.")
-    return (" ".join(parts) + " " + DISCLAIMER, [])
+    return (" ".join(parts) + (" " + DISCLAIMER if context.get("property") else ""), [])
 
 
 def model_ask(payload):
