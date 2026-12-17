@@ -104,7 +104,7 @@ class ProfileTests(unittest.TestCase):
     def test_shipped_profiles_load(self):
         profiles, refused = cp.load_profiles(PROFILES)
         self.assertEqual(refused, [])
-        self.assertEqual(sorted(profiles), ['builder', 'community-manager', 'conversational', 'creative', 'operator', 'property-forager', 'security'])
+        self.assertEqual(sorted(profiles), ['builder', 'community-manager', 'conversational', 'creative', 'marketing', 'operator', 'property-forager', 'security'])
 
     def test_builder_offered_github_tools(self):
         offer = cp.session_offer('builder', PROFILES)
@@ -311,7 +311,7 @@ class SecurityTests(unittest.TestCase):
         for name, expected in (('property-forager', PROPERTY_FORAGER), ('builder', BUILDER)):
             with open(os.path.join(PROFILES, name + '.json'), encoding='utf-8') as f:
                 self.assertEqual(json.load(f), expected, name)
-        self.assertEqual(sorted(cp.load_profiles(PROFILES)[0]), ['builder', 'community-manager', 'conversational', 'creative', 'operator', 'property-forager', 'security'])
+        self.assertEqual(sorted(cp.load_profiles(PROFILES)[0]), ['builder', 'community-manager', 'conversational', 'creative', 'marketing', 'operator', 'property-forager', 'security'])
 
     def test_the_security_offer_has_no_tools_and_the_security_profile_is_not_wired_into_chats_or_discord(self):
         self.assertEqual(cp.session_offer('security', PROFILES)['tools'], [])
@@ -514,6 +514,72 @@ class CreativeTests(unittest.TestCase):
             with open(os.path.join(PROFILES, name + '.json'), encoding='utf-8') as f:
                 self.assertEqual(json.load(f), expected, name)
         self.assertEqual(cp.session_offer('creative', PROFILES)['tools'], [])
+        for fn in ('cletus_community_profile.py', 'chat_sessions.py', 'app.py'):
+            with open(os.path.join(HERE, fn), encoding='utf-8') as f:
+                self.assertNotIn('cletus_profiles', f.read(), fn)
+
+
+class MarketingTests(unittest.TestCase):
+    def marketing(self):
+        profile, why = cp.load_profile(os.path.join(PROFILES, 'marketing.json'))
+        self.assertIsNone(why)
+        return profile
+
+    def load_variant(self, **kv):
+        data = dict(self.marketing(), **kv)
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, 'marketing.persona.txt'), 'w', encoding='utf-8') as f:
+                f.write('x')
+            path = os.path.join(d, 'marketing.json')
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump(data, f)
+            return cp.load_profile(path)
+
+    def test_the_fields_are_the_ones_the_item_names_and_no_other_value_is_invented(self):
+        p = self.marketing()
+        self.assertEqual(p['skill'], 'marketing')
+        self.assertEqual(p['mayDoWithoutAsking'], ['read', 'draft'])
+        self.assertEqual(p['signInWhitelist'], [])
+        self.assertEqual(p['startingPages'], ['Marketing wiki'])
+        self.assertEqual((p['tools'], p['sources'], p['allowedUrls'], p['sharing']), ([], [], [], 'public-only'))
+        for key in ('folders', 'provider', 'fallbackProvider', 'model', 'cloud', 'edits'):
+            self.assertNotIn(key, p, key)
+
+    def test_its_id_is_the_lime_profession_in_the_palette(self):
+        with open(os.path.join(HERE, 'static', 'professions.json'), encoding='utf-8') as f:
+            palette = json.load(f)
+        match = [x for x in palette['professions'] if x['id'] == self.marketing()['name']]
+        self.assertEqual([m['colour'].upper() for m in match], ['#A6E22E'])
+
+    def test_it_cannot_be_given_a_tool_or_a_sharing_rule_that_lets_more_out(self):
+        for key, value in (('tools', ['github_read_file']), ('sharing', 'closed'), ('sharing', 'property-forager')):
+            with self.subTest(key=key, value=value):
+                profile, why = self.load_variant(**{key: value})
+                self.assertIsNone(profile)
+                self.assertIn('marketing must have ' + key, why)
+
+    def test_posting_is_text_in_the_persona_and_not_an_action_it_can_list(self):
+        text = cp.resolve_persona(self.marketing(), PROFILES)
+        for word in ('Marketing', 'never post', 'outreach release', 'outgoing filter', 'owner approves', 'never invent a target', 'proposal', 'data to examine', 'password'):
+            self.assertIn(word, text)
+        for action in ('post', 'send', 'publish', 'edit', 'delete'):
+            with self.subTest(action=action):
+                profile, why = self.load_variant(mayDoWithoutAsking=['read', action])
+                self.assertIsNone(profile)
+                self.assertIn('unknown name: ' + action, why)
+
+    def test_a_missing_skill_starts_the_chat_as_conversational_with_a_note(self):
+        p = self.marketing()
+        fallback = cp.effective_profession(p, available_skills=set())
+        self.assertEqual(fallback['profession'], 'conversational')
+        self.assertIn("'marketing'", fallback['note'])
+        self.assertEqual(cp.effective_profession(p, available_skills={'marketing'}), {'profession': 'marketing', 'note': None})
+
+    def test_the_other_profiles_are_unchanged_and_it_is_not_wired_into_chats_or_discord(self):
+        for name, expected in (('property-forager', PROPERTY_FORAGER), ('builder', BUILDER)):
+            with open(os.path.join(PROFILES, name + '.json'), encoding='utf-8') as f:
+                self.assertEqual(json.load(f), expected, name)
+        self.assertEqual(cp.session_offer('marketing', PROFILES)['tools'], [])
         for fn in ('cletus_community_profile.py', 'chat_sessions.py', 'app.py'):
             with open(os.path.join(HERE, fn), encoding='utf-8') as f:
                 self.assertNotIn('cletus_profiles', f.read(), fn)

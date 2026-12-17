@@ -1,0 +1,1 @@
+{"name": "marketing", "persona": "marketing.persona.txt", "tools": [], "sources": [], "sharing": "public-only", "allowedUrls": [], "approval": {"start": "owner-starts", "send": "brief-approved-until-95"}, "skill": "marketing", "mayDoWithoutAsking": ["read", "draft"], "signInWhitelist": [], "startingPages": ["Marketing wiki"]}
