@@ -1,0 +1,1 @@
+{"name": "conversational", "persona": "conversational.persona.txt", "tools": [], "sources": [], "sharing": "closed", "allowedUrls": [], "approval": {"start": "owner-starts", "send": "brief-approved-until-95"}}

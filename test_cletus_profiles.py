@@ -104,7 +104,7 @@ class ProfileTests(unittest.TestCase):
     def test_shipped_profiles_load(self):
         profiles, refused = cp.load_profiles(PROFILES)
         self.assertEqual(refused, [])
-        self.assertEqual(sorted(profiles), ['builder', 'property-forager'])
+        self.assertEqual(sorted(profiles), ['builder', 'conversational', 'property-forager'])
 
     def test_builder_offered_github_tools(self):
         offer = cp.session_offer('builder', PROFILES)
@@ -139,6 +139,83 @@ class ProfileTests(unittest.TestCase):
         for name in ('nope', '../builder', 'Builder'):
             with self.subTest(name), self.assertRaises(cp.ProfileError):
                 cp.session_offer(name, PROFILES)
+
+
+PROPERTY_FORAGER = {'name': 'property-forager', 'persona': {'ref': 'cletus_prompt'}, 'tools': [], 'sources': ['real-estate'],
+                    'sharing': 'property-forager', 'allowedUrls': [], 'approval': {'start': 'client-session', 'send': 'auto'}}
+BUILDER = {'name': 'builder', 'persona': 'builder.persona.txt', 'tools': GITHUB, 'sources': ['open-source-repos'], 'sharing': 'public-only',
+           'allowedUrls': ['https://100xbuilder.io/my/pulse.html'], 'approval': {'start': 'owner-starts', 'send': 'brief-approved-until-95'}}
+
+
+class ConversationalTests(unittest.TestCase):
+    def conversational(self):
+        profile, why = cp.load_profile(os.path.join(PROFILES, 'conversational.json'))
+        self.assertIsNone(why)
+        return profile
+
+    def load_variant(self, **kv):
+        data = dict(self.conversational(), **kv)
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, 'conversational.persona.txt'), 'w', encoding='utf-8') as f:
+                f.write('x')
+            path = os.path.join(d, 'conversational.json')
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump(data, f)
+            return cp.load_profile(path)
+
+    def test_it_loads_with_no_tools_no_sources_no_urls_and_closed_sharing(self):
+        offer = cp.session_offer('conversational', PROFILES)
+        self.assertEqual(offer['tools'], [])
+        self.assertEqual(offer['sources'], [])
+        self.assertEqual(offer['allowedUrls'], [])
+        self.assertEqual(offer['sharing'], 'closed')
+        self.assertEqual(offer['approval'], {'start': 'owner-starts', 'send': 'brief-approved-until-95'})
+
+    def test_its_id_is_the_white_profession_in_the_palette(self):
+        with open(os.path.join(HERE, 'static', 'professions.json'), encoding='utf-8') as f:
+            palette = json.load(f)
+        match = [p for p in palette['professions'] if p['id'] == self.conversational()['name']]
+        self.assertEqual(len(match), 1)
+        self.assertEqual(match[0]['colour'].upper(), '#FFFFFF')
+
+    def test_the_persona_is_its_own_text_that_names_the_limits_and_the_consult(self):
+        text = cp.resolve_persona(self.conversational(), PROFILES)
+        self.assertIn('Conversational', text)
+        for word in ('no tools', 'consult', 'never claim', 'edit', 'post'):
+            self.assertIn(word, text)
+        self.assertNotIn('Property Forager', text)
+
+    def test_it_cannot_be_given_a_tool_a_source_a_url_or_an_open_sharing_rule(self):
+        for key, value in (('tools', ['github_search_repos']), ('sources', ['real-estate']), ('allowedUrls', ['https://example.com/x']),
+                           ('sharing', 'public-only'), ('sharing', 'property-forager')):
+            with self.subTest(key=key, value=value):
+                profile, why = self.load_variant(**{key: value})
+                self.assertIsNone(profile)
+                self.assertIn('conversational must have ' + key, why)
+
+    def test_the_unchanged_variant_loads_and_other_profiles_may_still_have_tools(self):
+        profile, why = self.load_variant()
+        self.assertIsNone(why)
+        self.assertEqual(profile['tools'], [])
+        self.assertEqual(cp.session_offer('builder', PROFILES)['tools'], GITHUB)
+
+    def test_closed_is_a_known_sharing_rule_only_alongside_the_restriction(self):
+        self.assertIn('closed', cp.KNOWN_SHARING)
+        data = changed(sharing='closed')
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'tmp.json')
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump(data, f)
+            self.assertIsNone(cp.load_profile(path)[1])
+
+    def test_property_forager_and_builder_files_are_unchanged(self):
+        for name, expected in (('property-forager', PROPERTY_FORAGER), ('builder', BUILDER)):
+            with open(os.path.join(PROFILES, name + '.json'), encoding='utf-8') as f:
+                self.assertEqual(json.load(f), expected, name)
+
+    def test_the_discord_handler_does_not_use_profiles_yet(self):
+        with open(os.path.join(HERE, 'cletus_community_profile.py'), encoding='utf-8') as f:
+            self.assertNotIn('cletus_profiles', f.read())
 
 
 if __name__ == '__main__':
