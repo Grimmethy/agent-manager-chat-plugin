@@ -12,6 +12,7 @@ import re
 import cletus_characters
 import cletus_community_profile as ccp
 import cletus_discord_config as cdc
+import cletus_freeze
 import cletus_freeze_commands
 import cletus_freeze_gate
 import cletus_history
@@ -32,6 +33,39 @@ NOTED = '(Noted in my voice file.)'
 NOT_NOTED = '(I could not save that to my voice file.)'
 UNAVAILABLE_NOTICE = 'My privacy check is not available, so I cannot answer yet.'
 NO_HISTORY_NOTE = "(I couldn't read the earlier messages.)"
+LEAK_FREEZE_REASON = 'LEAK_DETECTED'
+RULE_FREEZE_REASON = 'RULE_VIOLATION'
+
+
+def check_for_leak(text, message_id):
+    '''Check `text` for secrets (API keys, tokens, private keys). On detection, freeze and return True. On check failure, log and return False.'''
+    try:
+        verdict = outgoing_filter.check(text)
+    except Exception:
+        log.exception('Leak check failed; skipping freeze for this message')
+        return False
+    categories = getattr(verdict, 'categories', []) or []
+    if 'secret' not in categories:
+        return False
+    log.warning('Leak detected in outgoing reply; freezing (message_id=%s)', message_id)
+    cletus_freeze.freeze(LEAK_FREEZE_REASON, message_id)
+    return True
+
+
+def check_rules(text, message_id):
+    '''Check `text` for rule violations (client data, emails, private code, abs paths). On detection, freeze and return True. On check failure, log and return False.'''
+    try:
+        verdict = outgoing_filter.check(text)
+    except Exception:
+        log.exception('Rule check failed; skipping freeze for this message')
+        return False
+    categories = getattr(verdict, 'categories', []) or []
+    rule_categories = {'private_code', 'client_data', 'email', 'abs_path'}
+    if not (set(categories) & rule_categories):
+        return False
+    log.warning('Rule violation detected in outgoing reply; freezing (message_id=%s, categories=%s)', message_id, categories)
+    cletus_freeze.freeze(RULE_FREEZE_REASON, message_id)
+    return True
 
 
 def resolve_member(client, server, query):
@@ -331,6 +365,9 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
         except Exception:
             log.exception('Cletus could not read the earlier messages')
             note = NO_HISTORY_NOTE
+        message_id = str(message.id)
+        if check_for_leak(content, message_id) or check_rules(content, message_id):
+            return
         profile = ccp.CletusCommunityProfile(owner_id, _ChannelPoster(message, note), _LocalModel(generate, status, history, voice_file,
                                                                                           cletus_orders.order_words(message, owner_id),
                                                                                           (message.id, message.author.id, channel.id),
