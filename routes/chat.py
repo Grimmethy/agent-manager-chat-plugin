@@ -153,6 +153,45 @@ def api_chat_set_project(session_id):
         return jsonify({"ok": False, "error": "Session not found or no longer active"}), 404
     return jsonify({"ok": True, "chosen_project": label, "session": updated})
 
+@chat_bp.route("/api/chat/<session_id>/edits", methods=["GET"])
+def api_chat_get_edits(session_id):
+    """Chat toggles FF-1: the chat's Edits state and sandbox policy (what it may touch). Edits is off by default. 404 on an unknown
+    chat. Read only: it starts no sandbox and reads no other service."""
+    import chat_sandbox
+    from app import CHAT_STORAGE_DIR
+    from chat_sessions import get_session
+    chat = get_session(CHAT_STORAGE_DIR, session_id)
+    if chat is None:
+        return jsonify({"ok": False, "error": "Session not found"}), 404
+    policy = chat_sandbox.resolve_policy(chat.get("edits") is True, chat.get("profession"),
+                                         chat_sandbox.scratch_dir_for(CHAT_STORAGE_DIR, session_id))
+    return jsonify({"ok": True, "edits": policy["edits"], "policy": policy})
+
+
+@chat_bp.route("/api/chat/<session_id>/edits", methods=["PATCH"])
+def api_chat_set_edits(session_id):
+    """Chat toggles FF-1: turn the chat's Edits on or off. Body: {"on": true|false}. 400 when 'on' is not a boolean, 404 on an unknown
+    or ended chat, 403 (with the reason) when the chat's profession is always off and the body asked for on. Persists the flag and a
+    one-line system note and returns the new state and sandbox policy."""
+    import chat_sandbox
+    from app import CHAT_STORAGE_DIR
+    from chat_sessions import get_session, set_edits
+    data = request.get_json(silent=True) or {}
+    on = data.get("on")
+    if not isinstance(on, bool):
+        return jsonify({"ok": False, "error": "Missing or invalid 'on' (expected true or false)"}), 400
+    current = get_session(CHAT_STORAGE_DIR, session_id)
+    if current is None:
+        return jsonify({"ok": False, "error": "Session not found or no longer active"}), 404
+    locked, reason = chat_sandbox.edits_locked(current.get("profession"))
+    if locked and on:
+        return jsonify({"ok": False, "error": reason}), 403
+    result = set_edits(CHAT_STORAGE_DIR, session_id, on)
+    if result is None:
+        return jsonify({"ok": False, "error": "Session not found or no longer active"}), 404
+    return jsonify({"ok": True, "edits": result["policy"]["edits"], "policy": result["policy"]})
+
+
 @chat_bp.route("/api/chat/active", methods=["GET"])
 def api_chat_active():
     """Loads (or creates, if none exists yet) the most recently used conversation --
