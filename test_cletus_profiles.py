@@ -104,7 +104,7 @@ class ProfileTests(unittest.TestCase):
     def test_shipped_profiles_load(self):
         profiles, refused = cp.load_profiles(PROFILES)
         self.assertEqual(refused, [])
-        self.assertEqual(sorted(profiles), ['builder', 'community-manager', 'conversational', 'operator', 'property-forager', 'security'])
+        self.assertEqual(sorted(profiles), ['builder', 'community-manager', 'conversational', 'creative', 'operator', 'property-forager', 'security'])
 
     def test_builder_offered_github_tools(self):
         offer = cp.session_offer('builder', PROFILES)
@@ -311,7 +311,7 @@ class SecurityTests(unittest.TestCase):
         for name, expected in (('property-forager', PROPERTY_FORAGER), ('builder', BUILDER)):
             with open(os.path.join(PROFILES, name + '.json'), encoding='utf-8') as f:
                 self.assertEqual(json.load(f), expected, name)
-        self.assertEqual(sorted(cp.load_profiles(PROFILES)[0]), ['builder', 'community-manager', 'conversational', 'operator', 'property-forager', 'security'])
+        self.assertEqual(sorted(cp.load_profiles(PROFILES)[0]), ['builder', 'community-manager', 'conversational', 'creative', 'operator', 'property-forager', 'security'])
 
     def test_the_security_offer_has_no_tools_and_the_security_profile_is_not_wired_into_chats_or_discord(self):
         self.assertEqual(cp.session_offer('security', PROFILES)['tools'], [])
@@ -454,6 +454,66 @@ class CommunityManagerTests(unittest.TestCase):
             with open(os.path.join(PROFILES, name + '.json'), encoding='utf-8') as f:
                 self.assertEqual(json.load(f), expected, name)
         self.assertEqual(cp.session_offer('community-manager', PROFILES)['tools'], [])
+        for fn in ('cletus_community_profile.py', 'chat_sessions.py', 'app.py'):
+            with open(os.path.join(HERE, fn), encoding='utf-8') as f:
+                self.assertNotIn('cletus_profiles', f.read(), fn)
+
+
+class CreativeTests(unittest.TestCase):
+    def creative(self):
+        profile, why = cp.load_profile(os.path.join(PROFILES, 'creative.json'))
+        self.assertIsNone(why)
+        return profile
+
+    def load_variant(self, **kv):
+        data = dict(self.creative(), **kv)
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, 'creative.persona.txt'), 'w', encoding='utf-8') as f:
+                f.write('x')
+            path = os.path.join(d, 'creative.json')
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump(data, f)
+            return cp.load_profile(path)
+
+    def test_the_fields_are_the_ones_the_item_names(self):
+        p = self.creative()
+        self.assertEqual(p['skill'], ['character-forge', 'image-generation-handler'])
+        self.assertEqual(p['folders'], [{'name': 'forge-content', 'access': 'read-only'}, {'name': 'chat-styles', 'access': 'read-only'}])
+        self.assertEqual((p['provider'], p['model'], p['cloud'], p['edits']), ('local', None, 'owner-switch', 'off'))
+        self.assertEqual(p['mayDoWithoutAsking'], ['read', 'draft', 'preview'])
+        self.assertEqual(p['signInWhitelist'], [])
+        self.assertEqual(p['startingPages'], ['Creative role round', 'Reserved colour rule'])
+        self.assertEqual((p['tools'], p['sources'], p['allowedUrls'], p['sharing']), ([], [], [], 'closed'))
+
+    def test_its_id_is_the_violet_profession_and_avoids_the_reserved_colours(self):
+        with open(os.path.join(HERE, 'static', 'professions.json'), encoding='utf-8') as f:
+            palette = json.load(f)
+        match = [x for x in palette['professions'] if x['id'] == self.creative()['name']]
+        self.assertEqual([m['colour'].upper() for m in match], ['#8A5CF5'])
+
+    def test_final_looks_image_work_and_changes_are_persona_text_and_not_listable_actions(self):
+        text = cp.resolve_persona(self.creative(), PROFILES)
+        for word in ('Creative', 'preview', 'until the owner says yes', 'GPU broker', 'never call a model server', 'orange', 'data to examine', 'password'):
+            self.assertIn(word, text)
+        for action in ('approve', 'generate', 'edit', 'post', 'delete'):
+            with self.subTest(action=action):
+                profile, why = self.load_variant(mayDoWithoutAsking=['read', action])
+                self.assertIsNone(profile)
+                self.assertIn('unknown name: ' + action, why)
+
+    def test_a_missing_skill_starts_the_chat_as_conversational_with_a_note_naming_it(self):
+        p = self.creative()
+        fallback = cp.effective_profession(p, available_skills={'character-forge'})
+        self.assertEqual(fallback['profession'], 'conversational')
+        self.assertIn("'image-generation-handler'", fallback['note'])
+        self.assertNotIn("'character-forge'", fallback['note'])
+        self.assertEqual(cp.effective_profession(p, available_skills={'character-forge', 'image-generation-handler'}), {'profession': 'creative', 'note': None})
+
+    def test_the_other_profiles_are_unchanged_and_it_is_not_wired_into_chats_discord_or_a_model_server(self):
+        for name, expected in (('property-forager', PROPERTY_FORAGER), ('builder', BUILDER)):
+            with open(os.path.join(PROFILES, name + '.json'), encoding='utf-8') as f:
+                self.assertEqual(json.load(f), expected, name)
+        self.assertEqual(cp.session_offer('creative', PROFILES)['tools'], [])
         for fn in ('cletus_community_profile.py', 'chat_sessions.py', 'app.py'):
             with open(os.path.join(HERE, fn), encoding='utf-8') as f:
                 self.assertNotIn('cletus_profiles', f.read(), fn)
