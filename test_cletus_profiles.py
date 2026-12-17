@@ -784,5 +784,77 @@ class AccountantTests(unittest.TestCase):
                 self.assertNotIn('cletus_profiles', f.read(), fn)
 
 
+class ConversationalDefaultTests(unittest.TestCase):
+    def write(self, d, name, text):
+        with open(os.path.join(d, name), 'w', encoding='utf-8') as f:
+            f.write(text)
+
+    def test_the_conversational_file_names_the_local_model_and_the_wiki_and_nothing_else_new(self):
+        with open(os.path.join(PROFILES, 'conversational.json'), encoding='utf-8') as f:
+            p = json.load(f)
+        self.assertEqual(p, {'name': 'conversational', 'persona': 'conversational.persona.txt', 'tools': [], 'sources': [], 'sharing': 'closed',
+                             'allowedUrls': [], 'approval': {'start': 'owner-starts', 'send': 'brief-approved-until-95'},
+                             'provider': 'local', 'startingPages': ['Wiki']})
+
+    def test_the_default_profession_is_conversational_and_a_shipped_profile_and_a_palette_id(self):
+        self.assertEqual(cp.DEFAULT_PROFESSION, 'conversational')
+        self.assertIn(cp.DEFAULT_PROFESSION, cp.load_profiles(PROFILES)[0])
+        with open(os.path.join(HERE, 'static', 'professions.json'), encoding='utf-8') as f:
+            self.assertIn(cp.DEFAULT_PROFESSION, [x['id'] for x in json.load(f)['professions']])
+
+    def test_a_profile_that_loads_gives_its_own_offer_and_no_note(self):
+        for name in ('builder', 'security', 'conversational'):
+            with self.subTest(name=name):
+                got = cp.session_offer_or_fallback(name, PROFILES)
+                self.assertEqual(got, {'profession': name, 'offer': cp.session_offer(name, PROFILES), 'note': None})
+
+    def assert_falls_back(self, got, why_text):
+        self.assertEqual(got['profession'], 'conversational')
+        self.assertEqual(got['offer'], {'tools': [], 'sources': [], 'sharing': 'closed', 'allowedUrls': [],
+                                        'approval': {'start': 'owner-starts', 'send': 'brief-approved-until-95'}})
+        self.assertIn('no tools', got['note'])
+        self.assertIn(why_text, got['note'])
+
+    def test_a_missing_file_a_corrupt_file_and_an_invalid_value_start_the_chat_with_no_tools_and_a_note(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.write(d, 'corrupt.json', '{not json')
+            self.write(d, 'invalid.json', json.dumps(dict(BUILDER, name='invalid', tools=['not_a_tool'])))
+            self.write(d, 'invalid.persona.txt', 'x')
+            with open(os.path.join(PROFILES, 'conversational.json'), encoding='utf-8') as f:
+                self.write(d, 'conversational.json', f.read())
+            cases = (('missing', 'no profile named'), ('corrupt', 'invalid JSON'), ('invalid', 'refused'), ('bad/name', 'no profile named'))
+            for name, why_text in cases:
+                with self.subTest(name=name):
+                    self.assert_falls_back(cp.session_offer_or_fallback(name, d), why_text)
+            os.mkdir(os.path.join(d, 'folder.json'))
+            self.assert_falls_back(cp.session_offer_or_fallback('folder', d), 'no profile named')
+
+    def test_a_restricted_profile_that_lost_its_lock_falls_back_and_the_locks_themselves_still_hold(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(PROFILES, 'security.json'), encoding='utf-8') as f:
+                data = json.load(f)
+            data['tools'] = ['github_read_file']
+            self.write(d, 'security.json', json.dumps(data))
+            self.write(d, 'security.persona.txt', 'x')
+            self.assert_falls_back(cp.session_offer_or_fallback('security', d), 'must have tools')
+        self.assertEqual(cp.RESTRICTED_PROFILES['conversational'], {'tools': [], 'sources': [], 'allowedUrls': [], 'sharing': 'closed'})
+        self.assertEqual(cp.RESTRICTED_PROFILES['security'], {'tools': [], 'sharing': 'closed'})
+
+    def test_the_fallback_offer_is_a_fresh_copy_each_time(self):
+        first = cp.session_offer_or_fallback('missing', PROFILES)
+        first['offer']['tools'].append('github_read_file')
+        first['offer']['approval']['start'] = 'x'
+        again = cp.session_offer_or_fallback('missing', PROFILES)
+        self.assertEqual(again['offer']['tools'], [])
+        self.assertEqual(again['offer']['approval']['start'], 'owner-starts')
+
+    def test_the_default_and_the_fallback_are_not_wired_into_chats_or_discord(self):
+        for fn in ('cletus_community_profile.py', 'chat_sessions.py', 'app.py'):
+            with open(os.path.join(HERE, fn), encoding='utf-8') as f:
+                text = f.read()
+            for word in ('cletus_profiles', 'DEFAULT_PROFESSION', 'session_offer_or_fallback'):
+                self.assertNotIn(word, text, fn + ' ' + word)
+
+
 if __name__ == '__main__':
     unittest.main()
