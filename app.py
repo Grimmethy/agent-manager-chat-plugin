@@ -264,6 +264,7 @@ def chat_page():
 from routes.chat import chat_bp  # noqa: E402
 from routes.accounts import accounts_bp  # noqa: E402
 from routes.cletus import cletus_bp  # noqa: E402
+from routes.command_allowlist import command_allowlist_bp  # noqa: E402
 from routes.restore_plan import restore_plan_bp  # noqa: E402
 from routes.sidebar_state import sidebar_state_bp  # noqa: E402
 from routes.session_index import session_index_bp  # noqa: E402
@@ -271,6 +272,7 @@ from routes.spend_report import spend_report_bp  # noqa: E402
 
 app.register_blueprint(chat_bp)
 app.register_blueprint(accounts_bp)
+app.register_blueprint(command_allowlist_bp)
 app.register_blueprint(restore_plan_bp)
 app.register_blueprint(sidebar_state_bp)
 app.register_blueprint(session_index_bp)
