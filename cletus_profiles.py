@@ -45,6 +45,7 @@ RESTRICTED_PROFILES = {
     'conversational': {'tools': [], 'sources': [], 'allowedUrls': [], 'sharing': 'closed'},
     'security': {'tools': [], 'sharing': 'closed'},
     'community-manager': {'tools': [], 'sharing': 'public-only'},
+    'marketing': {'tools': [], 'sharing': 'public-only'},
 }
 
 REQUIRED_KEYS = ('name', 'persona', 'tools', 'sources', 'sharing', 'allowedUrls', 'approval')
