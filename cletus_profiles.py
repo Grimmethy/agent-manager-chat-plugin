@@ -66,7 +66,7 @@ KNOWN_PROVIDERS = frozenset(['local', 'claude'])
 KNOWN_CLOUD = frozenset(['owner-switch', 'owner-account'])
 KNOWN_EDITS = frozenset(['off', 'on'])
 # The things a profession may do without asking. Edit, file, post and delete are not here, so no profile can list them.
-KNOWN_ACTIONS = frozenset(['read', 'search', 'run-scenarios', 'draft'])
+KNOWN_ACTIONS = frozenset(['read', 'search', 'run-scenarios', 'draft', 'preview'])
 # Professions whose folders must all be read-only, whatever their file says.
 READ_ONLY_FOLDER_PROFILES = frozenset(['security'])
 NAME_RE = re.compile(r'^[a-z0-9][a-z0-9-]*$')
