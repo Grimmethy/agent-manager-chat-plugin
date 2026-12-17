@@ -46,6 +46,7 @@ RESTRICTED_PROFILES = {
     'security': {'tools': [], 'sharing': 'closed'},
     'community-manager': {'tools': [], 'sharing': 'public-only'},
     'marketing': {'tools': [], 'sharing': 'public-only'},
+    'customer-service': {'tools': [], 'sharing': 'closed', 'edits': 'off'},
 }
 
 REQUIRED_KEYS = ('name', 'persona', 'tools', 'sources', 'sharing', 'allowedUrls', 'approval')
@@ -207,7 +208,7 @@ def validate_profile(data, stem, profiles_dir):
     if why:
         return None, why
     for key, required in RESTRICTED_PROFILES.get(name, {}).items():
-        if data[key] != required:
+        if data.get(key) != required:
             return None, 'profile ' + name + ' must have ' + key + ' = ' + json.dumps(required)
     return dict(data), None
 
