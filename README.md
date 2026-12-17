@@ -46,7 +46,7 @@ starts Flask's development server; a production server is a separate change.
 Session storage lives at `~/.local/state/agent-manager-chat-plugin/sessions/` by default (override with
 `AGENT_MANAGER_CHAT_STORAGE_DIR`), independent of the dashboard repo.
 
-Profession colours: `static/professions.json` (preview page `static/professions-preview.html`). State effects (shake, critical pulse, disconnected, reduced motion): `docs/chat-effects.md`.
+Profession colours: `static/professions.json` (preview page `static/professions-preview.html`). State effects (shake, critical pulse, disconnected, reduced motion): `docs/chat-effects.md`. Mini card and swipe at 375 px (preview page `static/mini-card-preview.html`): `docs/mini-card.md`.
 
 ## Tests
 
