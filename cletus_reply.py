@@ -5,6 +5,7 @@ profile (shop voice, sharing filter C1/C2). Everyone else, and every bot, gets n
 The model is reached through the plugin's ollama_client, which labels each call with the arbiter class.
 '''
 import asyncio
+import functools
 import logging
 import os
 import re
@@ -31,7 +32,7 @@ MESSAGE_LIMIT = 2000  # Discord's maximum length for one message
 BLOCKED_NOTICE = 'I had an answer, but it did not pass my privacy check, so I did not send it.'
 NOTED = '(Noted in my voice file.)'
 NOT_NOTED = '(I could not save that to my voice file.)'
-UNAVAILABLE_NOTICE = 'My privacy check is not available, so I cannot answer yet.'
+UNAVAILABLE_NOTICE = outgoing_filter.UNAVAILABLE_NOTICE
 NO_HISTORY_NOTE = "(I couldn't read the earlier messages.)"
 LEAK_FREEZE_REASON = 'LEAK_DETECTED'
 RULE_FREEZE_REASON = 'RULE_VIOLATION'
@@ -107,15 +108,15 @@ async def handle_ping_one_member(client, channel, owner, query, text=''):
         if error == 'ambiguous':
             names = ', '.join(m.display_name or m.name for m in _name_matches(server, query))
             ask = f'More than one member matches ({names}). Which one do you mean?'
-        await channel.send(
-            f"{owner.mention} {ask}",
-            allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=[owner]),
+        await outgoing_filter.guard_and_send_async(
+            functools.partial(channel.send, allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=[owner])),
+            f"{owner.mention} {ask}", _log_guard_unavailable,
         )
         return error
     log.info('handle_ping_one_member: result=found')
-    await channel.send(
-        f"Pinging {member.mention}" + (f': {text}' if text else ''),
-        allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=[member]),
+    await outgoing_filter.guard_and_send_async(
+        functools.partial(channel.send, allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=[member])),
+        f"Pinging {member.mention}" + (f': {text}' if text else ''), _log_guard_unavailable,
     )
     return None
 
@@ -252,29 +253,48 @@ class _LocalModel:
         return {'text': reply}
 
 
-async def _answer(message, text):
+def _log_guard_unavailable(reason):
+    '''notify_owner for the outgoing guard: the reply was not sent, and the owner sees the error status.'''
+    cdc.set_status('error', f'a reply could not be sent ({reason})' if reason.startswith('send failed') else 'the privacy check is unavailable')
+    log.error('Cletus outgoing guard: reply not sent: %s', reason)
+
+
+async def _answer(message, text, allowed='', notify=None):
     '''Post `text` as a Discord reply to `message`, which pings its author and nobody else (the client allows no other
     mention). A message deleted meanwhile still gets the text, just not as a reply.'''
-    return await message.channel.send(text, reference=message.to_reference(fail_if_not_exists=False), mention_author=True)
+    return await outgoing_filter.guard_and_send_async(
+        functools.partial(message.channel.send, reference=message.to_reference(fail_if_not_exists=False), mention_author=True),
+        text, notify or _log_guard_unavailable, allowed)
 
 
 class _ChannelPoster:
     '''The outreach_poster the Community profile expects: releases the filtered draft into the channel it came from.'''
 
+    guards_sends = True  # every part goes through outgoing_filter.guard_and_send_async here, so the profile does not check a second time
+
     def __init__(self, message, note=''):
         self.message = message
         self.note = note
+        self.failed = False  # set when the guard could not send a part and told the owner
+
+    def _notify(self, reason):
+        self.failed = True
+        _log_guard_unavailable(reason)
 
     def queue_reply(self, draft):
         pass
 
     async def release_reply(self, draft):
         sent = None
+        allowed = draft.get('allowed', '')
         text = draft['text'] + (f'\n\n{self.note}' if self.note else '')
         for start in range(0, len(text), MESSAGE_LIMIT):
             part = text[start:start + MESSAGE_LIMIT]
             # One ping: the first part is the reply, the rest follow it.
-            sent = await (self.message.channel.send(part) if start else _answer(self.message, part))
+            sent = await (outgoing_filter.guard_and_send_async(self.message.channel.send, part, self._notify, allowed) if start
+                          else _answer(self.message, part, allowed, self._notify))
+            if sent is None:
+                return None
         return getattr(sent, 'id', True)
 
 
@@ -368,7 +388,8 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
         message_id = str(message.id)
         if check_for_leak(content, message_id) or check_rules(content, message_id):
             return
-        profile = ccp.CletusCommunityProfile(owner_id, _ChannelPoster(message, note), _LocalModel(generate, status, history, voice_file,
+        poster = _ChannelPoster(message, note)
+        profile = ccp.CletusCommunityProfile(owner_id, poster, _LocalModel(generate, status, history, voice_file,
                                                                                           cletus_orders.order_words(message, owner_id),
                                                                                           (message.id, message.author.id, channel.id),
                                                                                           # a thread reads its channel's pool
@@ -387,13 +408,13 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
                 return
             sent = await profile.handle_message(thread, {'id': str(message.id), 'content': content,
                                                          'author_id': str(owner_id), 'thread_id': str(channel.id)})
-            if sent is None:
+            if sent is None and not poster.failed:
                 await _answer(message, BLOCKED_NOTICE)
         except Exception as exc:
             cdc.set_status('error', f'a reply could not be sent ({type(exc).__name__})')
             log.exception('Cletus reply could not be sent')
             return
-        if cdc.get_status()['state'] == 'error':
+        if cdc.get_status()['state'] == 'error' and not poster.failed:
             cdc.set_status('connected')
 
     tasks = set()

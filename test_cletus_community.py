@@ -4,6 +4,7 @@ import unittest
 from unittest import mock
 
 import cletus_community_profile as ccp
+import cletus_guard_test_support
 
 
 class FakeDiscordClient:
@@ -108,6 +109,9 @@ class FakeClientTests(NoNetworkTestCase):
 
 class DraftFilterQueueReleaseTests(unittest.TestCase):
     """FF-6: draft, filter, queue, release a reply to a member's thread question."""
+
+    def setUp(self):
+        cletus_guard_test_support.hermetic_guard(self)  # the release step reads the privacy settings
 
     def test_reply_to_member_drafts_community_reply(self):
         """A reply to a member in a thread is drafted, filtered, queued, and released."""

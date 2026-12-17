@@ -7,6 +7,7 @@ from unittest import mock
 
 import cletus_discord_config as cdc
 import cletus_freeze_test_support
+import cletus_guard_test_support
 import cletus_reply as cr
 import outgoing_filter
 
@@ -15,6 +16,7 @@ OWNER = '222'
 
 def setUpModule():
     cletus_freeze_test_support.unfrozen_module()  # these tests are not about the freeze (an unconfigured freeze reads as frozen)
+    cletus_guard_test_support.hermetic_guard_module()
     # These tests must not read this machine's voice file or file a task about it.
     for patch in (mock.patch.object(cletus_voice, 'load', lambda path='': (cletus_voice.DEFAULT_VOICE, False)),):
         patch.start()
@@ -90,8 +92,9 @@ class ReplyTests(unittest.TestCase):
 
     def test_a_reply_the_filter_blocks_is_not_sent(self):
         channel = Channel()
-        self.check.return_value = types.SimpleNamespace(blocked=True)
-        with mock.patch.object(outgoing_filter, 'rewrite', return_value=None):
+        # Only the model's words are blocked; the fixed notice that says so passes the guard like any other text.
+        self.check.side_effect = lambda text, allowed='': types.SimpleNamespace(blocked='secret plan' in text)
+        with mock.patch.object(outgoing_filter, 'rewrite', side_effect=lambda text, verdict, allowed='': None if verdict.blocked else text):
             self.run_reply(message(channel), model('the secret plan'))
         self.assertEqual(channel.sent, [cr.BLOCKED_NOTICE])
 

@@ -11,7 +11,9 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import cletus_freeze_test_support  # noqa: E402
+import cletus_guard_test_support  # noqa: E402
 import cletus_reply  # noqa: E402
+import outgoing_filter  # noqa: E402
 import cletus_requests  # noqa: E402
 
 OWNER_ID = '1'
@@ -80,7 +82,14 @@ class _Base(unittest.TestCase):
         patch = mock.patch.dict(sys.modules, {'discord': FAKE_DISCORD})
         patch.start()
         self.addCleanup(patch.stop)
+        # The outgoing privacy guard reads its denylist and fingerprint index; these tests are about the ping, so stub them.
+        for patch in (mock.patch.object(outgoing_filter, '_terms', return_value=[]),
+                      mock.patch.object(outgoing_filter, '_private_spans', return_value=[]),
+                      mock.patch.object(outgoing_filter, 'private_topic_hit', return_value=False)):
+            patch.start()
+            self.addCleanup(patch.stop)
         cletus_freeze_test_support.unfrozen(self)  # these tests are about the ping, not the freeze
+        cletus_guard_test_support.hermetic_guard(self)
 
     def ping(self, content, author=OWNER, members=(ALICE, BOB)):
         channel = _Channel(_Server(list(members)))

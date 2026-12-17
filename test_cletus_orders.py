@@ -6,6 +6,7 @@ from unittest import mock
 
 import cletus_community_profile as ccp
 import cletus_freeze_test_support
+import cletus_guard_test_support
 import cletus_orders as co
 import cletus_reply as cr
 import cletus_voice
@@ -68,6 +69,7 @@ class OrderTests(unittest.TestCase):
 class ReplyGateTests(unittest.TestCase):
     def setUp(self):
         cletus_freeze_test_support.unfrozen(self)  # not about the freeze (an unconfigured freeze reads as frozen)
+        cletus_guard_test_support.hermetic_guard(self)
 
     def run_reply(self, msg):
         handler = cr.make_handler(OWNER, generate=lambda p, num_predict=0: {'response': 'Ok.\nVOICE NOTE: shout'},

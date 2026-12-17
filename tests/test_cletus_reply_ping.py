@@ -7,6 +7,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import outgoing_filter  # noqa: E402
 import cletus_reply  # noqa: E402
 
 
@@ -47,7 +48,10 @@ def _run(result):
     channel = _FakeChannel(guild=object())
     fake_resolve = mock.Mock(return_value=result)
     with mock.patch.dict(sys.modules, {'discord': FAKE_DISCORD}), \
-            mock.patch.object(cletus_reply, 'resolve_member', fake_resolve):
+            mock.patch.object(cletus_reply, 'resolve_member', fake_resolve), \
+            mock.patch.object(outgoing_filter, '_terms', return_value=[]), \
+            mock.patch.object(outgoing_filter, '_private_spans', return_value=[]), \
+            mock.patch.object(outgoing_filter, 'private_topic_hit', return_value=False):
         asyncio.run(cletus_reply.handle_ping_one_member(object(), channel, OWNER, 'alice'))
     return channel
 
