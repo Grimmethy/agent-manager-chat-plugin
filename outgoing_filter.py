@@ -22,6 +22,8 @@ DENYLIST_PATH = os.path.expanduser(os.environ.get('CLETUS_OUTGOING_DENYLIST') or
 LOG_PATH = os.path.join(HERE, 'outgoing_filter.log.jsonl')
 ATTRIBUTION_INDEX = os.path.join(HERE, 'outgoing_attribution.json')
 FALLBACK = 'I cannot share that.'
+# Sent in place of a reply when the real send raised: a fixed line, never the reply text.
+SEND_FAILED_NOTICE = 'I could not send that reply.'
 
 _WORD = re.compile(r'\S+')
 _AKIA = re.compile(r'AKIA[0-9A-Z]{16}')
@@ -31,6 +33,9 @@ _PEM = re.compile(r'-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIV
 _PREFIXED_KEY = re.compile(r'\b(?:sk-[A-Za-z0-9_-]{20,}|sk_live_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{40,}|AIza[0-9A-Za-z_-]{35}'
                            r'|xox[abprs]-[A-Za-z0-9-]{10,}|[MNO][A-Za-z0-9_-]{23,27}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,})')
 _EMAIL = re.compile(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}')
+# An absolute file path such as /srv/x/keys.pem. The lookbehind keeps URLs (the slashes after a scheme or inside a host path)
+# and relative paths such as src/a/b out.
+_ABS_PATH = re.compile(r'(?<![\w./:])/(?:[\w.-]+/)+[\w.-]+')
 
 _cache = {}
 
@@ -135,6 +140,10 @@ def _email_spans(text):
     return [Span(m.start(), m.end(), 'email') for m in _EMAIL.finditer(text)]
 
 
+def _path_spans(text):
+    return [Span(m.start(), m.end(), 'abs_path') for m in _ABS_PATH.finditer(text)]
+
+
 def _merge(spans):
     merged = []
     for s in sorted(spans, key=lambda x: (x.start, x.end)):
@@ -172,7 +181,7 @@ def check(text, allowed=''):
     through. Secrets, client data and email addresses are never let through.'''
     quotable = _plain(allowed) if isinstance(allowed, str) else ''
     private = [s for s in _private_spans(text) if _plain(text[s.start:s.end]) not in quotable]
-    found = private + _secret_spans(text) + _client_spans(text) + _email_spans(text)
+    found = private + _secret_spans(text) + _client_spans(text) + _email_spans(text) + _path_spans(text)
     spans = _merge(found)
     verdict = Verdict(blocked=bool(spans), spans=spans, categories=sorted({s.category for s in found}))
     if verdict.blocked:
@@ -201,3 +210,55 @@ def rewrite(text, verdict, allowed=''):
     if check(result, allowed).blocked:
         return FALLBACK
     return result
+
+
+def _denylist():
+    try:
+        data = _load(DENYLIST_PATH)
+    except (OSError, ValueError) as e:
+        raise RuntimeError('denylist unavailable: ' + DENYLIST_PATH) from e
+    if not isinstance(data, dict):
+        raise RuntimeError('denylist unavailable: ' + DENYLIST_PATH)
+    return data
+
+
+def private_topic_hit(text):
+    '''True when `text` holds a word or phrase from the owner's private_topic_keywords list (every channel counts as public).
+    A missing or non-list private_topic_keywords raises RuntimeError: the caller must fail closed, never allow.'''
+    keywords = _denylist().get('private_topic_keywords')
+    if not isinstance(keywords, list):
+        raise RuntimeError('private_topic_keywords missing or not a list: ' + DENYLIST_PATH)
+    words = [k for k in keywords if isinstance(k, str) and k.strip()]
+    if not words:
+        return False
+    return re.search(r'\b(?:' + '|'.join(re.escape(k.strip()) for k in words) + r')\b', text, re.I) is not None
+
+
+def _private_line():
+    line = _denylist().get('private_line')
+    if not isinstance(line, str) or not line.strip():
+        raise RuntimeError('private_line missing or empty: ' + DENYLIST_PATH)
+    return line
+
+
+def guard_and_send(send, text, notify_owner):
+    '''The one decision point for outgoing text. Returns what was handed to send(), or None when nothing was sent.
+    A RuntimeError from the filter (index, list or private_line unavailable) sends nothing and calls notify_owner(reason) once.
+    A private-topic keyword hit sends only the owner's private_line, never the model text. Otherwise blocked spans are
+    rewritten out first. If send() raises, the fixed SEND_FAILED_NOTICE is sent instead.'''
+    try:
+        verdict = check(text)
+        out = _private_line() if private_topic_hit(text) else rewrite(text, verdict)
+    except RuntimeError as e:
+        notify_owner(str(e))
+        return None
+    try:
+        send(out)
+    except Exception:
+        try:
+            send(SEND_FAILED_NOTICE)
+        except Exception:
+            notify_owner('send failed twice')
+            return None
+        return SEND_FAILED_NOTICE
+    return out
