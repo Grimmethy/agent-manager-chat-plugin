@@ -48,6 +48,7 @@ RESTRICTED_PROFILES = {
     'marketing': {'tools': [], 'sharing': 'public-only'},
     'customer-service': {'tools': [], 'sharing': 'closed', 'edits': 'off'},
     'shopkeeper': {'tools': [], 'sharing': 'closed', 'edits': 'off'},
+    'accountant': {'tools': [], 'sharing': 'closed', 'edits': 'off'},
 }
 
 REQUIRED_KEYS = ('name', 'persona', 'tools', 'sources', 'sharing', 'allowedUrls', 'approval')
