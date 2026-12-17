@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "note": "Starting palette for the profession colours, for the owner's preview. Not final until the owner approves it. Orange, red and grey are reserved and no profession may use them.",
+  "professions": [
+    {"id": "ceo", "label": "CEO", "colour": "#D8C45C", "name": "silver-gold"},
+    {"id": "developer", "label": "Developer", "colour": "#2F6FDE", "name": "blue"},
+    {"id": "security", "label": "Security", "colour": "#14A38B", "name": "teal"},
+    {"id": "operator", "label": "Operator", "colour": "#2EA043", "name": "green"},
+    {"id": "community-manager", "label": "Community Manager", "colour": "#E86AA6", "name": "pink"},
+    {"id": "creative", "label": "Creative", "colour": "#8A5CF5", "name": "violet"},
+    {"id": "marketing", "label": "Marketing", "colour": "#A6E22E", "name": "lime"},
+    {"id": "customer-service", "label": "Customer Service", "colour": "#19C6E0", "name": "cyan"},
+    {"id": "shopkeeper", "label": "Shopkeeper", "colour": "#CDB38B", "name": "sand"},
+    {"id": "accountant", "label": "Accountant", "colour": "#7A7A2A", "name": "olive"},
+    {"id": "conversational", "label": "Conversational", "colour": "#FFFFFF", "name": "white"}
+  ],
+  "reserved": [
+    {"id": "critical", "label": "Critical", "colour": "#F28C28", "name": "orange"},
+    {"id": "edits-on", "label": "Edits on", "colour": "#E5383B", "name": "red"},
+    {"id": "disconnected", "label": "Disconnected", "colour": "#808080", "name": "grey"}
+  ]
+}
