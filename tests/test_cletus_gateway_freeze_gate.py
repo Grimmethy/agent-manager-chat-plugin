@@ -12,6 +12,7 @@ sys.path.insert(0, ROOT)
 
 import cletus_freeze  # noqa: E402
 import cletus_freeze_gate  # noqa: E402
+import cletus_guard_test_support  # noqa: E402
 import cletus_reply  # noqa: E402
 
 OWNER = '7' * 18  # fake IDs built at runtime
@@ -62,6 +63,7 @@ class GateBase(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
         cletus_freeze_gate._noticed = None
+        cletus_guard_test_support.hermetic_guard(self)  # a reply that gets through the gate reads the privacy settings
         self.channel = _Channel()
         self.sent = []
 

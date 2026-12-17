@@ -7,6 +7,7 @@ import unittest
 from unittest import mock
 
 import cletus_freeze_test_support
+import cletus_guard_test_support
 import cletus_history as ch
 import cletus_reply as cr
 import outgoing_filter as of
@@ -22,6 +23,7 @@ def said(n, author, words):
 
 def setUpModule():
     cletus_freeze_test_support.unfrozen_module()  # these tests are not about the freeze (an unconfigured freeze reads as frozen)
+    cletus_guard_test_support.hermetic_guard_module()
     # These tests must not read this machine's voice file or file a task about it.
     for patch in (mock.patch.object(cletus_voice, 'load', lambda path='': (cletus_voice.DEFAULT_VOICE, False)),):
         patch.start()

@@ -7,7 +7,12 @@ Sharing filter C1/C2 is applied by FF-2 of the same entry. Replies go to Outreac
 and Outreach owns the 95% counter.
 """
 
+import logging
+
+import cletus_discord_config as cdc
 import cletus_voice
+
+log = logging.getLogger(__name__)
 
 # The shop's voice (owner decisions 2026-12-14). His manner comes from his voice file (cletus_voice); what he may and may not
 # do is fixed here, so editing the file cannot widen it.
@@ -167,6 +172,19 @@ class CletusCommunityProfile:
 
         Returns the posted message id.
         """
+        import outgoing_filter
         self.outreach.queue_reply(draft)
-        result = await self.outreach.release_reply(draft)
-        return result
+        allowed = getattr(self.model_client, "attached", "")  # a status report the reply may quote
+        if getattr(self.outreach, "guards_sends", False):
+            return await self.outreach.release_reply(dict(draft, allowed=allowed))
+
+        async def release(text):
+            return await self.outreach.release_reply(draft if text == draft["text"] else dict(draft, text=text))
+
+        return await outgoing_filter.guard_and_send_async(release, draft["text"], self._guard_unavailable, allowed)
+
+    @staticmethod
+    def _guard_unavailable(reason):
+        """The privacy check could not run, so nothing was sent: the owner sees the error status."""
+        cdc.set_status("error", "the privacy check is unavailable")
+        log.error("Cletus privacy check unavailable, nothing sent: %s", reason)

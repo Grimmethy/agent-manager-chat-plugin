@@ -10,6 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import cletus_discord_config as cdc  # noqa: E402
 import cletus_freeze  # noqa: E402
 import cletus_freeze_test_support  # noqa: E402
+import cletus_guard_test_support  # noqa: E402
 import cletus_reply  # noqa: E402
 import cletus_voice  # noqa: E402
 import outgoing_filter  # noqa: E402
@@ -20,6 +21,7 @@ OWNER = '222'
 
 def setUpModule():
     cletus_freeze_test_support.unfrozen_module()  # not about the freeze (an unconfigured freeze reads as frozen)
+    cletus_guard_test_support.hermetic_guard_module()
     # These tests must not read this machine's voice file.
     for patch in (mock.patch.object(cletus_voice, 'load', lambda path='': (cletus_voice.DEFAULT_VOICE, False)),):
         patch.start()

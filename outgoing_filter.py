@@ -24,6 +24,8 @@ ATTRIBUTION_INDEX = os.path.join(HERE, 'outgoing_attribution.json')
 FALLBACK = 'I cannot share that.'
 # Sent in place of a reply when the real send raised: a fixed line, never the reply text.
 SEND_FAILED_NOTICE = 'I could not send that reply.'
+# Sent in place of a reply when the privacy check itself could not run: a fixed line, never the reply text.
+UNAVAILABLE_NOTICE = 'My privacy check is not available, so I cannot answer yet.'
 
 _WORD = re.compile(r'\S+')
 _AKIA = re.compile(r'AKIA[0-9A-Z]{16}')
@@ -262,3 +264,30 @@ def guard_and_send(send, text, notify_owner):
             return None
         return SEND_FAILED_NOTICE
     return out
+
+
+async def guard_and_send_async(send, text, notify_owner, allowed=''):
+    '''Async twin of guard_and_send, for a coroutine send such as discord.py channel.send. Same decision and same fixed lines.
+`allowed` is text the reply may quote (the status report), as for check(). Returns what send() returned, or None when the reply
+was not sent. A RuntimeError from the filter (or no text from it) sends only the fixed UNAVAILABLE_NOTICE in the channel and calls
+notify_owner(reason) once. If send() raises, the fixed SEND_FAILED_NOTICE is sent instead; if that raises too, notify_owner is called.'''
+    try:
+        verdict = check(text, allowed=allowed)
+        out = _private_line() if private_topic_hit(text) else rewrite(text, verdict, allowed=allowed)
+        if not isinstance(out, str):
+            raise RuntimeError('the privacy check gave no text')
+    except RuntimeError as e:
+        notify_owner(str(e))
+        try:
+            await send(UNAVAILABLE_NOTICE)
+        except Exception:
+            pass  # the owner has been told; a notice that cannot be posted adds nothing to say
+        return None
+    try:
+        return await send(out)
+    except Exception as e:
+        try:
+            return await send(SEND_FAILED_NOTICE)
+        except Exception:
+            notify_owner('send failed twice (%s)' % type(e).__name__)
+            return None
