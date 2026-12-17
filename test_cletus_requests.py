@@ -11,6 +11,7 @@ import types
 import unittest
 from unittest import mock
 
+import cletus_freeze_test_support
 import cletus_history
 import cletus_reply as cr
 import cletus_requests as rq
@@ -44,6 +45,7 @@ def message(text, number=1, author=OWNER):
 
 class Base(unittest.TestCase):
     def setUp(self):
+        cletus_freeze_test_support.unfrozen(self)  # not about the freeze (an unconfigured freeze reads as frozen)
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.state = folder.name

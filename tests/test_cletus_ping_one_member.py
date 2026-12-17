@@ -10,6 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import cletus_freeze_test_support  # noqa: E402
 import cletus_reply  # noqa: E402
 import cletus_requests  # noqa: E402
 
@@ -79,6 +80,7 @@ class _Base(unittest.TestCase):
         patch = mock.patch.dict(sys.modules, {'discord': FAKE_DISCORD})
         patch.start()
         self.addCleanup(patch.stop)
+        cletus_freeze_test_support.unfrozen(self)  # these tests are about the ping, not the freeze
 
     def ping(self, content, author=OWNER, members=(ALICE, BOB)):
         channel = _Channel(_Server(list(members)))
