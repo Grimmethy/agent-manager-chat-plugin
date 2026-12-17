@@ -1,0 +1,22 @@
+/* The mini card and its row (design: docs/mini-card.md; markup built by static/mini-card.js). Load before chat-effects.css so the
+   critical and disconnected borders of the effects win over the profession colour. Phone first: 375 px, no hover needed. */
+:root {
+  --mini-tile-width: 112px;
+  --mini-tile-height: 56px;       /* at least the 44 px touch target (MIN_TOUCH_TARGET in mini-card.js) */
+  --mini-gap: 8px;
+  --mini-border-width: 3px;
+}
+
+/* One row of small tiles under the active chat; it scrolls sideways inside itself and never widens the page. */
+.mini-row { display: flex; flex-wrap: nowrap; gap: var(--mini-gap); overflow-x: auto; padding: var(--mini-gap) 0; -webkit-overflow-scrolling: touch; }
+.mini-tile { position: relative; flex: 0 0 var(--mini-tile-width); height: var(--mini-tile-height); border: var(--mini-border-width) solid var(--card-colour, #666); border-radius: 8px; background: #1b1d22; color: #e8e8e8; box-sizing: border-box; }
+.mini-card { display: flex; flex-direction: column; justify-content: center; width: 100%; height: 100%; min-height: 44px; padding: 2px 26px 2px 6px; background: transparent; border: 0; color: inherit; font: inherit; text-align: left; overflow: hidden; }
+.mini-title { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mini-state { font-size: 11px; opacity: 0.85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mini-note { font-size: 10px; opacity: 0.8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The close control sits in the tile's corner as its own 44 px square target; a tap on it never activates the chat. */
+.mini-close { position: absolute; top: 0; right: 0; width: 24px; height: 24px; min-width: 24px; padding: 0; border: 0; background: transparent; color: inherit; font-size: 16px; line-height: 24px; }
+.mini-close::after { content: ""; position: absolute; top: -10px; right: -10px; width: 44px; height: 44px; }
+
+/* The active chat's card (full width, above the row). */
+.active-card { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; padding: 12px; border: var(--mini-border-width) solid var(--card-colour, #666); border-radius: 8px; background: #1b1d22; color: #e8e8e8; }
