@@ -24,7 +24,7 @@
 // surface for no benefit.
 import * as smd from "./vendor/smd.js";
 import { fullTitle, orderSessions, nextSelectionAfterClose, formatRow,
-  formatTerminalRow, orderTerminalSessions, applyTerminalEvent, hostsOf, filterByHost, skippedLabel, filterRows, filterChats, emptyLabel, jumpTarget } from "./sessions-view.js";
+  formatTerminalRow, orderTerminalSessions, applyTerminalEvent, hostsOf, filterByHost, skippedLabel, filterRows, filterChats, emptyLabel, jumpTarget, formatArchivedRow, archiveBlock, archiveOutcome, archivedHeading } from "./sessions-view.js";
 // HUB0008 10/11: the model-swap UI's WHAT-to-show logic lives in swap-view.js
 // (piece 9) -- this file only does the DOM + fetches, mirroring the sessions-view
 // split. providerLabel drives the header label, swapOptions builds the Swap menu,
@@ -845,6 +845,11 @@ class SessionSwitcher {
     this.displayedTerminalRows = [];
     this.jumpedKey = null;
     this.open = false;
+    // Archive: the Archived list is read from api/chat/session-index only while it is open; `archiveNote` is the one line the last
+    // archive request answered with (the reason when it was refused).
+    this.archivedOpen = false;
+    this.archivedRows = [];
+    this.archiveNote = null;
     this.pollTimer = null;
     // Attention state (piece 2/10): the previous {key: status} map returned by
     // attentionStep (attention-view.js, piece 1), the set of keys that newly became
@@ -1000,6 +1005,14 @@ class SessionSwitcher {
     } catch (e) {
       // Same: keep what we had.
     }
+    if (this.archivedOpen) {
+      try {
+        const a = await fetchJson('api/chat/session-index?archived=1');
+        this.archivedRows = Array.isArray(a.rows) ? a.rows : [];
+      } catch (e) {
+        this.archiveNote = { ok: false, message: 'The archived list could not be read: ' + e.message };
+      }
+    }
     this.applyAttention(); // piece 2/10: after each terminal-rows update
     // Host list can change between polls (agent added/removed): re-sync the streams.
     if (this.open) this.startEvents();
@@ -1031,6 +1044,7 @@ class SessionSwitcher {
           <span>${escapeHtml(fmt.turns)}</span>${contextHtml}
         </div>
       </div>
+      <button type="button" class="secondary chat-switcher-archive" title="Archive this chat (kept, never deleted)" aria-label="Archive this chat">Archive</button>
       <button type="button" class="secondary chat-switcher-close" title="Close this chat" aria-label="Close this chat">×</button>
     </div>`;
   }
@@ -1180,8 +1194,39 @@ class SessionSwitcher {
       ? '<div class="chat-switcher-empty">No chats match</div>' : '';
     this.list.innerHTML = `<div class="chat-switcher-new" role="option">+ New chat</div>`
       + chats.map((r) => this.renderRow(formatRow(r, now), r.id === selectedId)).join('') + chatsEmpty
+      + this.renderArchiveSection(now)
       + this.renderTerminalSection(now)
       + this.renderChimeSetting();
+  }
+
+  // The Archived chats section: a note line for the last archive answer, the toggle, and (open) one read-only row per archived chat.
+  renderArchiveSection(now) {
+    const note = this.archiveNote
+      ? `<div class="chat-switcher-note${this.archiveNote.ok ? '' : ' error'}" role="status">${escapeHtml(this.archiveNote.message)}</div>` : '';
+    const rows = !this.archivedOpen ? '' : (this.archivedRows.length
+      ? this.archivedRows.map((r) => {
+        const f = formatArchivedRow(r, now);
+        return `<div class="chat-switcher-arow" title="${escapeHtml(f.title)}"><div class="chat-switcher-title">${escapeHtml(f.title)}</div><div class="chat-switcher-meta"><span>${escapeHtml(f.when)}</span></div></div>`;
+      }).join('')
+      : '<div class="chat-switcher-empty">No archived chats</div>');
+    return note + `<button type="button" class="secondary chat-switcher-archived-toggle" aria-expanded="${this.archivedOpen}">${escapeHtml(archivedHeading(this.archivedOpen, this.archivedRows))}</button>` + rows;
+  }
+
+  // Archive one chat through the plugin's route (the move is done there, nothing is deleted) and show the answer on the screen.
+  async archiveChat(id) {
+    const row = this.rows.find((r) => r.id === id);
+    const block = archiveBlock(row, this.getSelectedId());
+    if (block) { this.archiveNote = { ok: false, message: block }; this.render(); return; }
+    let status = 0;
+    let body = null;
+    try {
+      const resp = await fetch(`api/chat/sessions/${encodeURIComponent(id)}/archive`, { method: 'POST' });
+      status = resp.status;
+      body = await resp.json().catch(() => null);
+    } catch (e) { /* no answer at all: archiveOutcome words it */ }
+    this.archiveNote = archiveOutcome(status, body);
+    await this.refresh();
+    this.render();
   }
 
   // Ctrl+1..Ctrl+9 while the switcher is open: jump to the nth DISPLAYED terminal row. Terminal
@@ -1209,6 +1254,19 @@ class SessionSwitcher {
     if (hostFilterBtn) {
       this.hostFilter = hostFilterBtn.dataset.hostFilter || '';
       this.render();
+      return;
+    }
+    if (e.target.closest('.chat-switcher-archived-toggle')) {
+      this.archivedOpen = !this.archivedOpen;
+      this.archiveNote = null;
+      await this.refresh();
+      this.render();
+      return;
+    }
+    const archiveBtn = e.target.closest('.chat-switcher-archive');
+    if (archiveBtn) {
+      const arow = archiveBtn.closest('.chat-switcher-row');
+      if (arow) await this.archiveChat(arow.dataset.id);
       return;
     }
     if (e.target.closest('.chat-switcher-new')) {

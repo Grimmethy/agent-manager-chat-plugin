@@ -82,6 +82,11 @@ body {
   100% { background: color-mix(in srgb, var(--warn) 14%, transparent); }
 }
 .chat-switcher-close { padding: 2px 8px; line-height: 1.2; }
+.chat-switcher-archive { padding: 2px 8px; line-height: 1.2; margin-right: 4px; font-size: 12px; }
+.chat-switcher-archived-toggle { display: block; width: 100%; text-align: left; border-radius: 0; border-left: 0; border-right: 0; padding: 8px 12px; }
+.chat-switcher-arow { padding: 8px 12px; border-bottom: 1px solid var(--border); opacity: .8; }
+.chat-switcher-note { padding: 8px 12px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--border); }
+.chat-switcher-note.error { color: var(--warn); }
 
 /* Same flexbox-trap fix the in-tree version's own CSS comment documents: min-height:0 on
    BOTH nested flex:1 levels, or the transcript grows to fit its whole content instead of
@@ -209,6 +214,8 @@ button.secondary { background: var(--panel); color: var(--text); border: 2px sol
    untouched -- this block only applies to pointer: coarse. */
 @media (pointer: coarse) {
   .chat-switcher-close,
+  .chat-switcher-archive,
+  .chat-switcher-archived-toggle,
   .chat-header button,
   .chat-send-row button,
   .chat-switcher-new,
