@@ -45,6 +45,24 @@ class SessionIndexRouteTest(unittest.TestCase):
         self.assertEqual(self.client.post("/api/chat/session-index").status_code, 405)
         self.assertEqual(self.client.get("/api/chat/sessions/s1/archive").status_code, 405)
 
+    def test_restore_moves_an_archived_chat_back_to_the_live_list(self):
+        self.client.post("/api/chat/sessions/s1/archive")
+        r = self.client.post("/api/chat/sessions/s1/restore")
+        self.assertEqual((r.status_code, r.get_json()), (200, {"ok": True, "id": "s1", "reason": None}))
+        self.assertEqual(sorted(x["id"] for x in self.client.get("/api/chat/session-index").get_json()["rows"]), ["s1", "s2"])
+        self.assertEqual(self.client.get("/api/chat/session-index?archived=1").get_json()["rows"], [])
+
+    def test_a_refused_restore_answers_409_with_the_reason_and_changes_nothing(self):
+        r = self.client.post("/api/chat/sessions/nope/restore")
+        self.assertEqual((r.status_code, r.get_json()["reason"]), (409, "no such archived session"))
+        self.client.post("/api/chat/sessions/s1/archive")
+        make_session(self.storage, "s1", "a new live one with the same id", "ended")
+        r = self.client.post("/api/chat/sessions/s1/restore")
+        self.assertEqual((r.status_code, r.get_json()["reason"]), (409, "a live session with this id already exists"))
+
+    def test_restore_is_post_only(self):
+        self.assertEqual(self.client.get("/api/chat/sessions/s1/restore").status_code, 405)
+
 
 if __name__ == "__main__":
     unittest.main()
