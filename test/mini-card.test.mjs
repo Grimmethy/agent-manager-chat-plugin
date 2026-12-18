@@ -162,6 +162,14 @@ test('one row that scrolls inside itself, never widens the page, and nothing dep
   assert.match(CSS, /\.mini-close::after \{[^}]*width: 44px; height: 44px/);
 });
 
+test('a tile keeps its set width however long its title is (a flex item will not shrink below its text unless min-width is 0)', () => {
+  // Seen live at 375 px (2026-12-18): 545 tiles with long nowrap titles each measured about 1290 px wide, not 112 px, and the row was 690,000 px wide.
+  const rule = CSS.match(/\.mini-tile \{[^}]*\}/)[0];
+  assert.match(rule, /flex: 0 0 var\(--mini-tile-width\)/);
+  assert.match(rule, /min-width: 0/);
+  assert.match(CSS, /--mini-tile-width:\s*112px/);
+});
+
 test('the modules use no timer and no polling', () => {
   for (const text of [JS, PREVIEW_JS]) for (const banned of ['setInterval', 'setTimeout', 'requestAnimationFrame']) assert.ok(!text.includes(banned), banned);
 });
