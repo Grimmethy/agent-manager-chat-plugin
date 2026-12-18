@@ -335,3 +335,8 @@ button.secondary { background: var(--panel); color: var(--text); border: 2px sol
 .cmd-run-bad { border-color: var(--bad); }
 .cmd-out, .cmd-err { margin: 6px 0 0; padding: 6px 8px; max-height: 240px; overflow: auto; background: var(--bg); border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .cmd-err { color: var(--bad); }
+/* Show/hide from the dashboard's controls (static/sidebar-flags.js): hidden, never unmounted, so a reply being written keeps arriving. */
+.chats-hidden > .multi-chat-toolbar, .chats-hidden > .multi-chat-host { display: none; }
+.minis-hidden .mini-row, .minis-hidden .mini-tile { display: none; }
+.chat-flags-notice { padding: 10px 12px; font-size: 13px; color: var(--muted, #888); }
+.chat-flags-notice[hidden] { display: none; }
