@@ -192,6 +192,16 @@ def api_chat_set_edits(session_id):
     return jsonify({"ok": True, "edits": result["policy"]["edits"], "policy": result["policy"]})
 
 
+@chat_bp.route("/api/chat/<session_id>/stop", methods=["POST"])
+def api_chat_stop(session_id):
+    """Stop the live turn of ONE chat: 200 {"status": "stopping"} when a turn was live (it ends at its next frame, with a `stopped` frame then the
+    session), 404 when no turn is running for that chat. Stops nothing else; Stop all on the dashboard calls this once per listed running chat."""
+    from chat_sessions import stop_session
+    if stop_session(session_id):
+        return jsonify({"status": "stopping"}), 200
+    abort(404)
+
+
 @chat_bp.route("/api/chat/active", methods=["GET"])
 def api_chat_active():
     """Loads (or creates, if none exists yet) the most recently used conversation --
@@ -434,7 +444,23 @@ def api_chat_message(session_id):
     # local_tool_client.stream_plan_with_tools() below reaches that same route.
 
     def generate():
-        from chat_sessions import record_turn_error
+        # One stop event per live turn, always removed when the turn ends (normal end, error, stop or a closed connection).
+        from chat_sessions import _register_stop_event, _clear_stop_event
+        stop = _register_stop_event(session_id)
+        try:
+            yield from _generate_inner(stop)
+        finally:
+            _clear_stop_event(session_id)
+
+    def _generate_inner(stop):
+        from chat_sessions import record_turn_error, get_session as _get_session
+
+        def stopped_frames():
+            # A stopped turn ends with `stopped`, then the authoritative session like any other turn, so the screen re-reads what was stored.
+            yield f"data: {json.dumps({'type': 'stopped'})}\n\n"
+            session_now = _get_session(CHAT_STORAGE_DIR, session_id)
+            if session_now:
+                yield f"data: {json.dumps({'type': 'final', 'session': session_now})}\n\n"
 
         def fail(msg):
             # Persist into the transcript first so the error outlives the toast, then
@@ -478,8 +504,18 @@ def api_chat_message(session_id):
                 print(f"[chat-preempt] failed (non-fatal): {e}", file=sys.stderr, flush=True)
             if preempted:
                 yield f"data: {json.dumps({'type': 'preempt', 'lanes': preempted})}\n\n"
+        if stop.is_set():  # stopped while waiting for the GPU: the model is never started
+            yield from stopped_frames()
+            return
         try:
-            for event in stream_message(CHAT_STORAGE_DIR, session_id, message):
+            stream = stream_message(CHAT_STORAGE_DIR, session_id, message)
+            for event in stream:
+                # Stop is checked as each frame arrives; the finished turn's own `final` frame always goes through. close() runs the stream's
+                # cleanup (the chat's busy mark is released there). A model call that is silent keeps running until its next frame.
+                if stop.is_set() and event.get("type") != "final":
+                    stream.close()
+                    yield from stopped_frames()
+                    return
                 yield f"data: {json.dumps(event)}\n\n"
         except (ClaudeClientError, LocalToolClientError) as e:
             yield fail(str(e))

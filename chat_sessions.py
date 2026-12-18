@@ -279,6 +279,36 @@ def _write_sessions(storage_dir: Path, sessions: dict):
 _busy_sessions = set()
 _busy_lock = threading.Lock()
 
+# Stop registry (feature terminal-parity / dashboard-sidebar Stop all; ported from the unmerged hub branch commit fcacc3d, with the check
+# in routes/chat.py that it lacked). Each live turn registers one threading.Event; stop_session() sets it; the turn loop in routes/chat.py
+# looks at it between frames and ends the turn cleanly. A turn that is not live cannot be stopped.
+_stop_events = {}
+_stop_events_lock = threading.Lock()
+
+
+def _register_stop_event(session_id):
+    """Register (or return the existing) stop event for a live turn. Called when the turn starts."""
+    with _stop_events_lock:
+        if session_id not in _stop_events:
+            _stop_events[session_id] = threading.Event()
+        return _stop_events[session_id]
+
+
+def _clear_stop_event(session_id):
+    """Remove the stop event once the turn has ended, however it ended."""
+    with _stop_events_lock:
+        _stop_events.pop(session_id, None)
+
+
+def stop_session(session_id):
+    """Ask a live turn to stop. True when a turn was live (a second stop in the same turn is harmless), False when none was."""
+    with _stop_events_lock:
+        event = _stop_events.get(session_id)
+    if event is None:
+        return False
+    event.set()
+    return True
+
 
 def _touch(session: dict):
     session["lastActivityAt"] = _now_iso()
