@@ -232,3 +232,10 @@ test('a pane under 480px wide (the dashboard sidebar) drops the repeated provide
   assert.match(m[1], /\.chat-header\s*\{[^}]*gap:\s*4px/);
   assert.match(m[1], /\.chat-header button, \.multi-chat-close\s*\{[^}]*padding:\s*0 8px/);
 });
+
+test('the Open button on an archived row is full width and at least 44 px tall (chat-restore FF-3, 375 px)', () => {
+  const block = blocksFor('.chat-switcher-restore').join(';');
+  assert.match(block, /display:\s*block/);
+  assert.match(block, /width:\s*100%/);
+  assert.match(block, /min-height:\s*44px/);
+});

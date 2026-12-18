@@ -291,6 +291,16 @@ export function archiveOutcome(status, body) {
   return { ok: false, message: 'Not archived, the chat stays in the list: ' + reason };
 }
 
+// The one line the switcher shows after a restore request (chat-restore FF-3). `status` is the HTTP status (0 for no answer at all)
+// and `body` the parsed JSON answer ({ok, id, reason}) or null.
+export function restoreOutcome(status, body) {
+  if (status === 200 && body && body.ok) {
+    return { ok: true, message: body.reason ? 'Restored. ' + body.reason : 'Restored. Opened as the chat on screen.' };
+  }
+  const reason = body && body.reason ? body.reason : (status ? 'HTTP ' + status : 'no answer from the chat plugin');
+  return { ok: false, message: 'Not restored, the chat stays archived: ' + reason };
+}
+
 // The Archived list's header: the count once the list is open, a plain label before.
 export function archivedHeading(open, rows) {
   const count = Array.isArray(rows) ? rows.length : 0;
