@@ -341,3 +341,12 @@ button.secondary { background: var(--panel); color: var(--text); border: 2px sol
 .minis-hidden .mini-row, .minis-hidden .mini-tile { display: none; }
 .chat-flags-notice { padding: 10px 12px; font-size: 13px; color: var(--muted, #888); }
 .chat-flags-notice[hidden] { display: none; }
+/* The Edits mark and toggle in a pane's header band (static/edits-view.js): one row under the header that wraps, red while Edits is on
+   (the colour of professions.json edits-on). The button is 44 px tall for a thumb. */
+.chat-header-band { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 4px 8px; font-size: 12px; border-bottom: 1px solid var(--border); }
+.chat-header-band[hidden] { display: none; }
+.chat-edits-label { display: inline-flex; align-items: center; gap: 4px; }
+.chat-edits-red { color: #E5383B; font-weight: 600; }
+.chat-edits-red::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #E5383B; }
+.chat-edits-btn { min-height: 44px; padding: 0 12px; font-size: 12px; }
+.chat-edits-note { flex: 1 1 100%; min-width: 0; overflow-wrap: anywhere; color: var(--muted, #888); }
