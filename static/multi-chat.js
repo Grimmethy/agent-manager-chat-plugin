@@ -16,6 +16,8 @@
 // POST api/chat/<id>/close -- the session stays alive on the server; only the
 // grid slot is removed.
 
+import { flagsFromResponse, applyFlags } from './sidebar-flags.js';
+
 const PRESETS = ['1', '2col', '2x2'];
 
 function defaultState() {
@@ -353,6 +355,20 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     host.className = 'multi-chat-host';
     root.appendChild(toolbar);
     root.appendChild(host);
+
+    // Show/hide state from the dashboard's controls (static/sidebar-flags.js): read once now and again whenever the host posts
+    // {type: 'agent-manager-chat-layout'}; never on a timer. A state that cannot be read shows every chat and says so.
+    async function loadFlags() {
+      let status = 0; let body = null;
+      try {
+        const resp = await fetch('api/chat/sidebar-state');
+        status = resp.status;
+        body = await resp.json().catch(() => null);
+      } catch (e) { /* no answer: flagsFromResponse shows every chat and says why */ }
+      const r = flagsFromResponse(status, body);
+      applyFlags(root, r.flags, r.note, document);
+    }
+    loadFlags();
 
     // --- toolbar: the open chats as a row of buttons (one per pane, the active one highlighted) and a "+" new-chat button ----------------
     const tabsBox = document.createElement('div');
@@ -881,6 +897,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (e.data && e.data.type === 'agent-manager-chat-refresh') {
         for (const p of livePanes) if (!p.isSending) p.load();
       }
+      if (e.data && e.data.type === 'agent-manager-chat-layout') loadFlags();
     });
 
     // The page is never empty: with no chat open, show the most recent one, or start a new chat when there are none.
