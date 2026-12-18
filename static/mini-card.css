@@ -9,7 +9,7 @@
 
 /* One row of small tiles under the active chat; it scrolls sideways inside itself and never widens the page. */
 .mini-row { display: flex; flex-wrap: nowrap; gap: var(--mini-gap); overflow-x: auto; padding: var(--mini-gap) 0; -webkit-overflow-scrolling: touch; }
-.mini-tile { position: relative; flex: 0 0 var(--mini-tile-width); height: var(--mini-tile-height); border: var(--mini-border-width) solid var(--card-colour, #666); border-radius: 8px; background: #1b1d22; color: #e8e8e8; box-sizing: border-box; }
+.mini-tile { position: relative; flex: 0 0 var(--mini-tile-width); min-width: 0; height: var(--mini-tile-height); border: var(--mini-border-width) solid var(--card-colour, #666); border-radius: 8px; background: #1b1d22; color: #e8e8e8; box-sizing: border-box; }
 .mini-card { display: flex; flex-direction: column; justify-content: center; width: 100%; height: 100%; min-height: 44px; padding: 2px 26px 2px 6px; background: transparent; border: 0; color: inherit; font: inherit; text-align: left; overflow: hidden; }
 .mini-title { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mini-state { font-size: 11px; opacity: 0.85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
