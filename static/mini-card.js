@@ -76,6 +76,15 @@ export function rowModel(chats, activeId, palette, reducedMotion) {
   };
 }
 
+// The chats the mini row is built from, out of the session list rows (GET api/chat/sessions). A row without a text id is skipped; a list that
+// is not an array gives no chats. The row carries no state flags yet, so every chat is 'ready' (opened, nothing waiting, not disconnected).
+export function miniChatsFromRows(rows) {
+  if (!Array.isArray(rows)) return [];
+  return rows
+    .filter((r) => r && typeof r.id === 'string' && r.id !== '')
+    .map((r) => ({ id: r.id, title: r.title, profession: r.profession, state: { needsOwner: false, opened: true, disconnected: false, critical: false } }));
+}
+
 function el(doc, tag, className, text) {
   const e = doc.createElement(tag);
   if (className) e.className = className;
@@ -114,6 +123,21 @@ export function renderMiniRow(root, minis, handlers, doc) {
   for (const card of minis) row.appendChild(renderMiniTile(card, handlers, d));
   root.appendChild(row);
   return row;
+}
+
+// Fills the mini row box for the live chat screen: the tiles for every chat except the active one, and one line naming the reason when the chat list
+// could not be read. Redrawn by the caller when a chat or the list changes (an event), never on a timer. rows = null means the list is not loaded yet.
+export function renderMiniMount({ box, rows, activeId, palette, reducedMotion, error, handlers, doc }) {
+  const d = doc || box.ownerDocument;
+  box.textContent = '';
+  let tiles = 0;
+  if (!error && Array.isArray(rows)) {   // a list that could not be read draws no tiles, only the line
+    const model = rowModel(miniChatsFromRows(rows), activeId, palette, reducedMotion);
+    renderMiniRow(box, model.minis, handlers, d);
+    tiles = model.minis.length;
+  }
+  if (error) box.appendChild(el(d, 'p', 'mini-error', String(error)));
+  return { tiles };
 }
 
 // Listens for a swipe on an element with touch events (no timer, no polling). onSwipe('left'|'right'). Returns a function that stops listening.

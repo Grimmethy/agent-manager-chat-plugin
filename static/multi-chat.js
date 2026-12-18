@@ -17,6 +17,8 @@
 // grid slot is removed.
 
 import { flagsFromResponse, applyFlags } from './sidebar-flags.js';
+import { renderMiniMount } from './mini-card.js';
+import { readReducedMotion } from './chat-effects.js';
 
 const PRESETS = ['1', '2col', '2x2'];
 
@@ -335,6 +337,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       // lives in static/chat.css: one horizontal row, --strip-visible panes per screen.
       '.multi-chat-host { flex:1; min-height:0; overflow:hidden; position:relative; display:flex; flex-direction:column; }' +
       '.multi-chat-pane-body { flex:1; min-height:0; overflow-y:auto; }' +
+      '.multi-chat-minis { flex:0 0 auto; max-width:100%; box-sizing:border-box; padding:0 12px; overflow:hidden; }' +
+      '.mini-error { margin:4px 0; font-size:12px; opacity:0.85; }' +
       '.multi-chat-placeholder { border:2px dashed var(--border,#ccc); border-radius:8px; align-items:center; justify-content:center; background:transparent; }';
     document.head.appendChild(style);
   }
@@ -355,6 +359,17 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     host.className = 'multi-chat-host';
     root.appendChild(toolbar);
     root.appendChild(host);
+    // One row of mini tiles under the active chat (static/mini-card.js, docs/mini-card.md). The dashboard's Hide minis hides it by class (static/chat.css), never unmounts it.
+    const miniBox = document.createElement('div');
+    miniBox.className = 'multi-chat-minis';
+    root.appendChild(miniBox);
+    let miniPalette = null; let miniError = '';
+    function renderMini() {
+      const rows = switcher && Array.isArray(switcher.rows) ? switcher.rows : null;
+      renderMiniMount({ box: miniBox, rows, activeId, palette: miniPalette, reducedMotion: readReducedMotion(window), error: miniError, handlers: { onActivate: selectChat, onClose: closeChat }, doc: document });
+    }
+    // The profession colours: read once. A list that cannot be read leaves the tiles with a name and a note that the colour comes on the next refresh.
+    fetch('static/professions.json').then((r) => (r.ok ? r.json() : null)).catch(() => null).then((p) => { miniPalette = p; renderMini(); });
 
     // Show/hide state from the dashboard's controls (static/sidebar-flags.js): read once now and again whenever the host posts
     // {type: 'agent-manager-chat-layout'}; never on a timer. A state that cannot be read shows every chat and says so.
@@ -390,7 +405,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     switcherSlot.className = 'multi-chat-switcher';
     toolbar.appendChild(switcherSlot);
     let switcher = null;
-    const refreshSwitcher = () => { if (switcher) switcher.refresh().then(renderTabs, () => {}); renderTabs(); };
+    const refreshSwitcher = () => {
+      if (switcher) switcher.refresh().then(() => { miniError = ''; renderTabs(); }, (e) => { miniError = 'The chat list could not be read (' + (e && e.message ? e.message : 'no answer') + '); the other chats will show on the next refresh.'; renderMini(); });
+      renderTabs();
+    };
     function renderTabs() {
       const titles = {};
       if (switcher && Array.isArray(switcher.rows)) for (const r of switcher.rows) if (r && typeof r.id === 'string') titles[r.id] = r.title;
@@ -408,6 +426,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         btn.onclick = () => selectChat(tab.id);
         tabsBox.appendChild(btn);
       }
+      renderMini();
     }
 
     // --- toolbar: one "Layout" control at the end of the bar; the presets and the templates live in its popover ----------------
