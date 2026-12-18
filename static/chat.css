@@ -85,6 +85,7 @@ body {
 .chat-switcher-archive { padding: 2px 8px; line-height: 1.2; margin-right: 4px; font-size: 12px; }
 .chat-switcher-archived-toggle { display: block; width: 100%; text-align: left; border-radius: 0; border-left: 0; border-right: 0; padding: 8px 12px; }
 .chat-switcher-arow { padding: 8px 12px; border-bottom: 1px solid var(--border); opacity: .8; }
+.chat-switcher-restore { display: block; width: 100%; min-height: 44px; margin-top: 6px; }
 .chat-switcher-note { padding: 8px 12px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--border); }
 .chat-switcher-note.error { color: var(--warn); }
 

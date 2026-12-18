@@ -377,7 +377,7 @@ test('filterChats tolerates null fields and null rows', () => {
   assert.deepEqual(filterChats([null, ...CHAT_ROWS], 'local').map((r) => r.id), ['c1', 'c3']);
 });
 
-import { formatArchivedRow, archiveBlock, archiveOutcome, archivedHeading } from '../static/sessions-view.js';
+import { formatArchivedRow, archiveBlock, archiveOutcome, archivedHeading, restoreOutcome } from '../static/sessions-view.js';
 
 test('formatArchivedRow: title, and how long ago it was archived', () => {
   const f = formatArchivedRow({ id: 'a1', title: 'Fix the  login', archivedAt: '2026-10-19T11:00:00Z' }, NOW);
@@ -421,4 +421,21 @@ test('archivedHeading: label closed, count when open', () => {
 test('archiveOutcome: only an HTTP 200 counts as archived, whatever the body says', () => {
   assert.equal(archiveOutcome(500, { ok: true, reason: null }).ok, false);
   assert.equal(archiveOutcome(409, { ok: true, reason: null }).ok, false);
+});
+
+test('restoreOutcome: 200 with ok says the chat was restored and opened, with or without the index note', () => {
+  assert.deepEqual(restoreOutcome(200, { ok: true, id: 'a', reason: null }), { ok: true, message: 'Restored. Opened as the chat on screen.' });
+  const withNote = restoreOutcome(200, { ok: true, id: 'a', reason: 'restored, but the index was not updated (OSError); rebuild_index fixes it' });
+  assert.equal(withNote.ok, true);
+  assert.match(withNote.message, /^Restored\. restored, but the index was not updated/);
+});
+
+test('restoreOutcome: a refusal shows the server reason and says the chat stays archived; no answer and a bare status are worded too', () => {
+  const refused = restoreOutcome(409, { ok: false, id: 'a', reason: 'a live session with this id already exists' });
+  assert.deepEqual(refused, { ok: false, message: 'Not restored, the chat stays archived: a live session with this id already exists' });
+  assert.equal(restoreOutcome(0, null).message, 'Not restored, the chat stays archived: no answer from the chat plugin');
+  assert.equal(restoreOutcome(500, null).message, 'Not restored, the chat stays archived: HTTP 500');
+  assert.equal(restoreOutcome(200, { ok: false, reason: 'x' }).ok, false);
+  assert.equal(restoreOutcome(409, { ok: true, reason: 'x' }).ok, false, 'only a 200 counts as restored');
+  assert.equal(restoreOutcome(500, { ok: true }).ok, false);
 });
