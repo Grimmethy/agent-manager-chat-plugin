@@ -32,6 +32,8 @@ import { fullTitle, orderSessions, nextSelectionAfterClose, formatRow,
 import { providerLabel, swapOptions, offerText, swapBody } from "./swap-view.js";
 // The tools an assistant turn ran (stored by tool_log.py), shown as a collapsed list under its reply.
 import { renderToolsHtml } from "./tools-view.js";
+// The Edits mark and toggle in the pane's header band: what to show and say lives in edits-view.js, this file does the DOM and the fetches.
+import { editsFromResponse, editsBand, editsPatchBody, editsToggleOutcome } from "./edits-view.js";
 // Caps how often the switcher hits the network (2026-11-02 request storm); see refresh-gate.js.
 import { createRefreshGate } from "./refresh-gate.js";
 // Proposed write commands (Confirm / Deny) and the results of the ones that ran (command_runs.py stores them on the assistant entry).
@@ -222,6 +224,7 @@ class ChatPane {
     <button type="button" class="secondary chat-reserve-btn" style="display:none" title="Hold the local model exclusively for this conversation until you turn it back off">Reserve</button>
     <button type="button" class="secondary chat-context-log-btn" title="View this session's context log -- a compacted, durable record built from CONTEXT-LOG: blocks at the end of each response, cross-referenced to any task discussed">Log</button>
   </div>
+  <div class="chat-header-band" hidden></div>
   <div class="chat-context-log-panel" hidden>
     <div class="chat-context-log-header">
       <span>Context Log</span>
@@ -243,6 +246,10 @@ class ChatPane {
     const q = (sel) => this.root.querySelector(sel);
     this.switcherSlot = q('.chat-switcher-slot');
     this.titleEl = q('.chat-pane-title');
+    // The header band row: the Edits mark and its toggle (renderEditsBand). editsFor is the chat whose state was last asked for.
+    this.bandEl = q('.chat-header-band');
+    this.editsView = null; this.editsFor = ''; this.editsNote = ''; this.editsBusy = false;
+    this.bandEl.onclick = (ev) => { if (ev.target && ev.target.closest && ev.target.closest('.chat-edits-btn')) this.toggleEdits(); };
     this.providerContainer = q('.chat-provider-container');
     // HUB0008 10/11: header provider label + Swap menu (see syncSwapHeader below).
     this.providerLabelEl = q('.chat-provider-label');
@@ -765,9 +772,74 @@ class ChatPane {
     }
   }
 
+  // Edits toggle (chat toggles FF-1). Read once for each chat shown (an event, never a timer); a chat that cannot be read says why in the band.
+  async loadEdits() {
+    const id = this.sessionId;
+    if (!id) return;
+    let status = 0; let body = null;
+    try {
+      const resp = await fetch(`api/chat/${encodeURIComponent(id)}/edits`);
+      status = resp.status;
+      body = await resp.json().catch(() => null);
+    } catch (e) { /* no answer: editsFromResponse words it */ }
+    if (this.sessionId !== id) return; // another chat is on screen now
+    this.editsView = editsFromResponse(status, body);
+    this.renderEditsBand();
+  }
+
+  async toggleEdits() {
+    const id = this.sessionId;
+    if (!id || !this.editsView || !this.editsView.known || this.editsBusy) return;
+    this.editsBusy = true;
+    this.renderEditsBand();
+    let status = 0; let body = null;
+    try {
+      const resp = await fetch(`api/chat/${encodeURIComponent(id)}/edits`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(editsPatchBody(this.editsView)),
+      });
+      status = resp.status;
+      body = await resp.json().catch(() => null);
+    } catch (e) { /* no answer: editsToggleOutcome words it */ }
+    this.editsBusy = false;
+    if (this.sessionId !== id) return;
+    const out = editsToggleOutcome(status, body);
+    if (out.ok) { this.editsView = out.view; this.editsNote = ''; } else { this.editsNote = out.note; }
+    this.renderEditsBand();
+  }
+
+  renderEditsBand() {
+    const band = editsBand(this.editsView, this.editsBusy, this.editsNote);
+    this.bandEl.hidden = !band.show;
+    this.bandEl.textContent = '';
+    if (!band.show) return;
+    const label = document.createElement('span');
+    label.className = 'chat-edits-label' + (band.mark ? ' chat-edits-red' : '');
+    label.textContent = band.label;
+    this.bandEl.appendChild(label);
+    if (band.buttonLabel) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'secondary chat-edits-btn';
+      btn.textContent = band.buttonLabel;
+      btn.disabled = band.buttonDisabled;
+      this.bandEl.appendChild(btn);
+    }
+    if (band.note) {
+      const note = document.createElement('div');
+      note.className = 'chat-edits-note';
+      note.textContent = band.note;
+      this.bandEl.appendChild(note);
+    }
+  }
+
   render() {
     const session = this.session;
     this.syncSwapHeader();
+    if (this.sessionId && this.editsFor !== this.sessionId) {
+      this.editsFor = this.sessionId; this.editsView = null; this.editsNote = ''; this.editsBusy = false;
+      this.renderEditsBand();
+      this.loadEdits();
+    }
     // A loaded session has no `title` (only the sessions list does), so the host page hands the real title in through setTitle(); it counts only while this pane still shows that chat.
     this.titleEl.textContent = this.titleText && this.titleFor === this.sessionId ? this.titleText : (session ? fullTitle(session.title) : '');
     this.renderProjectRow();
