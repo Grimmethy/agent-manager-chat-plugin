@@ -177,3 +177,45 @@ def archive_session(storage_dir, session_id, now):
     except OSError as exc:
         return {"ok": True, "id": session_id, "reason": "archived, but the index was not updated (%s); rebuild_index fixes it" % exc.__class__.__name__}
     return {"ok": True, "id": session_id, "reason": None}
+
+
+def restore_session(storage_dir, session_id):
+    """Move one archived session file back into the live folder. Returns {ok, id, reason}; never raises for a refusal, never deletes
+    and never overwrites a live session with the same id (the restore is refused and both files stay where they are)."""
+    if not isinstance(session_id, str) or not _ID_RE.match(session_id):
+        return {"ok": False, "id": session_id, "reason": "not a valid session id"}
+    _, live, archive = _paths(storage_dir)
+    src = archive / (session_id + ".json")
+    dst = live / (session_id + ".json")
+    if src.is_symlink():
+        return {"ok": False, "id": session_id, "reason": "the archived session file is a symlink"}
+    if not src.is_file():
+        return {"ok": False, "id": session_id, "reason": "no such archived session"}
+    storage_real = Path(storage_dir).resolve()
+    try:
+        src.resolve().relative_to(storage_real)
+        live.resolve().relative_to(storage_real)
+    except ValueError:
+        return {"ok": False, "id": session_id, "reason": "the path is outside the plugin's own data folder"}
+    if dst.exists() or dst.is_symlink():
+        return {"ok": False, "id": session_id, "reason": "a live session with this id already exists"}
+    try:
+        live.mkdir(parents=True, exist_ok=True)
+        os.rename(src, dst)
+    except OSError as exc:
+        return {"ok": False, "id": session_id, "reason": "the move failed, the session stays archived: %s" % exc.__class__.__name__}
+    index = _index(storage_dir)
+    row = index["rows"].get(session_id)
+    if row is None:
+        try:
+            row = _row(json.loads(dst.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            row = {"id": session_id, "title": "New chat", "profession": None, "slot": None, "state": None, "time": None}
+    row["archived"] = False
+    row["archivedAt"] = None
+    index["rows"][session_id] = row
+    try:
+        _write_index(storage_dir, index)
+    except OSError as exc:
+        return {"ok": True, "id": session_id, "reason": "restored, but the index was not updated (%s); rebuild_index fixes it" % exc.__class__.__name__}
+    return {"ok": True, "id": session_id, "reason": None}
