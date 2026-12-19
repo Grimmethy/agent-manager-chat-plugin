@@ -313,9 +313,9 @@ class SecurityTests(unittest.TestCase):
                 self.assertEqual(json.load(f), expected, name)
         self.assertEqual(sorted(cp.load_profiles(PROFILES)[0]), ['accountant', 'builder', 'community-manager', 'conversational', 'creative', 'customer-service', 'marketing', 'operator', 'property-forager', 'security', 'shopkeeper'])
 
-    def test_the_security_offer_has_no_tools_and_the_security_profile_is_not_wired_into_chats_or_discord(self):
+    def test_the_security_offer_has_no_tools_and_the_security_profile_is_not_wired_into_discord(self):
         self.assertEqual(cp.session_offer('security', PROFILES)['tools'], [])
-        for fn in ('cletus_community_profile.py', 'chat_sessions.py', 'app.py'):
+        for fn in ('cletus_community_profile.py', 'app.py'):  # chats use profiles since the chat's profession selector
             with open(os.path.join(HERE, fn), encoding='utf-8') as f:
                 self.assertNotIn('cletus_profiles', f.read(), fn)
 
@@ -383,12 +383,12 @@ class OperatorTests(unittest.TestCase):
         self.assertEqual(cp.effective_profession(p, available_skills=set())['profession'], 'conversational')
         self.assertEqual(cp.effective_profession(p, available_skills={'node-ops', 'session-startup'}), {'profession': 'operator', 'note': None})
 
-    def test_the_other_profiles_are_unchanged_and_operator_is_not_wired_into_chats_or_discord(self):
+    def test_the_other_profiles_are_unchanged_and_operator_is_not_wired_into_discord(self):
         for name, expected in (('property-forager', PROPERTY_FORAGER), ('builder', BUILDER)):
             with open(os.path.join(PROFILES, name + '.json'), encoding='utf-8') as f:
                 self.assertEqual(json.load(f), expected, name)
         self.assertEqual(cp.session_offer('operator', PROFILES)['tools'], [])
-        for fn in ('cletus_community_profile.py', 'chat_sessions.py', 'app.py'):
+        for fn in ('cletus_community_profile.py', 'app.py'):  # chats use profiles since the chat's profession selector
             with open(os.path.join(HERE, fn), encoding='utf-8') as f:
                 self.assertNotIn('cletus_profiles', f.read(), fn)
 
@@ -449,12 +449,12 @@ class CommunityManagerTests(unittest.TestCase):
         self.assertIn("'community-posts'", fallback['note'])
         self.assertEqual(cp.effective_profession(p, available_skills={'community-posts'}), {'profession': 'community-manager', 'note': None})
 
-    def test_the_other_profiles_are_unchanged_and_it_is_not_wired_into_chats_or_discord(self):
+    def test_the_other_profiles_are_unchanged_and_it_is_not_wired_into_discord(self):
         for name, expected in (('property-forager', PROPERTY_FORAGER), ('builder', BUILDER)):
             with open(os.path.join(PROFILES, name + '.json'), encoding='utf-8') as f:
                 self.assertEqual(json.load(f), expected, name)
         self.assertEqual(cp.session_offer('community-manager', PROFILES)['tools'], [])
-        for fn in ('cletus_community_profile.py', 'chat_sessions.py', 'app.py'):
+        for fn in ('cletus_community_profile.py', 'app.py'):  # chats use profiles since the chat's profession selector
             with open(os.path.join(HERE, fn), encoding='utf-8') as f:
                 self.assertNotIn('cletus_profiles', f.read(), fn)
 
@@ -514,7 +514,7 @@ class CreativeTests(unittest.TestCase):
             with open(os.path.join(PROFILES, name + '.json'), encoding='utf-8') as f:
                 self.assertEqual(json.load(f), expected, name)
         self.assertEqual(cp.session_offer('creative', PROFILES)['tools'], [])
-        for fn in ('cletus_community_profile.py', 'chat_sessions.py', 'app.py'):
+        for fn in ('cletus_community_profile.py', 'app.py'):  # chats use profiles since the chat's profession selector
             with open(os.path.join(HERE, fn), encoding='utf-8') as f:
                 self.assertNotIn('cletus_profiles', f.read(), fn)
 
@@ -575,12 +575,12 @@ class MarketingTests(unittest.TestCase):
         self.assertIn("'marketing'", fallback['note'])
         self.assertEqual(cp.effective_profession(p, available_skills={'marketing'}), {'profession': 'marketing', 'note': None})
 
-    def test_the_other_profiles_are_unchanged_and_it_is_not_wired_into_chats_or_discord(self):
+    def test_the_other_profiles_are_unchanged_and_it_is_not_wired_into_discord(self):
         for name, expected in (('property-forager', PROPERTY_FORAGER), ('builder', BUILDER)):
             with open(os.path.join(PROFILES, name + '.json'), encoding='utf-8') as f:
                 self.assertEqual(json.load(f), expected, name)
         self.assertEqual(cp.session_offer('marketing', PROFILES)['tools'], [])
-        for fn in ('cletus_community_profile.py', 'chat_sessions.py', 'app.py'):
+        for fn in ('cletus_community_profile.py', 'app.py'):  # chats use profiles since the chat's profession selector
             with open(os.path.join(HERE, fn), encoding='utf-8') as f:
                 self.assertNotIn('cletus_profiles', f.read(), fn)
 
@@ -647,7 +647,7 @@ class CustomerServiceTests(unittest.TestCase):
             with open(os.path.join(PROFILES, name + '.json'), encoding='utf-8') as f:
                 self.assertEqual(json.load(f), expected, name)
         self.assertEqual(cp.session_offer('customer-service', PROFILES)['tools'], [])
-        for fn in ('cletus_community_profile.py', 'chat_sessions.py', 'app.py'):
+        for fn in ('cletus_community_profile.py', 'app.py'):  # chats use profiles since the chat's profession selector
             with open(os.path.join(HERE, fn), encoding='utf-8') as f:
                 self.assertNotIn('cletus_profiles', f.read(), fn)
 
@@ -713,7 +713,7 @@ class ShopkeeperTests(unittest.TestCase):
             with open(os.path.join(PROFILES, name + '.json'), encoding='utf-8') as f:
                 self.assertEqual(json.load(f), expected, name)
         self.assertEqual(cp.session_offer('shopkeeper', PROFILES)['tools'], [])
-        for fn in ('cletus_community_profile.py', 'chat_sessions.py', 'app.py'):
+        for fn in ('cletus_community_profile.py', 'app.py'):  # chats use profiles since the chat's profession selector
             with open(os.path.join(HERE, fn), encoding='utf-8') as f:
                 self.assertNotIn('cletus_profiles', f.read(), fn)
 
@@ -779,7 +779,7 @@ class AccountantTests(unittest.TestCase):
             with open(os.path.join(PROFILES, name + '.json'), encoding='utf-8') as f:
                 self.assertEqual(json.load(f), expected, name)
         self.assertEqual(cp.session_offer('accountant', PROFILES)['tools'], [])
-        for fn in ('cletus_community_profile.py', 'chat_sessions.py', 'app.py'):
+        for fn in ('cletus_community_profile.py', 'app.py'):  # chats use profiles since the chat's profession selector
             with open(os.path.join(HERE, fn), encoding='utf-8') as f:
                 self.assertNotIn('cletus_profiles', f.read(), fn)
 
@@ -848,8 +848,8 @@ class ConversationalDefaultTests(unittest.TestCase):
         self.assertEqual(again['offer']['tools'], [])
         self.assertEqual(again['offer']['approval']['start'], 'owner-starts')
 
-    def test_the_default_and_the_fallback_are_not_wired_into_chats_or_discord(self):
-        for fn in ('cletus_community_profile.py', 'chat_sessions.py', 'app.py'):
+    def test_the_default_and_the_fallback_are_not_wired_into_discord(self):
+        for fn in ('cletus_community_profile.py', 'app.py'):  # chats use profiles since the chat's profession selector
             with open(os.path.join(HERE, fn), encoding='utf-8') as f:
                 text = f.read()
             for word in ('cletus_profiles', 'DEFAULT_PROFESSION', 'session_offer_or_fallback'):

@@ -34,6 +34,8 @@ import { providerLabel, swapOptions, offerText, swapBody } from "./swap-view.js"
 import { renderToolsHtml } from "./tools-view.js";
 // The Edits mark and toggle in the pane's header band: what to show and say lives in edits-view.js, this file does the DOM and the fetches.
 import { editsFromResponse, editsBand, editsPatchBody, editsToggleOutcome } from "./edits-view.js";
+// The profession selector in the pane's header band: what to show and say lives in profession-view.js, this file does the DOM and the fetches.
+import { professionsFromResponse, professionBand, professionOutcome } from "./profession-view.js";
 // Caps how often the switcher hits the network (2026-11-02 request storm); see refresh-gate.js.
 import { createRefreshGate } from "./refresh-gate.js";
 // Proposed write commands (Confirm / Deny) and the results of the ones that ran (command_runs.py stores them on the assistant entry).
@@ -224,6 +226,11 @@ class ChatPane {
     <button type="button" class="secondary chat-reserve-btn" style="display:none" title="Hold the local model exclusively for this conversation until you turn it back off">Reserve</button>
     <button type="button" class="secondary chat-context-log-btn" title="View this session's context log -- a compacted, durable record built from CONTEXT-LOG: blocks at the end of each response, cross-referenced to any task discussed">Log</button>
   </div>
+  <div class="chat-profession-row" hidden>
+    <button type="button" class="secondary chat-profession-btn" aria-haspopup="listbox" aria-expanded="false"></button>
+    <div class="chat-profession-menu" role="listbox" aria-label="Profession of this chat" hidden></div>
+    <div class="chat-profession-note" role="status" hidden></div>
+  </div>
   <div class="chat-header-band" hidden></div>
   <div class="chat-context-log-panel" hidden>
     <div class="chat-context-log-header">
@@ -250,6 +257,14 @@ class ChatPane {
     this.bandEl = q('.chat-header-band');
     this.editsView = null; this.editsFor = ''; this.editsNote = ''; this.editsBusy = false;
     this.bandEl.onclick = (ev) => { if (ev.target && ev.target.closest && ev.target.closest('.chat-edits-btn')) this.toggleEdits(); };
+    // The profession selector (renderProfessionRow). The list is read once when the pane is built.
+    this.professionRow = q('.chat-profession-row');
+    this.professionBtn = q('.chat-profession-btn');
+    this.professionMenu = q('.chat-profession-menu');
+    this.professionNoteEl = q('.chat-profession-note');
+    this.professionList = null; this.professionOpen = false; this.professionBusy = false; this.professionNote = ''; this.professionNoteFor = '';
+    this.professionRow.onclick = (ev) => this.onProfessionClick(ev);
+    this.loadProfessions();
     this.providerContainer = q('.chat-provider-container');
     // HUB0008 10/11: header provider label + Swap menu (see syncSwapHeader below).
     this.providerLabelEl = q('.chat-provider-label');
@@ -328,6 +343,7 @@ class ChatPane {
     if (prevId !== this.sessionId) {
       this.pendingSwapOffer = null;
       this.setSwapOpen(false);
+      this.professionOpen = false;
     }
     this.onSessionChange(session);
   }
@@ -772,6 +788,86 @@ class ChatPane {
     }
   }
 
+  async loadProfessions() {
+    let status = 0; let body = null;
+    try {
+      const resp = await fetch('api/chat/professions');
+      status = resp.status;
+      body = await resp.json().catch(() => null);
+    } catch (e) { /* no answer: professionsFromResponse words it */ }
+    this.professionList = professionsFromResponse(status, body);
+    this.renderProfessionRow();
+  }
+
+  onProfessionClick(ev) {
+    const target = ev.target && ev.target.closest ? ev.target : null;
+    if (!target) return;
+    const option = target.closest('.chat-profession-option');
+    if (option) { this.chooseProfession(option.dataset.profession); return; }
+    if (target.closest('.chat-profession-btn')) { this.professionOpen = !this.professionOpen; this.renderProfessionRow(); }
+  }
+
+  async chooseProfession(profession) {
+    const id = this.sessionId;
+    this.professionOpen = false;
+    if (!id || this.professionBusy || (this.session && this.session.profession === profession)) { this.renderProfessionRow(); return; }
+    if (this.isSending) {
+      showToast('Wait for the current reply to finish before changing the profession.', 'info');
+      this.renderProfessionRow();
+      return;
+    }
+    this.professionBusy = true;
+    this.renderProfessionRow();
+    let status = 0; let body = null;
+    try {
+      const resp = await fetch(`api/chat/${encodeURIComponent(id)}/profession`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ profession }),
+      });
+      status = resp.status;
+      body = await resp.json().catch(() => null);
+    } catch (e) { /* no answer: professionOutcome words it */ }
+    this.professionBusy = false;
+    if (this.sessionId !== id) { this.renderProfessionRow(); return; }
+    const out = professionOutcome(status, body);
+    this.professionNote = out.note; this.professionNoteFor = id;
+    if (out.ok) { this.setSession(out.session); this.render(); } else { this.renderProfessionRow(); }
+  }
+
+  renderProfessionRow() {
+    const note = this.professionNoteFor === this.sessionId ? this.professionNote : '';
+    const view = professionBand(this.professionList, this.session, this.professionBusy, note);
+    this.professionRow.hidden = !view.show;
+    if (!view.show) return;
+    const swatch = (colour) => {
+      const dot = document.createElement('span');
+      dot.className = 'chat-profession-swatch';
+      if (colour) dot.style.background = colour;
+      return dot;
+    };
+    this.professionBtn.textContent = '';
+    this.professionBtn.appendChild(swatch(view.colour));
+    this.professionBtn.appendChild(document.createTextNode(view.label + ' \u25BE'));
+    this.professionBtn.disabled = view.disabled;
+    this.professionRow.style.setProperty('--card-colour', view.colour || 'transparent');
+    const open = this.professionOpen && !view.disabled;
+    this.professionBtn.setAttribute('aria-expanded', String(open));
+    this.professionMenu.hidden = !open;
+    this.professionMenu.textContent = '';
+    for (const item of view.items) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'secondary chat-profession-option';
+      btn.dataset.profession = item.id;
+      btn.setAttribute('role', 'option');
+      btn.setAttribute('aria-selected', String(item.selected));
+      btn.appendChild(swatch(item.colour));
+      btn.appendChild(document.createTextNode(item.label));
+      this.professionMenu.appendChild(btn);
+    }
+    this.professionNoteEl.hidden = !view.note;
+    this.professionNoteEl.textContent = view.note;
+  }
+
   // Edits toggle (chat toggles FF-1). Read once for each chat shown (an event, never a timer); a chat that cannot be read says why in the band.
   async loadEdits() {
     const id = this.sessionId;
@@ -835,6 +931,7 @@ class ChatPane {
   render() {
     const session = this.session;
     this.syncSwapHeader();
+    this.renderProfessionRow();
     if (this.sessionId && this.editsFor !== this.sessionId) {
       this.editsFor = this.sessionId; this.editsView = null; this.editsNote = ''; this.editsBusy = false;
       this.renderEditsBand();

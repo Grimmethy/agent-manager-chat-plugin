@@ -192,6 +192,48 @@ def api_chat_set_edits(session_id):
     return jsonify({"ok": True, "edits": result["policy"]["edits"], "policy": result["policy"]})
 
 
+@chat_bp.route("/api/chat/professions", methods=["GET"])
+def api_chat_professions():
+    """The profession selector's list (static/professions.json). A list that cannot be read answers with the last good one and a
+    warning, never an error."""
+    import profession_select
+    return jsonify({"ok": True, **profession_select.read_options()})
+
+
+@chat_bp.route("/api/chat/<session_id>/profession", methods=["PATCH"])
+def api_chat_set_profession(session_id):
+    """Choose the chat's profession. Body: {"profession": "<id>"}. Saves it, logs the change in the transcript, and applies the
+    profile's persona and default provider to the following turns. 400 on an id that is not in the list, 404 on an unknown or ended
+    chat, 409 while a reply is streaming. Returns {ok, session}."""
+    import profession_select
+    from app import CHAT_STORAGE_DIR, claude_defaults
+    from chat_sessions import get_session, is_busy, set_profession, PROVIDER_CLAUDE
+    data = request.get_json(silent=True) or {}
+    wanted = data.get("profession")
+    labels = {p["id"]: p["label"] for p in profession_select.read_options()["professions"]}
+    if not isinstance(wanted, str) or wanted not in labels:
+        return jsonify({"ok": False, "error": "Missing or unknown 'profession'"}), 400
+    current = get_session(CHAT_STORAGE_DIR, session_id)
+    if current is None or current.get("status") != "active":
+        return jsonify({"ok": False, "error": "Session not found or no longer active"}), 404
+    if is_busy(session_id):
+        return jsonify({"ok": False, "error": "Wait for the current reply to finish, then choose the profession."}), 409
+    choice = profession_select.choose(wanted)
+    if current.get("profession") == choice["profession"] and current.get("persona") == choice["persona"] and not choice["note"]:
+        return jsonify({"ok": True, "session": _public_session(current)})  # nothing changes, so a swapped provider is left alone
+    updated = set_profession(CHAT_STORAGE_DIR, session_id, choice, labels)
+    if updated is None:
+        return jsonify({"ok": False, "error": "Session not found or no longer active"}), 404
+    provider = choice["provider"]
+    if provider and provider != updated.get("provider"):
+        model, effort = choice["model"], None
+        if provider == PROVIDER_CLAUDE:
+            defaults = claude_defaults()
+            model, effort = model or defaults["model"], defaults["effort"]
+        updated = _swap_chat(updated, provider, model, None, effort=effort) or updated
+    return jsonify({"ok": True, "session": _public_session(updated)})
+
+
 @chat_bp.route("/api/chat/<session_id>/stop", methods=["POST"])
 def api_chat_stop(session_id):
     """Stop the live turn of ONE chat: 200 {"status": "stopping"} when a turn was live (it ends at its next frame, with a `stopped` frame then the
@@ -669,9 +711,7 @@ def api_chat_swap(session_id):
     Returns the updated session JSON -- never a token or tokenFile.
     """
     from app import CHAT_STORAGE_DIR
-    from chat_sessions import (get_session, swap_session, summarize_older,
-                               PROVIDER_LOCAL, PROVIDER_CLAUDE)
-    import handoff
+    from chat_sessions import get_session, PROVIDER_LOCAL, PROVIDER_CLAUDE
 
     body = request.get_json(silent=True) or {}
     provider = body.get("provider")
@@ -694,6 +734,20 @@ def api_chat_swap(session_id):
     else:
         account = None  # local has no account; whatever the body sent is ignored.
 
+    updated = _swap_chat(session, provider, model, account)
+    if not updated:
+        abort(404)
+    return jsonify(_public_session(updated))
+
+
+def _swap_chat(session, provider, model, account, effort=None):
+    """The swap itself, shared by the swap route and a profession change: release a local reservation when leaving local, swap,
+    and summarise older turns when the target needs it. Returns the updated session, or None."""
+    from app import CHAT_STORAGE_DIR
+    from chat_sessions import get_session, swap_session, summarize_older, PROVIDER_LOCAL
+    import handoff
+    session_id = session["id"]
+
     # Leaving local while holding the reservation: release it first, the exact
     # api_chat_reserve release shape (best-effort -- a failed release must not
     # block the swap, mirroring api_chat_close). A swap TO local never acquires.
@@ -707,9 +761,9 @@ def api_chat_swap(session_id):
             logger.warning("[chat-swap] reservation release failed (non-fatal): %s", e)
         set_reserved(CHAT_STORAGE_DIR, session_id, False)
 
-    updated = swap_session(CHAT_STORAGE_DIR, session_id, provider, model, account=account)
+    updated = swap_session(CHAT_STORAGE_DIR, session_id, provider, model, account=account, effort=effort)
     if not updated:
-        abort(404)
+        return None
 
     # Optional older-turns summary: only when the transcript would overflow the
     # TARGET provider's window (handoff.needs_summary, piece 5). A failure here must
@@ -724,7 +778,7 @@ def api_chat_swap(session_id):
                        "verbatim hand-off): %s: %s", type(e).__name__, e)
         updated = get_session(CHAT_STORAGE_DIR, session_id) or updated
 
-    return jsonify(_public_session(updated))
+    return updated
 
 
 @chat_bp.route("/api/chat/<session_id>/command/<proposal_id>/<action>", methods=["POST"])
