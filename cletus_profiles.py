@@ -9,7 +9,8 @@ A profile file holds name, persona, tools, sources, sharing, allowedUrls and app
   approval     {'start': ..., 'send': ...} from KNOWN_APPROVAL_START / KNOWN_APPROVAL_SEND
 
 Loading happens only when a session asks for a profile: no watcher, timer or poll. Nothing here changes the Property Forager
-filters or the gateway; routes/cletus.py does not use this module yet (C9 makes that switch).
+filters or the gateway. routes/cletus.py uses this module for its profile resolver and folder guard only; its ask route does not
+use it yet (C9 makes that switch).
 '''
 import json
 import os
