@@ -19,6 +19,7 @@
 import { flagsFromResponse, applyFlags } from './sidebar-flags.js';
 import { renderMiniMount } from './mini-card.js';
 import { readReducedMotion } from './chat-effects.js';
+import { runStore } from './stop-view.js';
 
 const PRESETS = ['1', '2col', '2x2'];
 
@@ -366,7 +367,19 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     let miniPalette = null; let miniError = '';
     function renderMini() {
       const rows = switcher && Array.isArray(switcher.rows) ? switcher.rows : null;
-      renderMiniMount({ box: miniBox, rows, activeId, palette: miniPalette, reducedMotion: readReducedMotion(window), error: miniError, handlers: { onActivate: selectChat, onClose: closeChat }, doc: document });
+      renderMiniMount({ box: miniBox, rows, activeId, palette: miniPalette, reducedMotion: readReducedMotion(window), error: miniError, handlers: { onActivate: selectChat, onClose: closeChat }, run: { view: runFor, onStop: stopChat, onEnd: closeChat }, doc: document });
+    }
+    // Stop and End on a tile (static/stop-view.js). A chat the list shows as idle drops any stop asked for earlier.
+    function rowBusy(id) {
+      const row = switcher && Array.isArray(switcher.rows) ? switcher.rows.find((r) => r && r.id === id) : null;
+      if (row && !row.busy) runStore.idle(id);
+      return !!(row && row.busy);
+    }
+    function runFor(id) {
+      return runStore.view(id, rowBusy(id));
+    }
+    function stopChat(id) {
+      runStore.stop(id, (url, options) => fetch(url, options), refreshSwitcher);
     }
     // The profession colours: read once. A list that cannot be read leaves the tiles with a name and a note that the colour comes on the next refresh.
     fetch('static/professions.json').then((r) => (r.ok ? r.json() : null)).catch(() => null).then((p) => { miniPalette = p; renderMini(); });
@@ -413,6 +426,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       const titles = {};
       if (switcher && Array.isArray(switcher.rows)) for (const r of switcher.rows) if (r && typeof r.id === 'string') titles[r.id] = r.title;
       for (const p of livePanes) if (p.sessionId && typeof titles[p.sessionId] === 'string') p.setTitle(titles[p.sessionId]); // pane headers carry the same real title as the buttons
+      for (const p of livePanes) p.setRowBusy(rowBusy(p.sessionId));
       tabsBox.innerHTML = '';
       for (const tab of chatTabs(state, titles, activeId)) {
         const btn = document.createElement('button');
@@ -652,7 +666,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     let pendingNewAt = -1; // the slot index the next render() fills with a brand-new chat (set by openNewChat), else -1
     let showToast = (msg) => console.error(msg);
     function mountPane(id, bodyEl, isNew) {
-      const pane = new ChatPane(bodyEl, { onSessionChange: () => refreshSwitcher() }); // a new title or a busy flag shows up on the chat's button
+      const pane = new ChatPane(bodyEl, { onSessionChange: () => refreshSwitcher(), onRunChange: refreshSwitcher, onEnd: closeChat }); // a new title or a busy flag shows up on the chat's button
       livePanes.push(pane);
       const opener = isNew ? pane.startNew() : pane.loadSession(id);
       // After startNew the pane knows its fresh session id -- record it so the
@@ -904,6 +918,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         showToast('Could not close that chat: ' + e.message);
         return;
       }
+      runStore.forget(id);
       const result = closePane(state, id);
       state = result.state;
       if (activeId === id) activeId = result.nextFocus || firstOpenPane(state);
