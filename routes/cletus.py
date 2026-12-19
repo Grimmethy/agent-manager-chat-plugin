@@ -8,6 +8,14 @@ ran out or the model is away.
 
 This route imports nothing from app.py (app.py imports this module to register the blueprint), and the preempt call is imported
 when it is needed, so the route can be tested without the core dashboard.
+
+Profile resolver and folder guard (load_profile, resolve_profile, validate_profile_save, check_write), for every profession id:
+profiles are profiles/<id>.json, checked by cletus_profiles. A profile names its folders and never holds a path; the paths, and the
+page titles a save may use, come from a JSON file outside the repo, named by CHAT_PROFILE_GUARD_CONFIG:
+{"folders": {"<name>": "<absolute path>"}, "pages": ["<title>"]}. Without that file every write is refused, and so is every save
+that names a folder or a page. Guard tested, not yet live: no folder-write path exists yet and no route calls these four functions.
+A write route has to call check_write, check the chat's own Edits toggle too, and open the file without following symlinks
+(check_write looks at the path at the time of the call and does not detect hard links).
 """
 import json
 import os
@@ -18,6 +26,8 @@ from flask import Blueprint, Response, jsonify, request, stream_with_context
 
 import cletus_discord_config
 import cletus_gateway as gw
+import cletus_profiles
+import profession_select
 
 cletus_bp = Blueprint("cletus-bp", __name__)
 
@@ -61,6 +71,138 @@ def _stream(ticket, data):
             yield _sse({"type": "error", "code": "napping"})
     finally:
         ticket.release()
+
+
+CONVERSATIONAL = "Conversational"
+GUARD_CONFIG_ENV = "CHAT_PROFILE_GUARD_CONFIG"
+
+
+def load_guard_config(path=None):
+    """(config, None) from the file outside the repo, or (None, why it cannot be used). See the module docstring."""
+    path = path or os.environ.get(GUARD_CONFIG_ENV)
+    if not path:
+        return None, f"no folder config is set ({GUARD_CONFIG_ENV})"
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None, "the folder config cannot be read"
+    if not isinstance(data, dict):
+        return None, "the folder config is not a JSON object"
+    folders, pages = data.get("folders", {}), data.get("pages", [])
+    if not isinstance(folders, dict) or not all(isinstance(v, str) and os.path.isabs(os.path.expanduser(v)) for v in folders.values()):
+        return None, "every folder in the folder config needs an absolute path"
+    if not isinstance(pages, list) or not all(isinstance(v, str) for v in pages):
+        return None, "pages in the folder config must be a list of titles"
+    return {"folders": {k: os.path.expanduser(v) for k, v in folders.items()}, "pages": pages}, None
+
+
+def load_profile(profession_id, profiles_dir=None):
+    """(profile, None) for any profession id, or (None, why). The checks are cletus_profiles'."""
+    if not isinstance(profession_id, str) or not cletus_profiles.NAME_RE.fullmatch(profession_id):
+        return None, "that is not a profession id"
+    path = os.path.join(profiles_dir or profession_select.PROFILES_DIR, profession_id + ".json")
+    try:
+        return cletus_profiles.load_profile(path)
+    except TypeError:  # a list or object where a name belongs
+        return None, "a value has the wrong type"
+
+
+def _conversational(note):
+    return {"mode": CONVERSATIONAL, "tier": "local", "note": note, "skill": None, "folders": [], "startingPages": []}
+
+
+def resolve_profile(profession_id, profiles_dir=None, skills=None):
+    """What a new chat of this profession gets: mode, tier ('local' or 'cloud'), note, skill, folders and startingPages. A profile
+    that is unknown or refused (an unknown provider is refused), or that names an unknown skill, is Conversational on local with a
+    note. Cloud needs provider 'claude' and cloud 'owner-account'; an 'owner-switch' cloud lane is not on here."""
+    profile, why = load_profile(profession_id, profiles_dir)
+    if why:
+        return _conversational(f"The profile {profession_id!r} cannot be used ({why}), so this chat started as Conversational.")
+    started = cletus_profiles.effective_profession(
+        profile, profession_select.available_skills() if skills is None else skills)
+    if started["note"]:
+        return _conversational(started["note"])
+    tier, note = "local", None
+    if profile.get("provider") == "claude":
+        if profile.get("cloud") == "owner-account":
+            tier = "cloud"
+        else:
+            note = f"Cloud is not on for the {profile['name']} profile, so this chat uses the local model."
+    mode = CONVERSATIONAL if profile["name"] == cletus_profiles.DEFAULT_PROFESSION else profile["name"]
+    return {"mode": mode, "tier": tier, "note": note, "skill": profile.get("skill"),
+            "folders": list(profile.get("folders", [])), "startingPages": list(profile.get("startingPages", []))}
+
+
+def validate_profile_save(profile, profiles_dir=None, config_path=None):
+    """None when this profile may be saved, else the message to show. It saves nothing."""
+    name = profile.get("name") if isinstance(profile, dict) else None
+    try:
+        _, why = cletus_profiles.validate_profile(profile, name, str(profiles_dir or profession_select.PROFILES_DIR))
+    except TypeError:
+        why = "a value has the wrong type"
+    if why:
+        return f"Not saved: {why}."
+    folders, pages = profile.get("folders", []), profile.get("startingPages", [])
+    if not folders and not pages:
+        return None
+    config, why = load_guard_config(config_path)
+    if why:
+        return f"Not saved: the folders and pages cannot be checked because {why}."
+    for folder in folders:
+        if folder["name"] not in config["folders"]:
+            return f"Not saved: unknown folder {folder['name']!r}."
+    for page in pages:
+        if page not in config["pages"]:
+            return f"Not saved: unknown page {page!r}."
+    return None
+
+
+def _inside(path, root):
+    return os.path.commonpath([path, root]) == root
+
+
+def check_write(profession_id, folder_name, relative_path, profiles_dir=None, config_path=None):
+    """(True, None) only when this profession may write relative_path inside the folder it names; else (False, why)."""
+    profile, why = load_profile(profession_id, profiles_dir)
+    if why:
+        return False, f"the profile cannot be used: {why}"
+    if profile.get("edits") != "on":
+        return False, "edits are off for this profile"
+    folders = profile.get("folders", [])
+    granted = [f for f in folders if f["name"] == folder_name]
+    if not granted:
+        return False, "that folder is not in this profile"
+    if any(f["access"] != "read-write" for f in granted):
+        return False, "that folder is read-only"
+    config, why = load_guard_config(config_path)
+    if why:
+        return False, why
+    if folder_name not in config["folders"]:
+        return False, "that folder has no configured path"
+    if not isinstance(relative_path, str) or "\0" in relative_path:
+        return False, "the path is not usable"
+    parts = relative_path.split("/")
+    if any(part in ("", ".", "..") for part in parts):  # an absolute path starts with an empty part
+        return False, "the path must be a plain relative path inside the folder"
+    root = os.path.realpath(config["folders"][folder_name])
+    if not os.path.isdir(root):
+        return False, "that folder does not exist"
+    target = root
+    for part in parts:
+        target = os.path.join(target, part)
+        if os.path.islink(target):
+            return False, "the path goes through a symlink"
+    for other in folders:
+        if other["access"] == "read-write":
+            continue
+        other_path = config["folders"].get(other["name"])
+        if other_path is None:
+            return False, "a read-only folder of this profile has no configured path, so it cannot be ruled out"
+        other_root = os.path.realpath(other_path)
+        if _inside(target, other_root) or _inside(other_root, target):
+            return False, "the path touches a read-only folder"
+    return True, None
 
 
 @cletus_bp.route("/api/cletus/discord/status", methods=["GET"])
