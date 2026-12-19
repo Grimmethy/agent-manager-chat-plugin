@@ -243,9 +243,14 @@ def _write_session(storage_dir: Path, session: dict):
     os.chmod(p.parent, 0o700)
     fd, tmp = tempfile.mkstemp(prefix=f".{session['id']}.", suffix=".tmp", dir=p.parent)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(session, f, indent=2)
-        os.replace(tmp, p)
+        with _ended_lock:
+            # A turn still running holds its own copy of the chat, loaded while it was active. Its later writes keep the reply but
+            # must not bring an ended chat back.
+            if str(p) in _ended and session.get("status") == "active":
+                session["status"], session["endedAt"] = "ended", _ended[str(p)]
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(session, f, indent=2)
+            os.replace(tmp, p)
     except BaseException:
         try:
             os.unlink(tmp)
@@ -279,6 +284,10 @@ def _write_sessions(storage_dir: Path, sessions: dict):
 # and removes in its finally). Process-local on purpose: a restart ends every stream.
 _busy_sessions = set()
 _busy_lock = threading.Lock()
+
+# Chats ended in this process, session file path -> endedAt (see _write_session). Process-local like the streams themselves.
+_ended = {}
+_ended_lock = threading.Lock()
 
 # Stop registry (feature terminal-parity / dashboard-sidebar Stop all; ported from the unmerged hub branch commit fcacc3d, with the check
 # in routes/chat.py that it lacked). Each live turn registers one threading.Event; stop_session() sets it; the turn loop in routes/chat.py
@@ -442,6 +451,8 @@ def end_session(storage_dir: Path, session_id: str):
         return None
     session["status"] = "ended"
     session["endedAt"] = _now_iso()
+    with _ended_lock:
+        _ended[str(_session_path(storage_dir, session_id))] = session["endedAt"]
     _write_session(storage_dir, session)
     return session
 

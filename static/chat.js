@@ -36,6 +36,8 @@ import { renderToolsHtml } from "./tools-view.js";
 import { editsFromResponse, editsBand, editsPatchBody, editsToggleOutcome } from "./edits-view.js";
 // The profession selector in the pane's header band: what to show and say lives in profession-view.js, this file does the DOM and the fetches.
 import { professionsFromResponse, professionBand, professionOutcome } from "./profession-view.js";
+// Stop and End for the running turn (header band and mini tile): the state and wording live in stop-view.js.
+import { runStore } from "./stop-view.js";
 // Caps how often the switcher hits the network (2026-11-02 request storm); see refresh-gate.js.
 import { createRefreshGate } from "./refresh-gate.js";
 // Proposed write commands (Confirm / Deny) and the results of the ones that ran (command_runs.py stores them on the assistant entry).
@@ -190,9 +192,13 @@ function swapOptionLabel(option) {
 // `onSessionChange(session)` fires whenever the pane's session is replaced or updated, so
 // the page can keep the session switcher in step.
 class ChatPane {
-  constructor(root, { onSessionChange } = {}) {
+  constructor(root, { onSessionChange, onRunChange, onEnd } = {}) {
     this.root = root;
     this.onSessionChange = onSessionChange || (() => {});
+    this.onRunChange = onRunChange || (() => {});
+    this.onEnd = onEnd || null;
+    this.rowBusy = false; // the chat list says a turn runs for this chat (setRowBusy)
+    this.runKey = '';
     this.session = null;
     // The selected chat id, kept as page state (not a cookie). Survives a failed fetch so
     // a refresh still knows which chat is "current".
@@ -257,6 +263,7 @@ class ChatPane {
     this.bandEl = q('.chat-header-band');
     this.editsView = null; this.editsFor = ''; this.editsNote = ''; this.editsBusy = false;
     this.bandEl.onclick = (ev) => { if (ev.target && ev.target.closest && ev.target.closest('.chat-edits-btn')) this.toggleEdits(); };
+    this.bandEl.addEventListener('click', (ev) => this.onRunClick(ev));
     // The profession selector (renderProfessionRow). The list is read once when the pane is built.
     this.professionRow = q('.chat-profession-row');
     this.professionBtn = q('.chat-profession-btn');
@@ -606,6 +613,7 @@ class ChatPane {
     session.transcript.push({ role: 'user', text: message });
     const assistantEntry = { role: 'assistant', text: '' };
     session.transcript.push(assistantEntry);
+    runStore.started(session.id);
     this.render();
     this.onSessionChange(session); // lets the switcher show this chat as busy
     try {
@@ -668,6 +676,9 @@ class ChatPane {
           } else if (evt.type === 'chunk') {
             assistantEntry.text += evt.text;
             this.render();
+          } else if (evt.type === 'stopped') {
+            runStore.sawStopped(session.id);
+            this.renderRunControls();
           } else if (evt.type === 'final') {
             finalSession = evt.session;
           } else if (evt.type === 'error') {
@@ -697,6 +708,7 @@ class ChatPane {
         assistantEntry.error = true;
       }
     } finally {
+      runStore.finished(session.id);
       this.isSending = false;
       this.input.disabled = false;
       this.sendBtn.disabled = false;
@@ -868,6 +880,68 @@ class ChatPane {
     this.professionNoteEl.textContent = view.note;
   }
 
+  // Stop and End (static/stop-view.js), drawn into the header band beside the Edits mark. Redrawn only when what they show changes, so
+  // a button is not replaced under a finger while reply chunks arrive.
+  runView() {
+    return runStore.view(this.sessionId, this.rowBusy);
+  }
+
+  renderRunControls() {
+    if (JSON.stringify(this.runView()) !== this.runKey) this.renderEditsBand();
+  }
+
+  setRowBusy(busy) {
+    this.rowBusy = !!busy;
+    this.renderRunControls();
+  }
+
+  appendRunControls(run) {
+    const button = (cls, text, disabled) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'secondary chat-run-btn ' + cls;
+      btn.textContent = text;
+      btn.disabled = disabled;
+      this.bandEl.appendChild(btn);
+    };
+    if (run.showStop) button('chat-stop-btn', run.stopLabel, run.stopDisabled);
+    button('chat-end-btn', 'End', false);
+    if (run.note) {
+      const note = document.createElement('div');
+      note.className = 'chat-run-note';
+      note.setAttribute('role', 'alert');
+      note.textContent = run.note;
+      this.bandEl.appendChild(note);
+    }
+  }
+
+  onRunClick(ev) {
+    const target = ev.target && ev.target.closest ? ev.target : null;
+    if (!target || !this.sessionId) return;
+    if (target.closest('.chat-stop-btn')) this.stopRun();
+    else if (target.closest('.chat-end-btn')) this.endRun();
+  }
+
+  async stopRun() {
+    await runStore.stop(this.sessionId, (url, options) => fetch(url, options), () => { this.renderRunControls(); this.onRunChange(); });
+  }
+
+  // End closes the chat on the server (which also stops its running turn). The multi-chat page passes onEnd so the pane leaves the grid.
+  async endRun() {
+    const id = this.sessionId;
+    if (this.onEnd) { await this.onEnd(id); return; }
+    try {
+      const resp = await fetch(`api/chat/${encodeURIComponent(id)}/close`, { method: 'POST' });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    } catch (e) {
+      showToast('Could not end that chat: ' + e.message);
+      return;
+    }
+    runStore.forget(id);
+    this.sessionId = null;
+    await this.load();
+  }
+
   // Edits toggle (chat toggles FF-1). Read once for each chat shown (an event, never a timer); a chat that cannot be read says why in the band.
   async loadEdits() {
     const id = this.sessionId;
@@ -905,8 +979,11 @@ class ChatPane {
 
   renderEditsBand() {
     const band = editsBand(this.editsView, this.editsBusy, this.editsNote);
-    this.bandEl.hidden = !band.show;
+    const run = this.runView();
+    this.runKey = JSON.stringify(run);
+    this.bandEl.hidden = !band.show && !run.show;
     this.bandEl.textContent = '';
+    if (run.show) this.appendRunControls(run);
     if (!band.show) return;
     const label = document.createElement('span');
     label.className = 'chat-edits-label' + (band.mark ? ' chat-edits-red' : '');
@@ -931,6 +1008,7 @@ class ChatPane {
   render() {
     const session = this.session;
     this.syncSwapHeader();
+    this.renderRunControls();
     this.renderProfessionRow();
     if (this.sessionId && this.editsFor !== this.sessionId) {
       this.editsFor = this.sessionId; this.editsView = null; this.editsNote = ''; this.editsBusy = false;

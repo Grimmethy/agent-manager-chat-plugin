@@ -92,6 +92,31 @@ function el(doc, tag, className, text) {
   return e;
 }
 
+// Stop and End for a tile whose chat has a running turn, or whose stop failed (the view comes from static/stop-view.js).
+function miniRunControls(card, handlers, doc, wrap) {
+  wrap.className += ' has-run';
+  const box = el(doc, 'div', 'mini-run');
+  const button = (cls, text, label, onClick) => {
+    const btn = el(doc, 'button', cls, text);
+    btn.setAttribute('type', 'button');
+    btn.setAttribute('aria-label', label + ' ' + card.title);
+    btn.onclick = () => { if (onClick) onClick(card.id); };
+    box.appendChild(btn);
+    return btn;
+  };
+  if (card.run.showStop) {
+    const stop = button('mini-stop', card.run.stopLabel, 'Stop the reply in', handlers.onStop);
+    if (card.run.stopDisabled) stop.setAttribute('disabled', 'disabled');
+  }
+  button('mini-end', 'End', 'End', handlers.onEnd);
+  if (card.run.note) {
+    const note = el(doc, 'span', 'mini-run-note', card.run.note);
+    note.setAttribute('role', 'alert');
+    box.appendChild(note);
+  }
+  return box;
+}
+
 // One mini tile: a button that makes the chat active (tap), and a separate close button beside it (not nested, so a close never also activates).
 export function renderMiniTile(card, handlers, doc) {
   const h = handlers || {};
@@ -111,6 +136,7 @@ export function renderMiniTile(card, handlers, doc) {
   close.setAttribute('aria-label', 'Close ' + card.title);
   close.onclick = () => { if (h.onClose) h.onClose(card.id); };
   wrap.appendChild(close);
+  if (card.run && card.run.show) wrap.appendChild(miniRunControls(card, h, doc, wrap));
   return wrap;
 }
 
@@ -127,13 +153,14 @@ export function renderMiniRow(root, minis, handlers, doc) {
 
 // Fills the mini row box for the live chat screen: the tiles for every chat except the active one, and one line naming the reason when the chat list
 // could not be read. Redrawn by the caller when a chat or the list changes (an event), never on a timer. rows = null means the list is not loaded yet.
-export function renderMiniMount({ box, rows, activeId, palette, reducedMotion, error, handlers, doc }) {
+export function renderMiniMount({ box, rows, activeId, palette, reducedMotion, error, handlers, run, doc }) {
   const d = doc || box.ownerDocument;
   box.textContent = '';
   let tiles = 0;
   if (!error && Array.isArray(rows)) {   // a list that could not be read draws no tiles, only the line
     const model = rowModel(miniChatsFromRows(rows), activeId, palette, reducedMotion);
-    renderMiniRow(box, model.minis, handlers, d);
+    if (run) for (const card of model.minis) card.run = run.view(card.id);
+    renderMiniRow(box, model.minis, run ? { ...handlers, onStop: run.onStop, onEnd: run.onEnd } : handlers, d);
     tiles = model.minis.length;
   }
   if (error) box.appendChild(el(d, 'p', 'mini-error', String(error)));

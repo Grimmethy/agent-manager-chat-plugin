@@ -356,7 +356,7 @@ def api_chat_close(session_id):
     session's reservation is released first (best-effort) so closing a chat never
     leaves the reasoning model held for a conversation nobody can reach."""
     from app import CHAT_STORAGE_DIR
-    from chat_sessions import end_session, get_session
+    from chat_sessions import end_session, get_session, stop_session
     session = get_session(CHAT_STORAGE_DIR, session_id)
     if not session or session.get("status") != "active":
         abort(404)
@@ -366,6 +366,7 @@ def api_chat_close(session_id):
             internal_reserve(session_id, on=False)
         except InternalApiError as e:  # noqa: BLE001 -- never block closing a chat on this
             print(f"[chat-close] reservation release failed (non-fatal): {e}", file=sys.stderr, flush=True)
+    stop_session(session_id)  # End also stops a running turn; no-op when none runs
     ended = end_session(CHAT_STORAGE_DIR, session_id)
     if not ended:
         abort(404)
