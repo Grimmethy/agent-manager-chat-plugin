@@ -40,6 +40,7 @@ from pathlib import Path
 
 import accounts
 import claude_client
+import cletus_profiles
 import command_runs
 import handoff
 import local_tool_client
@@ -363,6 +364,9 @@ def _new_session(roots: list, instances_dir, provider: str, model: str, effort: 
         # passed as the default `project` for the task tools; None = the dashboard's
         # active project. An explicit `project` tool argument still wins.
         "chosen_project": None,
+        # The chat's profession (an id in static/professions.json). Conversational until one is chosen; "persona" is set only by a
+        # choice (set_profession), so an unchosen chat keeps the default behaviour.
+        "profession": cletus_profiles.DEFAULT_PROFESSION,
     }
 
 
@@ -421,6 +425,9 @@ def start_new_conversation(storage_dir: Path, roots: list, instances_dir=None,
     sent in it, the next "New" creates a new conversation as before."""
     existing_empty = _find_existing_empty_session(storage_dir, roots, provider, model, effort, read_only)
     if existing_empty:
+        if not existing_empty.get("profession"):  # an empty chat saved before chats had a profession
+            existing_empty["profession"] = cletus_profiles.DEFAULT_PROFESSION
+            _write_session(storage_dir, existing_empty)
         return existing_empty
     session = _new_session(roots, instances_dir, provider, model, effort, read_only)
     _write_session(storage_dir, session)
@@ -500,6 +507,40 @@ def swap_session(storage_dir: Path, session_id: str, provider: str, model: str,
     _touch(session)
     _write_session(storage_dir, session)
     return session
+
+
+def set_profession(storage_dir: Path, session_id: str, choice: dict, labels: dict):
+    """Saves a chosen profession on the chat (choice is profession_select.choose()'s answer, labels maps id to label) and logs the
+    change in the transcript as a marker row, like a model swap. Returns the updated session, or None if it is missing or not active.
+    Choosing the profession the chat already has changes nothing. claudeSessionId is reset on a change, so a Claude turn starts a new
+    CLI session and is told the persona again. Provider and model are the caller's job (swap_session)."""
+    session = _read_session(storage_dir, session_id)
+    if not session or session.get("status") != "active":
+        return None
+    before, after, persona = session.get("profession"), choice["profession"], choice["persona"]
+    if before == after and session.get("persona") == persona and not choice["note"]:
+        return session
+    iso = _now_iso()
+    text = f"Profession changed from {labels.get(before, before or 'not set')} to {labels.get(after, after)}."
+    if choice["note"]:
+        text += " " + choice["note"]
+    session["profession"] = after
+    session["persona"] = persona
+    session["claudeSessionId"] = None
+    session["transcript"].append({"role": "assistant", "text": text, "marker": True, "timestamp": iso})
+    _touch(session)
+    _write_session(storage_dir, session)
+    return session
+
+
+def is_busy(session_id: str) -> bool:
+    """True while a turn is streaming for this chat in this process (its snapshot would overwrite a change made now)."""
+    with _busy_lock:
+        return session_id in _busy_sessions
+
+
+def _persona_blurb(session: dict) -> str:
+    return "Your persona in this chat (set by the chat's profession):\n" + session["persona"].strip()
 
 
 def _session_title(session: dict) -> str:
@@ -597,6 +638,8 @@ def _send_claude(session: dict, message: str, storage_dir: Path) -> str:
         agents_md = _read_agents_md(session)
         if agents_md:
             preamble_parts.append(_agents_md_blurb(agents_md))
+        if session.get("persona"):
+            preamble_parts.append(_persona_blurb(session))
         if preamble_parts:
             message = "\n\n---\n\n".join(preamble_parts) + "\n\n---\n\n" + message
         # HUB0008 6/11: after a swap, claudeSessionId is None, so the new CLI session
@@ -829,6 +872,8 @@ def _local_system_prompt(session: dict) -> str:
     agents_md = _read_agents_md(session)
     if agents_md:
         prompt += "\n\n---\n\n" + _agents_md_blurb(agents_md)
+    if session.get("persona"):
+        prompt += "\n\n---\n\n" + _persona_blurb(session)
     return prompt
 
 
