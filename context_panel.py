@@ -2,10 +2,13 @@
 
 A chat's context is a list of wiki slugs. A link posted into a chat is written [[slug]] (or [[slug|shown text]]; only the slug part
 counts). The shared wiki-link resolver is a command and is INJECTED, never called here:
-    resolver(slug) -> a title string, or None when the slug is not found
+    resolver(slug) -> a title string; Closed(row) when this chat's reader may not see the page; None when the slug is not found
     size_fn(slug)  -> a size as a non-negative number, or None when it is not known
-Either may raise; that slug's row is flagged and the other rows are unaffected.
-A row is {slug, title, size, unresolved, source, reason}. An unresolved row shows the label 'not found' as its title (the sender is told
+Either may raise; that slug's row is flagged and the other rows are unaffected. A resolver that could not ask at all raises
+ResolverUnavailable: the row then shows the plain link text, the note in reason and the time in since.
+wikilink_resolver.py is the resolver that runs the wikilink command. No route calls this module or that one yet, so nothing here is live.
+A row is {slug, title, size, unresolved, source, reason, closed, since}. A closed row shows only the title and the word closed and has no
+size. An unresolved row whose page was looked up and not found shows the label 'not found' as its title (the sender is told
 by the caller from rows with unresolved true) and keeps the slug. add_links_from_message appends rows for new slugs only, with source
 'posted link', and returns what it ignored. remove_row and search_rows return new lists and never change their input.
 """
@@ -14,6 +17,22 @@ import re
 _LINK_RE = re.compile(r"\[\[([^\[\]]*?)\]\]")
 _SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
 NOT_FOUND = "not found"
+UNAVAILABLE = "wikilink unavailable"
+
+
+class Closed:
+    """The resolver's answer for a page this reader may not see. row is the one line to show (title and the word closed)."""
+
+    def __init__(self, row):
+        self.row = row
+
+
+class ResolverUnavailable(Exception):
+    """The resolver could not ask (not set up, command missing or failed). since is when that was first seen, detail says why."""
+
+    def __init__(self, detail, since):
+        super().__init__(detail)
+        self.detail, self.since = detail, since
 
 
 def extract_links(message):
@@ -37,15 +56,23 @@ def _size(size_fn, slug):
     return value if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0 else None
 
 
+def _row(slug, title, source, size=None, unresolved=False, reason=None, closed=False, since=None):
+    return {"slug": slug, "title": title, "size": size, "unresolved": unresolved, "source": source, "reason": reason, "closed": closed, "since": since}
+
+
 def build_row(slug, resolver, size_fn, source="context"):
     try:
         title = resolver(slug)
         failure = None
+    except ResolverUnavailable as exc:
+        return _row(slug, "[[%s]]" % slug, source, unresolved=True, reason="%s: %s" % (UNAVAILABLE, exc.detail), since=exc.since)
     except Exception as exc:  # the injected resolver may fail in any way
         title, failure = None, "the resolver failed (%s)" % exc.__class__.__name__
+    if isinstance(title, Closed):
+        return _row(slug, title.row, source, closed=True)
     if isinstance(title, str) and title.strip():
-        return {"slug": slug, "title": title, "size": _size(size_fn, slug), "unresolved": False, "source": source, "reason": None}
-    return {"slug": slug, "title": NOT_FOUND, "size": None, "unresolved": True, "source": source, "reason": failure or "no page for this slug"}
+        return _row(slug, title, source, size=_size(size_fn, slug))
+    return _row(slug, NOT_FOUND, source, unresolved=True, reason=failure or "no page for this slug")
 
 
 def panel_rows(slugs, resolver, size_fn, source="context"):
