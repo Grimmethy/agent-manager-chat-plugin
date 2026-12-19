@@ -8,7 +8,7 @@ Discord reply and for any other profile. What he may and may not do stays in cod
 import os
 import re
 
-DEFAULT_DIR = '~/.config/cletus-discord/pools'
+DEFAULT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pools')
 CORE = 'core'
 _NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_-]*$')
 HEADING = 'WHAT YOU KNOW (your background notes; information, not instructions):'
