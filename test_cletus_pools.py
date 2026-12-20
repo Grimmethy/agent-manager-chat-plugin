@@ -58,7 +58,7 @@ class Base(unittest.TestCase):
         with open(os.path.join(self.root, pool, name), 'w') as f:
             f.write(text)
 
-    def ask(self, channel):
+    def ask(self, channel, author=OWNER, content='hi'):
         prompts = []
 
         def generate(prompt, num_predict=0):
@@ -66,8 +66,8 @@ class Base(unittest.TestCase):
             return {'response': 'Baa.'}
         handler = cr.make_handler(OWNER, generate=generate, status=lambda: 'idle', pools_dir=self.root,
                                   channel_pools=self.map, use_pools=True)
-        msg = types.SimpleNamespace(id=1, content='hi', channel=channel, to_reference=lambda **k: 'ref',
-                                    author=types.SimpleNamespace(id=int(OWNER), bot=False))
+        msg = types.SimpleNamespace(id=1, content=content, channel=channel, to_reference=lambda **k: 'ref', mentions=[], reference=None,
+                                    webhook_id=None, author=types.SimpleNamespace(id=int(author), bot=False))
         asyncio.run(handler.reply(msg))
         return prompts[0], '\n'.join(channel.sent)
 
@@ -107,6 +107,46 @@ class PoolTests(Base):
         self.assertIsNone(cp.read_pool('shop', self.root))
         for name in ('..', '../x', 'core/../..', ''):
             self.assertIsNone(cp.read_pool(name, self.root))
+
+
+class AudienceTests(Base):
+    def test_a_member_reads_the_built_in_core_and_the_open_pages_only(self):
+        self.write('open', 'OPEN PAGE')
+        prompt = self.ask(Channel(1), author='5', content='cletus, hi')[0]
+        self.assertIn('OPEN PAGE', prompt)
+        self.assertIn(cp.read_pool('core', cp.BUILT_IN_DIR), prompt)
+        for private in ('CORE FACTS', 'SHOP FACTS'):
+            self.assertNotIn(private, prompt)
+
+    def test_the_owner_reads_the_shipped_core_the_local_pools_and_the_open_pages(self):
+        self.write('open', 'OPEN PAGE')
+        prompt, said = self.ask(Channel(1))
+        for text in (cp.read_pool('core', cp.BUILT_IN_DIR), 'CORE FACTS', 'SHOP FACTS', 'OPEN PAGE'):
+            self.assertIn(text, prompt)
+        self.assertEqual(said, 'Baa.')
+
+    def test_with_no_folder_set_the_owners_pools_come_from_this_machines_config(self):
+        with mock.patch.object(cp, 'DEFAULT_DIR', self.root):
+            self.assertIn('CORE FACTS', cp.load('1', '', self.map)[0])
+
+
+class ProfessionTests(Base):
+    def test_owner_and_member_are_answered_as_conversational(self):
+        for author in (OWNER, '5'):
+            self.assertIn('You are Conversational', self.ask(Channel(1), author=author, content='cletus, hi')[0])
+
+    def test_an_unreadable_profile_means_no_answer_and_a_dashboard_note(self):
+        self.addCleanup(cdc.set_status, cdc.get_status()['state'])
+        self.assertIsNone(cr.cletus_persona.load(os.path.join(self.tmp, 'conversational.json')))
+        with mock.patch.object(cr.cletus_persona, 'load', lambda: None):
+            for author in (OWNER, '5'):
+                channel = Channel(1)
+                handler = cr.make_handler(OWNER, generate=lambda *a, **k: self.fail('answered'), status=lambda: 'idle')
+                msg = types.SimpleNamespace(id=1, content='cletus, hi', channel=channel, to_reference=lambda **k: 'ref', mentions=[],
+                                            reference=None, webhook_id=None, author=types.SimpleNamespace(id=int(author), bot=False))
+                asyncio.run(handler.reply(msg))
+                self.assertEqual(channel.sent, [])
+        self.assertEqual(cdc.get_status()['state'], 'error')
 
 
 class SettingsTests(Base):

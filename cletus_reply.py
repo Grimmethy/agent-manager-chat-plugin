@@ -1,7 +1,7 @@
 '''Cletus answers the owner in Discord (awake FF-2).
 
-An owner message in his channel or its threads gets one answer from the local model, in the same place, through the Community
-profile (shop voice, sharing filter C1/C2). Everyone else, and every bot, gets no reply. He can read a status report (cletus_status) and the earlier messages (cletus_history), and talk; he cannot run or change anything.
+An owner message in his channel or its threads gets one answer from the local model, in the same place, as the Conversational profession
+(cletus_persona), sent through the Community profile's sharing filter (C1/C2). Everyone else, and every bot, gets no reply. He can read a status report (cletus_status) and the earlier messages (cletus_history), and talk; he cannot run or change anything.
 The model is reached through the plugin's ollama_client, which labels each call with the arbiter class.
 '''
 import asyncio
@@ -19,6 +19,7 @@ import cletus_freeze_gate
 import cletus_history
 import cletus_member
 import cletus_orders
+import cletus_persona
 import cletus_pools
 import cletus_requests
 import cletus_status
@@ -153,7 +154,8 @@ async def handle_ping_command(message, owner_id, client=None):
 class _LocalModel:
     '''The model_client the Community profile expects. Local only: its second-chance cloud model is refused.'''
 
-    def __init__(self, generate, status, history='', voice_file='', order='', ticket=None, pools=None, book=None):
+    def __init__(self, generate, status, history='', voice_file='', order='', ticket=None, pools=None, book=None, persona=''):
+        self._persona = persona
         self._book = book  # the character book settings, or None without one
         self.book_note = ''
         self._pools = pools  # (channel id, pools folder, {channel id: pool}), or None with no pools
@@ -215,7 +217,7 @@ class _LocalModel:
             await asyncio.to_thread(cletus_voice.file_gap, self._voice_file)
         known = await asyncio.to_thread(self._background)
         book = await asyncio.to_thread(self._characters, prompt['user'])
-        system = f'{voice}\n\n{ccp.RULES}{known}{book}\n\n{cletus_voice.INSTRUCTION}\n\n{cletus_orders.PASS_INSTRUCTION}'
+        system = f'{voice}\n\n{self._persona}\n\n{ccp.RULES}{known}{book}\n\n{cletus_voice.INSTRUCTION}\n\n{cletus_orders.PASS_INSTRUCTION}'
         shown = cletus_orders.strip_pass_notes(self._history)[0]  # or he writes them himself, with nothing behind them
         earlier = f'\n\n{cletus_history.HEADING}\n\n{shown}\n\n{cletus_history.ENDING}' if self._history else ''
         self.attached = f'{report}\n{self._history}{book}'
@@ -314,7 +316,7 @@ def is_addressed_to_cletus(message, bot_user_id):
     return named or bool(bot_id) and (mentioned or replied)
 
 
-async def answer_member_message(message, owner_id, bot_user_id, generate, voice_file='', pools=None, book=None, client=None):
+async def answer_member_message(message, owner_id, bot_user_id, generate, voice_file='', pools=None, book=None, client=None, persona=''):
     '''Deal with a message from anyone but the owner. Returns False for the owner's message (the owner path handles it) and True
     for every other one: bots and unaddressed messages get nothing, an addressed member message gets one filtered answer.
     A member's words never reach the orders list or the voice file; the request goes on the handler's list as a member's.'''
@@ -336,9 +338,9 @@ async def answer_member_message(message, owner_id, bot_user_id, generate, voice_
         voice, _missing = cletus_voice.load(voice_file)
         known = ''
         if pools:
-            known = cletus_pools.load(pools[0], pools[1], pools[2])[0]
+            known = cletus_pools.load(pools[0], pools[1], pools[2], member=True)[0]
         written = cletus_characters.load(member_text, '', book)[0] if book else ''
-        prompt = f'{voice}\n\n{ccp.RULES}\n\n{known}\n\n{written}\n\n{MEMBER_INSTRUCTION}\n\nMember: {member_text}\n\nCletus:'
+        prompt = f'{voice}\n\n{persona}\n\n{ccp.RULES}\n\n{known}\n\n{written}\n\n{MEMBER_INSTRUCTION}\n\nMember: {member_text}\n\nCletus:'
         answer = generate(prompt, num_predict=500)
         reply = cletus_voice.split_note((answer.get('response') or '').strip())[0]  # a note or a pass line is dropped, never acted on
         reply = cletus_orders.strip_pass_notes(cletus_orders.split_pass(reply)[0])[0]
@@ -369,10 +371,14 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
             return
         if await handle_ping_command(message, owner_id, getattr(on_event, 'client', None)):
             return
+        persona = cletus_persona.load()
+        if persona is None:
+            cdc.set_status('error', 'the Conversational profile cannot be read, so Cletus is not answering')
+            return
         channel = message.channel
         if await answer_member_message(message, owner_id, bot_user_id, generate, voice_file,
                                        (getattr(channel, 'parent_id', None) or channel.id, pools_dir, channel_pools) if use_pools else None,
-                                       book, getattr(on_event, 'client', None)):
+                                       book, getattr(on_event, 'client', None), persona):
             return
         content = (message.content or '').strip()
         if not cletus_orders.is_owner(message, owner_id) or not content:
@@ -394,7 +400,7 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
                                                                                           (message.id, message.author.id, channel.id),
                                                                                           # a thread reads its channel's pool
                                                                                           (getattr(channel, 'parent_id', None) or channel.id, pools_dir, channel_pools) if use_pools else None,
-                                                                                          book))
+                                                                                          book, persona))
         thread = {'id': str(channel.id), 'name': getattr(channel, 'name', ''),
                   'parent_id': getattr(channel, 'parent_id', None), 'channel_id': str(channel.id)}
         try:
