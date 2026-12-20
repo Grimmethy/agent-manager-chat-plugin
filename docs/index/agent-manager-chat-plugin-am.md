@@ -1,6 +1,10 @@
 # agent-manager-chat-plugin-am: repo map
 
 <!-- wiki-index:start -->
+## Written about this repo
+
+- [[doc/agents/codebase-map]]
+
 ## Areas
 
 - [[doc/index/agent-manager-chat-plugin-am-root|./]] -- 176 files
@@ -8,6 +12,7 @@
 - [[doc/index/agent-manager-chat-plugin-am-cletus-adversarial|cletus_adversarial/]] -- 4 files
 - [[doc/index/agent-manager-chat-plugin-am-deploy|deploy/]] -- 2 files
 - [[doc/index/agent-manager-chat-plugin-am-docs-2|docs/]] -- 5 files
+- [[doc/index/agent-manager-chat-plugin-am-docs-agents|docs/agents/]] -- 1 file
 - [[doc/index/agent-manager-chat-plugin-am-pools-core|pools/core/]] -- 1 file
 - [[doc/index/agent-manager-chat-plugin-am-profiles|profiles/]] -- 26 files
 - [[doc/index/agent-manager-chat-plugin-am-routes|routes/]] -- 11 files
