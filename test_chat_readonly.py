@@ -73,8 +73,8 @@ class ReadOnlySessionTest(unittest.TestCase):
         _, kwargs = self._send(self._start(read_only=True))
         self.assertEqual(kwargs["allowed_tools"], "Read,Grep,Glob")
 
-    def test_normal_session_keeps_the_full_tool_list(self):
-        _, kwargs = self._send(self._start())
+    def test_a_session_with_edits_on_keeps_the_full_tool_list(self):
+        _, kwargs = self._send(dict(self._start(), edits=True))
         self.assertEqual(kwargs["allowed_tools"], chat_sessions.CHAT_CLAUDE_ALLOWED_TOOLS)
         self.assertIn("Bash", kwargs["allowed_tools"])
 
@@ -86,7 +86,7 @@ class ReadOnlySessionTest(unittest.TestCase):
     def test_normal_multi_root_preamble_is_unchanged(self):
         session = chat_sessions.start_new_conversation(
             self.storage_dir, [self.root, str(self.storage_dir / "other")], None, provider="claude", model="opus")
-        text, _ = self._send(session)
+        text, _ = self._send(dict(session, edits=True))
         self.assertIn("full read/write access", text)
         self.assertNotIn("READ-ONLY", text)
 
@@ -102,9 +102,10 @@ class ReadOnlyLocalSessionTest(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def _allow_write_for(self, **kw):
+    def _allow_write_for(self, edits=True, **kw):
         session = chat_sessions.start_new_conversation(
             self.storage_dir, [str(self.storage_dir)], None, provider="local", **kw)
+        session["edits"] = edits
         captured = {}
 
         def fake_stream(**kwargs):
@@ -118,7 +119,7 @@ class ReadOnlyLocalSessionTest(unittest.TestCase):
     def test_read_only_local_session_gets_no_write_tools(self):
         self.assertIs(self._allow_write_for(read_only=True), False)
 
-    def test_normal_local_session_keeps_the_write_tools(self):
+    def test_a_local_session_with_edits_on_keeps_the_write_tools(self):
         self.assertIs(self._allow_write_for(), True)
 
 

@@ -1,7 +1,7 @@
 // The Edits mark and toggle wording (static/edits-view.js). Pure functions, no browser.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { editsFromResponse, editsBand, editsPatchBody, editsToggleOutcome } from '../static/edits-view.js';
+import { editsFromResponse, editsBand, editsPatchBody, editsToggleOutcome, OFF_NOTE } from '../static/edits-view.js';
 
 const OFF = { ok: true, edits: false, policy: { edits: false, mode: 'sandbox', mark: null, note: null } };
 const ON = { ok: true, edits: true, policy: { edits: true, mode: 'open', mark: 'red', note: null } };
@@ -40,6 +40,9 @@ test('editsBand for Edits on: the label, the red mark and a button that turns it
 test('editsBand for Edits off: no red mark and a button that turns it on', () => {
   const b = editsBand(editsFromResponse(200, OFF), false, '');
   assert.deepEqual([b.label, b.mark, b.buttonLabel], ['Edits off', null, 'Turn Edits on']);
+  assert.equal(b.note, OFF_NOTE, 'off says what it means');
+  assert.equal(OFF_NOTE, 'The model can read files, not change them or run commands.');
+  assert.equal(editsBand(editsFromResponse(200, ON), false, '').note, '', 'on adds no such note');
 });
 
 test('editsBand disables the button while a change is in flight', () => {
@@ -48,7 +51,7 @@ test('editsBand disables the button while a change is in flight', () => {
 
 test('editsBand joins the server note and the last refusal, and for an unread state shows the note with no button', () => {
   const view = { known: true, on: false, mark: null, note: 'The sandbox could not start (no bwrap), so this chat stays read-only.' };
-  assert.equal(editsBand(view, false, 'Edits not changed: nope').note, 'The sandbox could not start (no bwrap), so this chat stays read-only. Edits not changed: nope');
+  assert.equal(editsBand(view, false, 'Edits not changed: nope').note, OFF_NOTE + ' The sandbox could not start (no bwrap), so this chat stays read-only. Edits not changed: nope');
   const unread = editsBand(editsFromResponse(500, null), false, 'ignored');
   assert.deepEqual([unread.show, unread.label, unread.buttonLabel, unread.buttonDisabled, unread.note], [true, 'Edits unknown', '', true, 'Edits state not read: HTTP 500']);
 });

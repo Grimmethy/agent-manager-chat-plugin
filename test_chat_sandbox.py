@@ -97,7 +97,7 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(self.tmp.name)), ['repo', 'scratch'])
         self.assertEqual(os.listdir(self.scratch), [])
 
-    def test_the_policy_module_starts_nothing_and_is_not_wired_into_the_chat_turn(self):
+    def test_the_policy_module_starts_nothing_and_the_model_clients_do_not_use_it(self):
         here = Path(__file__).parent
         text = (here / 'chat_sandbox.py').read_text(encoding='utf-8')
         for word in ('subprocess', 'socket', 'requests', 'os.system'):
@@ -154,7 +154,7 @@ class EditsStateAndRouteTests(unittest.TestCase):
         self.assertEqual((body['edits'], body['policy']['mode']), (False, 'sandbox'))
         stored = chat_sessions.get_session(self.storage, SID)
         self.assertIs(stored['edits'], False)
-        self.assertEqual(stored['transcript'][-1]['text'], 'Edits turned off (sandbox)')
+        self.assertEqual(stored['transcript'][-1]['text'], 'Edits turned off (read-only)')
 
     def test_a_cletus_profession_cannot_turn_edits_on_and_nothing_is_written(self):
         self.store(profession='property-forager')
@@ -182,7 +182,7 @@ class EditsStateAndRouteTests(unittest.TestCase):
         result = chat_sessions.set_edits(self.storage, SID, True)
         self.assertIs(result['session']['edits'], False)
         self.assertEqual((result['policy']['edits'], result['policy']['mark']), (False, None))
-        self.assertEqual(result['session']['transcript'][-1]['text'], 'Edits turned off (sandbox)')
+        self.assertEqual(result['session']['transcript'][-1]['text'], 'Edits turned off (read-only)')
         self.store(status='ended')
         self.assertIsNone(chat_sessions.set_edits(self.storage, SID, True))
         self.assertNotIn('edits', chat_sessions.get_session(self.storage, SID))

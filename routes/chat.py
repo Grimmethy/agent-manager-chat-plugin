@@ -163,7 +163,7 @@ def api_chat_get_edits(session_id):
     chat = get_session(CHAT_STORAGE_DIR, session_id)
     if chat is None:
         return jsonify({"ok": False, "error": "Session not found"}), 404
-    policy = chat_sandbox.resolve_policy(chat.get("edits") is True, chat.get("profession"),
+    policy = chat_sandbox.resolve_policy(chat.get("edits") is True and not chat.get("readOnly"), chat.get("profession"),
                                          chat_sandbox.scratch_dir_for(CHAT_STORAGE_DIR, session_id))
     return jsonify({"ok": True, "edits": policy["edits"], "policy": policy})
 
@@ -171,7 +171,8 @@ def api_chat_get_edits(session_id):
 @chat_bp.route("/api/chat/<session_id>/edits", methods=["PATCH"])
 def api_chat_set_edits(session_id):
     """Chat toggles FF-1: turn the chat's Edits on or off. Body: {"on": true|false}. 400 when 'on' is not a boolean, 404 on an unknown
-    or ended chat, 403 (with the reason) when the chat's profession is always off and the body asked for on. Persists the flag and a
+    or ended chat, 403 (with the reason) when the chat is read-only or its profession is always off and the body asked for on, 409 while
+    a turn of this chat runs. Persists the flag and a
     one-line system note and returns the new state and sandbox policy."""
     import chat_sandbox
     from app import CHAT_STORAGE_DIR
@@ -186,7 +187,11 @@ def api_chat_set_edits(session_id):
     locked, reason = chat_sandbox.edits_locked(current.get("profession"))
     if locked and on:
         return jsonify({"ok": False, "error": reason}), 403
+    if current.get("readOnly") and on:
+        return jsonify({"ok": False, "error": "This chat is read-only."}), 403
     result = set_edits(CHAT_STORAGE_DIR, session_id, on)
+    if result and result.get("busy"):
+        return jsonify({"ok": False, "error": "A turn is running in this chat. Stop it or wait for the reply, then try again."}), 409
     if result is None:
         return jsonify({"ok": False, "error": "Session not found or no longer active"}), 404
     return jsonify({"ok": True, "edits": result["policy"]["edits"], "policy": result["policy"]})
