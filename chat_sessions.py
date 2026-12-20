@@ -200,10 +200,15 @@ def set_chosen_project(storage_dir: Path, session_id: str, project: str):
     return session
 
 
+# Set on the turn's own copy of the chat for one turn only; _write_session never saves it, so a chat's Edits setting is never touched.
+TURN_READ_ONLY_KEY = "_turnReadOnly"
+
+
 def writes_enabled(session: dict) -> bool:
     """May a turn of this chat change anything? Only when its Edits toggle is exactly True, it is not a read-only session and its
-    profession is not always off. Every turn path asks this; anything else gets the read tools only."""
-    if session.get("readOnly") or session.get("edits") is not True:
+    profession is not always off. Every turn path asks this; anything else gets the read tools only. A turn marked read-only for this one
+    turn (the automatic reply to an arriving answer: stream_message(read_only_turn=True)) never writes, whatever Edits says."""
+    if session.get("readOnly") or session.get("edits") is not True or session.get(TURN_READ_ONLY_KEY) is True:
         return False
     return not chat_sandbox.edits_locked(session.get("profession"))[0]
 
@@ -266,7 +271,7 @@ def _write_session(storage_dir: Path, session: dict):
             if str(p) in _ended and session.get("status") == "active":
                 session["status"], session["endedAt"] = "ended", _ended[str(p)]
             with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(session, f, indent=2)
+                json.dump({k: v for k, v in session.items() if k != TURN_READ_ONLY_KEY}, f, indent=2)
             os.replace(tmp, p)
     except BaseException:
         try:
@@ -1460,7 +1465,7 @@ def _stream_local(session: dict, message: str, result_box: dict = None, context:
         result_box["proposals"] = (result or {}).get("commandProposals") or []
 
 
-def stream_message(storage_dir: Path, session_id: str, message: str, user_extra: dict = None):
+def stream_message(storage_dir: Path, session_id: str, message: str, user_extra: dict = None, read_only_turn: bool = False):
     """Generator sibling of the old send_message -- yields {"type": "chunk", "text"} as
     the reply generates, then exactly one {"type": "final", "session": {...}} carrying
     the same updated-session shape send_message() used to return in one shot, once the
@@ -1471,7 +1476,8 @@ def stream_message(storage_dir: Path, session_id: str, message: str, user_extra:
 
     Persists only THIS session's file (2026-10-18), and marks the session busy in
     list_sessions() for exactly the life of the generator. Raises ChatBusyError when a turn of this chat already runs. `user_extra` is
-    added to the stored user row (an answer from up the chain carries 'answer')."""
+    added to the stored user row (an answer from up the chain carries 'answer'). `read_only_turn` makes this one turn read-only on both providers
+    whatever the chat's Edits setting is (the setting itself is not changed or saved) and marks the reply row `autoReadOnly`."""
     # Busy BEFORE the read, under the lock set_edits takes: the turn never starts from an Edits value that changes under it.
     with _busy_lock:
         session = _read_session(storage_dir, session_id)
@@ -1483,6 +1489,8 @@ def stream_message(storage_dir: Path, session_id: str, message: str, user_extra:
         yield {"type": "final", "session": session}
         return
     try:
+        if read_only_turn:
+            session[TURN_READ_ONLY_KEY] = True
         yield from _stream_message_turn(storage_dir, session, message, user_extra=user_extra)
     except GeneratorExit:  # closed mid-turn (Stop, or the browser went away): nothing else will ever finish this row
         _close_cut_off_turn(storage_dir, session_id)
@@ -1527,6 +1535,8 @@ def _stream_message_turn(storage_dir: Path, session: dict, message: str, clock=N
     # the whole point is not depending on reaching a specific line of code at the end.
     # `pending` stays until the turn ends; a row still carrying it (or blank) afterwards never got its answer.
     session["transcript"].append({"role": "assistant", "text": "", "timestamp": _now_iso(), "paragraph_times": [], "pending": True})
+    if session.get(TURN_READ_ONLY_KEY) is True:
+        session["transcript"][-1]["autoReadOnly"] = True  # the chat shows that this automatic reply ran read-only
     _touch(session)
     _write_session(storage_dir, session)
 

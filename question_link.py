@@ -231,13 +231,14 @@ def deliver(storage_dir: Path, chat_id: str, skip=()):
 
 
 def _answer_turn(storage_dir: Path, chat_id: str, row: dict, skip: tuple):
-    """One turn of the chat, started by an arriving answer. It reads the chat's Edits toggle like any turn and never sets it."""
+    """One turn of the chat, started by an arriving answer. It always runs read-only (owner 2026-12-20: "automatic reply should be read
+    only for now"), whatever the chat's Edits toggle says, and never sets the toggle."""
     mark = {"questionId": row["id"], "by": row["by"], "who": who(row["by"]), "text": row["answer"], "question": row["text"]}
     stop = chat_sessions._register_stop_event(chat_id)
     _local.answer_turn = True
     failure, busy = "", False
     try:
-        stream = chat_sessions.stream_message(storage_dir, chat_id, message_for(row), user_extra={"answer": mark})
+        stream = chat_sessions.stream_message(storage_dir, chat_id, message_for(row), user_extra={"answer": mark}, read_only_turn=True)
         for event in stream:
             if stop.is_set() and event.get("type") != "final":
                 stream.close()

@@ -25,6 +25,9 @@ import chat_sessions  # noqa: E402
 import question_ask  # noqa: E402
 import question_link  # noqa: E402
 import routes.questions as question_routes  # noqa: E402
+import accounts  # noqa: E402
+import claude_client  # noqa: E402
+import model_stats_client  # noqa: E402
 
 _ENV.stop()
 
@@ -44,6 +47,7 @@ def _refuse(real):
 
 
 SID = "chat-question-test"
+REAL_STREAM_LOCAL = chat_sessions._stream_local   # Base replaces it with a stub; the read-only tests below need the real one
 
 
 class Base(unittest.TestCase):
@@ -382,6 +386,125 @@ class AnswerTest(Base):
         self.post_answer()
         self.run_threads()
         self.assertEqual(self.send.call_count, 1)
+
+
+class AutomaticReplyReadOnlyTest(Base):
+    """Owner 2026-12-20: "automatic reply should be read only for now". The turn an arriving answer starts never writes, on either provider,
+    whatever the chat's Edits setting is; a turn the person sends behaves as before. The stubs are the local tool stream and the claude
+    CLI call (so no model, no Ollama, no network: the socket guard in Base still refuses the live ports)."""
+
+    def setUp(self):
+        super().setUp()
+        self._patch(chat_sessions, "_stream_local", REAL_STREAM_LOCAL)
+        self._patch(model_stats_client, "record_call", mock.Mock())
+        self._patch(accounts, "load", mock.Mock(return_value=[]))
+        self._patch(accounts, "live_label", mock.Mock(return_value=None))
+        self.local_calls = []
+        self.claude_calls = []
+
+        def fake_local(**kwargs):
+            self.local_calls.append(kwargs)
+            yield {"type": "chunk", "text": "ok"}
+            yield {"type": "final", "response": "ok", "turnsUsed": 1, "forcedSummary": False}
+
+        def fake_claude(message, **kwargs):
+            self.claude_calls.append((message, kwargs))
+            return {"sessionId": "claude-session-1", "model": "opus", "response": "ok"}
+
+        self._patch(chat_sessions.local_tool_client, "stream_plan_with_tools", fake_local)
+        self._patch(claude_client, "generate", fake_claude)
+        self.ask()
+
+    def edits_chat(self, provider, **extra):
+        self.write_session(provider=provider, edits=True, **extra)
+
+    def test_local_automatic_reply_is_read_only_with_edits_on_and_edits_stays_on(self):
+        self.edits_chat("local")
+        self.post_answer()
+        self.run_threads()
+        self.assertEqual([c["allow_write"] for c in self.local_calls], [False])
+        saved = chat_sessions.get_session(self.storage, SID)
+        self.assertIs(saved["edits"], True)                       # the setting itself is not changed
+        self.assertNotIn(chat_sessions.TURN_READ_ONLY_KEY, saved)   # and the one-turn mark is never saved
+        self.assertIs(saved["transcript"][-1]["autoReadOnly"], True)
+
+    def test_claude_automatic_reply_is_read_only_with_edits_on_and_edits_stays_on(self):
+        self.edits_chat("claude")
+        self.post_answer()
+        self.run_threads()
+        message, kwargs = self.claude_calls[0]
+        self.assertIs(kwargs["read_only"], True)
+        self.assertEqual(kwargs["allowed_tools"], chat_sessions.CHAT_CLAUDE_READ_ONLY_TOOLS)
+        saved = chat_sessions.get_session(self.storage, SID)
+        self.assertIs(saved["edits"], True)
+        self.assertNotIn(chat_sessions.TURN_READ_ONLY_KEY, saved)
+        self.assertIs(saved["transcript"][-1]["autoReadOnly"], True)
+
+    def test_a_turn_the_person_sends_still_writes_with_edits_on_on_both_providers(self):
+        for provider in ("local", "claude"):
+            self.local_calls.clear()
+            self.claude_calls.clear()
+            self.edits_chat(provider)
+            self.turn("Please change the file")
+            if provider == "local":
+                self.assertEqual([c["allow_write"] for c in self.local_calls], [True])
+            else:
+                self.assertIs(self.claude_calls[0][1]["read_only"], False)
+                self.assertEqual(self.claude_calls[0][1]["allowed_tools"], chat_sessions.CHAT_CLAUDE_ALLOWED_TOOLS)
+            self.assertNotIn("autoReadOnly", self.transcript()[-1])
+
+    def test_the_turn_after_an_automatic_reply_writes_again_and_the_claude_chat_is_told_so(self):
+        self.edits_chat("claude")
+        self.post_answer()
+        self.run_threads()
+        self.turn("Now make the change")
+        message, kwargs = self.claude_calls[1]
+        self.assertIs(kwargs["read_only"], False)
+        self.assertIn(chat_sessions._EDITS_ON_NOTE, message)      # the claude session had been told read-only, so it is told again
+        self.assertNotIn("autoReadOnly", self.transcript()[-1])
+
+    def test_the_local_prompt_of_an_automatic_reply_carries_the_edits_off_note(self):
+        self.edits_chat("local")
+        self.post_answer()
+        self.run_threads()
+        system = self.local_calls[0]["messages"][0]["content"]
+        self.assertIn(chat_sessions._LOCAL_EDITS_OFF_NOTE, system)
+
+    def test_every_route_that_delivers_an_answer_runs_read_only(self):
+        # 1. the answer arrives while the chat is idle (done above); 2. it arrives during a turn and is delivered when that turn ends;
+        # 3. a screen opens the chat and retries a delivery that failed; 4. the service restarts with the answer kept.
+        self.edits_chat("local")
+        stream = chat_sessions.stream_message(self.storage, SID, "Long job")
+        next(stream)
+        self.post_answer()
+        list(stream)
+        self.run_threads()
+        self.assertEqual([c["allow_write"] for c in self.local_calls], [True, False])   # the person's turn, then the automatic one
+        self.local_calls.clear()
+        self.send.return_value = {"id": "question-b", "holder": "ceo"}
+        self.ask("Second?")
+        real = chat_sessions.stream_message
+        self._patch(chat_sessions, "stream_message", mock.Mock(side_effect=OSError("disk full")))
+        self.post_answer(question_id="question-b", title="Second?")
+        self.run_threads()
+        chat_sessions.stream_message = real
+        self.client.get(f"/api/chat/{SID}/questions?opened=1")
+        self.run_threads()
+        self.assertEqual([c["allow_write"] for c in self.local_calls], [False])
+        self.local_calls.clear()
+        self.send.return_value = {"id": "question-c", "holder": "ceo"}
+        self.ask("Third?")
+        question_link.receive(self.storage, SID, "question-c", "Third?", "ceo (local)", "Yes.")
+        question_link._delivering.clear()
+        question_link.resume(self.storage)
+        self.run_threads()
+        self.assertEqual([c["allow_write"] for c in self.local_calls], [False])
+
+    def test_only_one_call_starts_a_turn_from_an_answer(self):
+        # The one place question_link starts a turn is _answer_turn; it must pass read_only_turn=True on that call.
+        source = Path(question_link.__file__).read_text(encoding="utf-8")
+        self.assertEqual(source.count("chat_sessions.stream_message("), 1)
+        self.assertIn("read_only_turn=True", source.split("chat_sessions.stream_message(")[1].split("\n")[0])
 
 
 class EventsTest(Base):
