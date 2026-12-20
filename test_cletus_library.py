@@ -50,6 +50,7 @@ class Library(unittest.TestCase):
     def test_the_list_is_in_the_prompt_and_an_answer_without_a_read_is_one_call(self):
         self.assertEqual(self.ask(['Baa.']), 'Baa.')
         self.assertIn('ff/private : T ff/private', self.prompts[0])
+        self.assertIn('it is not the page', self.prompts[0])
         self.assertNotIn('ff/gone', self.prompts[0])
         self.assertTrue(self.prompts[0].endswith('\n\nCletus:'))
         self.assertEqual(len(self.prompts), 1)
