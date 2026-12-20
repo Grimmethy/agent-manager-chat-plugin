@@ -459,6 +459,9 @@ def api_chat_message(session_id):
     existing = get_session(CHAT_STORAGE_DIR, session_id)
     if not existing or existing.get("status") != "active":
         abort(404)
+    from chat_sessions import is_busy
+    if is_busy(session_id):  # an answer from up the chain can start a turn the screen did not start
+        abort(409, description="A reply is already running in this chat. Wait for it, then send again.")
 
     # 2026-08-26 (Open WebUI investigation, Grimmethy: "vastly improve the chat
     # system... streaming"): this used to be a single blocking send_message() call
@@ -468,7 +471,7 @@ def api_chat_message(session_id):
     # streamed as SSE: one `data:` frame per {"type":"chunk"} as text arrives, then one
     # {"type":"final","session":{...}} carrying the same shape this route used to return
     # in one shot, so the frontend still ends up with the same authoritative session.
-    from chat_sessions import stream_message, PROVIDER_LOCAL, PROVIDER_CLAUDE
+    from chat_sessions import stream_message, PROVIDER_LOCAL, PROVIDER_CLAUDE, ChatBusyError
     from claude_client import ClaudeClientError
     from local_tool_client import LocalToolClientError
     from internal_api_client import InternalApiError, preempt as internal_preempt
@@ -565,6 +568,8 @@ def api_chat_message(session_id):
                     yield from stopped_frames()
                     return
                 yield f"data: {json.dumps(event)}\n\n"
+        except ChatBusyError as e:  # not recorded: the running turn owns the last row
+            yield f"data: {json.dumps({'type': 'error', 'error': str(e)})}\n\n"
         except (ClaudeClientError, LocalToolClientError) as e:
             yield fail(str(e))
         except (TimeoutError, ConnectionError, OSError) as e:

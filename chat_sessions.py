@@ -48,6 +48,7 @@ import local_tool_client
 import model_stats_client
 import ollama_client
 import profession_context
+import question_ask
 import template_store
 import tool_log
 from empty_turn_notice import empty_turn_detail
@@ -300,6 +301,16 @@ def _write_sessions(storage_dir: Path, sessions: dict):
 # and removes in its finally). Process-local on purpose: a restart ends every stream.
 _busy_sessions = set()
 _busy_lock = threading.Lock()
+
+# Called with (storage_dir, chat id) each time a turn ends, however it ended, once the chat is no longer busy (question_link.py).
+turn_listeners = []
+# Called with (storage_dir, session, reply) once a finished reply is saved (question_link.raise_from_reply).
+reply_listeners = []
+
+
+class ChatBusyError(RuntimeError):
+    """A turn of this chat is already running: a second one would overwrite its rows."""
+
 
 # Chats ended in this process, session file path -> endedAt (see _write_session). Process-local like the streams themselves.
 _ended = {}
@@ -585,7 +596,7 @@ def _persona_blurb(session: dict) -> str:
 
 def _session_title(session: dict) -> str:
     for turn in session.get("transcript") or []:
-        if turn.get("role") == "user" and (turn.get("text") or "").strip():
+        if turn.get("role") == "user" and not turn.get("answer") and (turn.get("text") or "").strip():
             text = " ".join(turn["text"].split())
             return text if len(text) <= 200 else text[:199] + "…"
     return "New chat"
@@ -690,6 +701,8 @@ def _send_claude(session: dict, message: str, storage_dir: Path, context: str = 
             preamble_parts.append(_agents_md_blurb(agents_md))
         if session.get("persona"):
             preamble_parts.append(_persona_blurb(session))
+        if question_ask.applies(session):
+            preamble_parts.append(question_ask.INSTRUCTION)
         if context:
             preamble_parts.append(context)
         if preamble_parts:
@@ -934,6 +947,8 @@ def _local_system_prompt(session: dict, context: str = "") -> str:
         prompt += "\n\n---\n\n" + _agents_md_blurb(agents_md)
     if session.get("persona"):
         prompt += "\n\n---\n\n" + _persona_blurb(session)
+    if question_ask.applies(session):
+        prompt += "\n\n---\n\n" + question_ask.INSTRUCTION
     if context:
         prompt += "\n\n---\n\n" + context
     if not writes_enabled(session):
@@ -1445,7 +1460,7 @@ def _stream_local(session: dict, message: str, result_box: dict = None, context:
         result_box["proposals"] = (result or {}).get("commandProposals") or []
 
 
-def stream_message(storage_dir: Path, session_id: str, message: str):
+def stream_message(storage_dir: Path, session_id: str, message: str, user_extra: dict = None):
     """Generator sibling of the old send_message -- yields {"type": "chunk", "text"} as
     the reply generates, then exactly one {"type": "final", "session": {...}} carrying
     the same updated-session shape send_message() used to return in one shot, once the
@@ -1455,23 +1470,35 @@ def stream_message(storage_dir: Path, session_id: str, message: str):
     provider.
 
     Persists only THIS session's file (2026-10-18), and marks the session busy in
-    list_sessions() for exactly the life of the generator."""
+    list_sessions() for exactly the life of the generator. Raises ChatBusyError when a turn of this chat already runs. `user_extra` is
+    added to the stored user row (an answer from up the chain carries 'answer')."""
     # Busy BEFORE the read, under the lock set_edits takes: the turn never starts from an Edits value that changes under it.
     with _busy_lock:
         session = _read_session(storage_dir, session_id)
         if session and session["status"] == "active":
+            if session_id in _busy_sessions:
+                raise ChatBusyError("A reply is already running in this chat. Wait for it, then send again.")
             _busy_sessions.add(session_id)
     if not session or session["status"] != "active":
         yield {"type": "final", "session": session}
         return
     try:
-        yield from _stream_message_turn(storage_dir, session, message)
+        yield from _stream_message_turn(storage_dir, session, message, user_extra=user_extra)
     except GeneratorExit:  # closed mid-turn (Stop, or the browser went away): nothing else will ever finish this row
         _close_cut_off_turn(storage_dir, session_id)
         raise
     finally:
         with _busy_lock:
             _busy_sessions.discard(session_id)
+        _call_listeners(turn_listeners, storage_dir, session_id)
+
+
+def _call_listeners(listeners: list, *args):
+    for listener in list(listeners):
+        try:
+            listener(*args)
+        except Exception as e:  # noqa: BLE001 -- a listener's fault is reported and never takes the turn with it
+            print(f"[chat-turn-listener] {type(e).__name__}: {e}", file=sys.stderr, flush=True)
 
 
 def _paragraph_count(text: str) -> int:
@@ -1479,7 +1506,7 @@ def _paragraph_count(text: str) -> int:
     return sum(1 for seg in re.split(r"\n\n+", text or "") if seg.strip())
 
 
-def _stream_message_turn(storage_dir: Path, session: dict, message: str, clock=None):
+def _stream_message_turn(storage_dir: Path, session: dict, message: str, clock=None, user_extra: dict = None):
     # HUB0072: injected clock used only for per-paragraph arrival times.
     clock = clock or _now_iso
     context = _profession_context(session)  # before the user row, so a "not loaded" row sits above the message it belongs to
@@ -1488,7 +1515,7 @@ def _stream_message_turn(storage_dir: Path, session: dict, message: str, clock=N
     # render (grillRenderTranscript in index.html) can stamp each segment. Old
     # persisted entries simply lack the key -- the renderer falls back to no
     # stamp, so this is safe against existing sessions.
-    session["transcript"].append({"role": "user", "text": message, "timestamp": _now_iso()})
+    session["transcript"].append({"role": "user", "text": message, "timestamp": _now_iso(), **(user_extra or {})})
     # In-progress placeholder, rewritten and PERSISTED after every chunk (not just once
     # at the end) -- 2026-08-26, Grimmethy: "It thought a lot and then the chat record
     # just disappeared." Root-caused live: a 30+-minute real investigation was killed
@@ -1684,6 +1711,8 @@ def _stream_message_turn(storage_dir: Path, session: dict, message: str, clock=N
     if proposals:
         session["transcript"][-1]["templates"] = proposals
     _write_session(storage_dir, session)
+    if not session["transcript"][-1].get("error"):
+        _call_listeners(reply_listeners, storage_dir, session, reply)
     yield {"type": "final", "session": session}
 
 

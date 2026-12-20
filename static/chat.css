@@ -388,3 +388,13 @@ button.secondary { background: var(--panel); color: var(--text); border: 2px sol
 @media (prefers-reduced-motion: reduce) {
   .chat-card.fx-critical-pulse { animation: none; }
 }
+
+/* Questions sent up the chain: what the chat waits for, above the input. Phone first (375 px): text wraps, buttons are 44 px high. */
+.chat-question-strip { flex: 0 1 auto; min-height: 0; max-height: 30vh; overflow-y: auto; margin-top: 8px; font-size: 12px; overflow-wrap: anywhere; }
+.chat-question-strip[hidden] { display: none; }
+.chat-question-row { border-left: 3px solid var(--warn); padding: 4px 8px; margin-bottom: 6px; }
+.chat-question-row.bad { border-left-color: var(--bad); }
+.chat-question-detail { color: var(--muted); }
+.chat-question-strip button, .chat-send-row .chat-ask-btn { min-height: 44px; }
+.chat-msg-answer { border-left: 3px solid var(--accent); padding: 4px 8px; margin: 8px 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.chat-answer-question { color: var(--muted); font-size: 12px; }
