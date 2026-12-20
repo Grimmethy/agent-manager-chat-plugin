@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { holderName, questionRows, answerRow, createQuestionWatcher } from '../static/question-view.js';
+import { holderName, questionRows, answerRow, replyRole, createQuestionWatcher } from '../static/question-view.js';
 
 const read = (name) => readFileSync(new URL('../static/' + name, import.meta.url), 'utf8');
 const chatJs = read('chat.js');
@@ -142,4 +142,11 @@ test('the pane never asks on a timer', () => {
 test('the strip and its buttons fit a phone: 44 px targets, wrapping, a bounded height', () => {
   assert.match(chatCss, /\.chat-question-strip button, \.chat-send-row \.chat-ask-btn \{ min-height: 44px; \}/);
   assert.match(chatCss, /\.chat-question-strip \{[^}]*max-height: 30vh[^}]*overflow-wrap: anywhere/);
+});
+
+test('an automatic reply that ran read-only says so on its heading, any other reply keeps its heading', () => {
+  assert.equal(replyRole({ role: 'assistant', autoReadOnly: true }, 'Local'), 'Local \u00b7 automatic reply, ran read-only');
+  assert.equal(replyRole({ role: 'assistant' }, 'Local'), 'Local');
+  assert.equal(replyRole({ role: 'assistant', autoReadOnly: 'yes' }, 'Claude'), 'Claude');
+  assert.match(chatJs, /replyRole\(t, assistantLabel\)/);
 });

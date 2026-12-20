@@ -50,7 +50,7 @@ import { attentionStep, shouldChime } from "./attention-view.js";
 import { paneState, needKey, connectedFromStatus, statusFromError } from "./pane-state.js";
 import { applyEffects, readReducedMotion, watchReducedMotion } from "./chat-effects.js";
 // Questions this chat sent up the chain: what to say about each, and the stream that says when an answer arrived.
-import { questionRows, answerRow, createQuestionWatcher } from "./question-view.js";
+import { questionRows, answerRow, replyRole, createQuestionWatcher } from "./question-view.js";
 
 const questionWatcher = createQuestionWatcher(() => (typeof EventSource === 'undefined' ? null : new EventSource('api/chat/question-events')));
 
@@ -162,7 +162,7 @@ function chatRenderTranscript(transcript, session) {
   const rows = transcript.map((t, idx) => {
     // 2026-10-25 (walkthrough): system rows are the "Project changed to: … (chosen)"
     // notes the project selector appends to the transcript.
-    const roleLabel = t.role === 'assistant' ? assistantLabel : (t.role === 'system' ? 'System' : 'You');
+    const roleLabel = t.role === 'assistant' ? replyRole(t, assistantLabel) : (t.role === 'system' ? 'System' : 'You');
     const cls = (t.role === 'assistant' ? 'chat-msg-assistant' : (t.role === 'system' ? 'chat-msg-system' : 'chat-msg-user')) + (t.error ? ' chat-msg-error' : '');
     const isAssistant = t.role === 'assistant' && !t.error; // error notices stay literal text, not markdown (underscores in env var names get eaten)
     let body;

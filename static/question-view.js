@@ -41,6 +41,11 @@ export function answerRow(turn) {
   return { label: 'Answer from ' + a.who, question: a.question || '', text: a.text || '' };
 }
 
+// The heading of an assistant row: the automatic reply to an arriving answer says it ran read-only (it never writes, whatever Edits says).
+export function replyRole(turn, base) {
+  return turn && turn.autoReadOnly === true ? base + ' \u00b7 automatic reply, ran read-only' : base;
+}
+
 // One event stream for the whole page, open only while some pane waits for something: a browser allows few connections to one host.
 // A pane is told to refresh when its chat is named, and once each time the stream (re)connects, so nothing is missed.
 export function createQuestionWatcher(openSource) {
