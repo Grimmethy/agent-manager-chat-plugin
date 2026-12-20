@@ -45,6 +45,7 @@ async function runSend(frames) {
     renderRunControls() {},
     noteConnection() {},
     onSessionChange() {},
+    refreshQuestions() {},
     setSession(s) { shown.push(s); this.session = s; },
   };
   await send.call(panel);

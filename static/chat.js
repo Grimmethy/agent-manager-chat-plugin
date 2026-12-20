@@ -49,6 +49,10 @@ import { attentionStep, shouldChime } from "./attention-view.js";
 // The pane's profession border, header band state word and state effects (chat looks FF-3): pane-state.js decides, chat-effects.js applies.
 import { paneState, needKey, connectedFromStatus, statusFromError } from "./pane-state.js";
 import { applyEffects, readReducedMotion, watchReducedMotion } from "./chat-effects.js";
+// Questions this chat sent up the chain: what to say about each, and the stream that says when an answer arrived.
+import { questionRows, answerRow, createQuestionWatcher } from "./question-view.js";
+
+const questionWatcher = createQuestionWatcher(() => (typeof EventSource === 'undefined' ? null : new EventSource('api/chat/question-events')));
 
 // The panes that follow the two events a single pane cannot see: the browser going offline or online and the reduced-motion setting
 // changing. One set of listeners for the page; a pane that was on the page and is gone is dropped on the next event.
@@ -182,6 +186,11 @@ function chatRenderTranscript(transcript, session) {
         <textarea class="tpl-text" rows="6" ${done ? 'disabled' : ''}>${escapeHtml(tp.text)}</textarea>
         <button type="button" class="tpl-save" ${done ? 'disabled' : ''}>${done ? 'Saved' : 'Save template'}</button>${note}</div>`;
     }).join('');
+    const answer = answerRow(t);
+    if (answer) {
+      return `<div class="chat-msg-answer"><div class="chat-msg-role">${escapeHtml(answer.label)}</div>`
+        + `<div class="chat-answer-question">You asked: ${escapeHtml(answer.question)}</div><div class="chat-msg-text">${escapeHtml(answer.text)}</div></div>`;
+    }
     return `<div class="${cls}"><div class="chat-msg-role">${escapeHtml(roleLabel)}</div><div class="chat-msg-text">${body}</div>${renderToolsHtml(t.tools)}${renderCommandsHtml(t)}${cards}</div>`;
   }).join('');
   return `<div class="field-label">Conversation</div><div class="chat-transcript">${rows}</div>`;
@@ -270,9 +279,11 @@ class ChatPane {
   </div>
   <div class="chat-body">
     <div class="chat-transcript-host"></div>
+    <div class="chat-question-strip" role="status" hidden></div>
     <textarea class="chat-input" rows="3" placeholder="Talk to the chat... (Enter to send, Shift+Enter for a new line)"></textarea>
     <div class="chat-send-row">
       <button type="button" class="action chat-send-btn">Send</button>
+      <button type="button" class="secondary chat-ask-btn" title="Send what you typed up to the manager instead of to the model">Ask my manager</button>
     </div>
   </div>`;
     const q = (sel) => this.root.querySelector(sel);
@@ -348,11 +359,17 @@ class ChatPane {
     document.addEventListener('click', (e) => { if (this.swapOpen && !this.root.contains(e.target)) this.setSwapOpen(false); });
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && this.swapOpen) this.setSwapOpen(false); });
 
+    this.askBtn = q('.chat-ask-btn');
+    this.askBtn.onclick = () => this.askUp();
+    this.questionStrip = q('.chat-question-strip');
+    this.questionStrip.onclick = (ev) => this.onQuestionClick(ev);
+    this.questions = [];
+    this.answering = false; // a turn started by an arriving answer is running
     this.sendBtn.onclick = () => this.send();
     this.input.onkeydown = (e) => {
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
-        if (this.isSending) return;
+        if (this.isSending || this.answering) return;
         this.send();
       }
     };
@@ -379,8 +396,97 @@ class ChatPane {
       this.pendingSwapOffer = null;
       this.setSwapOpen(false);
       this.professionOpen = false;
+      this.questions = [];
+      this.setAnswering(false);
+      this.renderQuestions('');
+      if (this.sessionId) this.refreshQuestions(true);
     }
     this.onSessionChange(session);
+  }
+
+  // What this chat asked up the chain. opened: the chat was just opened here, so the server also retries an answer that did not get in.
+  // Loads the chat again when a turn this screen did not start has begun or ended.
+  async refreshQuestions(opened) {
+    const id = this.sessionId;
+    if (!id) return;
+    let body;
+    try {
+      body = await fetchJson(`api/chat/${encodeURIComponent(id)}/questions${opened ? '?opened=1' : ''}`);
+    } catch (e) { return; } // an older plugin or no connection: the pane's own reads say so
+    if (id !== this.sessionId || !Array.isArray(body.questions)) return;
+    const was = this.answering;
+    this.questions = body.questions;
+    this.setAnswering(body.busy === true && !this.isSending);
+    this.renderQuestions(body.note);
+    if (this.questions.length || this.answering) questionWatcher.watch(this);
+    else questionWatcher.unwatch(this);
+    const shown = ((this.session && this.session.transcript) || []).length;
+    if (!this.isSending && (was !== this.answering || body.turns !== shown)) await this.load();
+  }
+
+  setAnswering(on) {
+    this.answering = on;
+    if (!this.sendBtn || this.isSending) return;
+    this.sendBtn.disabled = on;
+    this.sendBtn.textContent = on ? 'Replying...' : 'Send';
+  }
+
+  renderQuestions(note) {
+    const strip = this.questionStrip;
+    if (!strip) return;
+    const rows = questionRows(this.questions);
+    const lines = rows.map((r) => `<div class="chat-question-row${r.bad ? ' bad' : ''}"><strong>${escapeHtml(r.title)}</strong>`
+      + `<div>${escapeHtml(r.text)}</div>${r.detail ? `<div class="chat-question-detail">${escapeHtml(r.detail)}</div>` : ''}`
+      + `${r.retry ? `<button type="button" class="secondary chat-question-retry" data-local="${escapeHtml(r.localId)}">Send again</button>` : ''}</div>`);
+    if (this.answering) {
+      lines.push('<div class="chat-question-row">Replying to an answer. <button type="button" class="secondary chat-question-stop">Stop</button></div>');
+    }
+    if (rows.length && note) lines.push(`<div class="chat-question-detail">Who holds it could not be read: ${escapeHtml(note)}</div>`);
+    strip.hidden = !lines.length;
+    strip.innerHTML = lines.join('');
+  }
+
+  onQuestionClick(ev) {
+    const target = ev.target && ev.target.closest ? ev.target : null;
+    if (!target || !this.sessionId) return;
+    if (target.closest('.chat-question-stop')) {
+      fetch(`api/chat/${encodeURIComponent(this.sessionId)}/stop`, { method: 'POST' }).catch((e) => showToast('Could not stop: ' + e.message));
+      return;
+    }
+    const retry = target.closest('.chat-question-retry');
+    const row = retry && this.questions.find((q) => q.localId === retry.dataset.local);
+    if (row) this.postQuestion(row.text);
+  }
+
+  // The "Ask my manager" button: what is typed goes up the chain, without the model. The text stays in the box unless it was sent.
+  async askUp() {
+    const text = this.input.value.trim();
+    if (!this.session) return;
+    if (!text) {
+      showToast('Type your question in the box first, then tap Ask my manager.', 'info');
+      return;
+    }
+    this.askBtn.disabled = true;
+    const sent = await this.postQuestion(text);
+    this.askBtn.disabled = false;
+    if (sent && this.input.value.trim() === text) this.input.value = '';
+  }
+
+  async postQuestion(text) {
+    const id = this.sessionId;
+    let sent = false;
+    try {
+      const resp = await fetch(`api/chat/${encodeURIComponent(id)}/ask`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: text }),
+      });
+      const body = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(body.error || `Question not sent: HTTP ${resp.status}`);
+      sent = true;
+    } catch (e) {
+      showToast(e.message.startsWith('Question not sent') ? e.message : 'Question not sent: ' + e.message);
+    }
+    await this.refreshQuestions();
+    return sent;
   }
 
   // The chat's real title, from the sessions list (the multi-chat bar passes it in); shown in the pane header while this pane still shows the same chat.
@@ -636,7 +742,7 @@ class ChatPane {
   }
 
   async send() {
-    if (this.isSending) return;
+    if (this.isSending || this.answering) return;
     const message = this.input.value.trim();
     if (!message || !this.session) return;
     const session = this.session; // a mid-stream switch is blocked, but never write into another chat
@@ -733,6 +839,8 @@ class ChatPane {
       if (!finalSession) throw new Error('the reply stopped before the turn finished (the chat service may have restarted)');
       this.setSession(finalSession);
     } catch (e) {
+      // Refused because an answer's turn holds the chat: nothing was stored, so the message goes back in the box.
+      if (e.message.includes('already running') && !this.input.value) this.input.value = message;
       showToast('Chat message failed: ' + e.message);
       // The server persists stream errors into the transcript; re-read it so the saved
       // entry shows. If it couldn't (dropped connection, server down) keep the local
@@ -758,6 +866,7 @@ class ChatPane {
     }
     this.render();
     this.onSessionChange(this.session);
+    this.refreshQuestions(); // the reply may have asked something, or an answer was waiting for this turn to end
   }
 
   async toggleReserve() {

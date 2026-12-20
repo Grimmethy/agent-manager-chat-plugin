@@ -269,6 +269,7 @@ from routes.restore_plan import restore_plan_bp  # noqa: E402
 from routes.sidebar_state import sidebar_state_bp  # noqa: E402
 from routes.session_index import session_index_bp  # noqa: E402
 from routes.spend_report import spend_report_bp  # noqa: E402
+from routes.questions import questions_bp  # noqa: E402
 
 app.register_blueprint(chat_bp)
 app.register_blueprint(accounts_bp)
@@ -278,6 +279,7 @@ app.register_blueprint(sidebar_state_bp)
 app.register_blueprint(session_index_bp)
 app.register_blueprint(spend_report_bp)
 app.register_blueprint(cletus_bp)
+app.register_blueprint(questions_bp)
 
 
 if __name__ == "__main__":
@@ -290,5 +292,7 @@ if __name__ == "__main__":
     _cut_off = chat_sessions.close_unfinished_turns(CHAT_STORAGE_DIR)
     if _cut_off:
         print(f"[chat-unfinished] marked {_cut_off} turn(s) cut off by the last shutdown", file=sys.stderr, flush=True)
+    import question_link
+    question_link.resume(CHAT_STORAGE_DIR)
     port = int(os.environ.get("AGENT_MANAGER_CHAT_PLUGIN_PORT", "7442"))
     app.run(host="127.0.0.1", port=port)
