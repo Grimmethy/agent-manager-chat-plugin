@@ -663,6 +663,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     // --- one ChatPane inside a framed slot (close = DOM unmount, no API) ----
     let ChatPane = null;
     let livePanes = []; // the ChatPane instances drawn by the current render, for the dashboard's refresh message
+    let pickedId = null; // the chat picked from a button or a tile whose pane has not loaded yet
     let pendingNewAt = -1; // the slot index the next render() fills with a brand-new chat (set by openNewChat), else -1
     let showToast = (msg) => console.error(msg);
     function mountPane(id, bodyEl, isNew) {
@@ -672,6 +673,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       // After startNew the pane knows its fresh session id -- record it so the
       // saved layout stores a real id instead of a placeholder.
       opener.then(() => {
+        // A chat the owner just picked has been looked at: it does not shake for what already waited.
+        if (id !== null && id === pickedId) { pickedId = null; pane.markOpened(); }
         if (isNew && pane.session && pane.session.id) {
           const i = state.panes.indexOf(null);
           const slot = i === -1 ? state.panes.length : i;
@@ -891,6 +894,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     });
 
     function selectChat(id) {
+      pickedId = id;
+      for (const p of livePanes) if (p.sessionId === id) { pickedId = null; p.markOpened(); }
       const wasOpen = state.panes.includes(id);
       const placed = placeChatInStrip(state, id, activeId);
       state = placed.state;
@@ -944,7 +949,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       } catch (e) { /* the list could not be read */ }
       if (!Array.isArray(rows)) return; // keep the '+ New chat' placeholder rather than start a stray chat on a failed read
       const latest = rows.length && typeof rows[0].id === 'string' ? rows[0].id : null;
-      if (latest) selectChat(latest);
+      if (latest) { selectChat(latest); pickedId = null; } // shown by the page, not picked by the owner
       else openNewChat();
     }
 

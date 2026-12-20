@@ -46,6 +46,23 @@ import { renderCommandsHtml } from "./commands-view.js";
 // how many are waiting) lives in attention-view.js (piece 1). This file only calls it
 // and applies the result to the DOM; keep the decision logic there.
 import { attentionStep, shouldChime } from "./attention-view.js";
+// The pane's profession border, header band state word and state effects (chat looks FF-3): pane-state.js decides, chat-effects.js applies.
+import { paneState, needKey, connectedFromStatus, statusFromError } from "./pane-state.js";
+import { applyEffects, readReducedMotion, watchReducedMotion } from "./chat-effects.js";
+
+// The panes that follow the two events a single pane cannot see: the browser going offline or online and the reduced-motion setting
+// changing. One set of listeners for the page; a pane that was on the page and is gone is dropped on the next event.
+const framedPanes = new Set();
+function eachFramedPane(fn) {
+  for (const pane of framedPanes) {
+    if (pane.root.isConnected) { pane.wasOnPage = true; fn(pane); } else if (pane.wasOnPage) framedPanes.delete(pane);
+  }
+}
+if (typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('offline', () => eachFramedPane((pane) => pane.noteConnection(0)));
+  window.addEventListener('online', () => eachFramedPane((pane) => { if (!pane.isSending) pane.load(); }));
+  watchReducedMotion(window, () => eachFramedPane((pane) => pane.renderFrame()));
+}
 
 // HUB0010 3/10: the optional chime when another chat needs you. The decision (is any newly waiting key off screen, is the setting on) is
 // attention-view.js shouldChime; this file only stores the setting, finds what is on screen and plays one short beep. Every storage access is
@@ -234,8 +251,10 @@ class ChatPane {
   </div>
   <div class="chat-profession-row" hidden>
     <button type="button" class="secondary chat-profession-btn" aria-haspopup="listbox" aria-expanded="false"></button>
+    <span class="chat-state-word" role="status" hidden></span>
     <div class="chat-profession-menu" role="listbox" aria-label="Profession of this chat" hidden></div>
     <div class="chat-profession-note" role="status" hidden></div>
+    <div class="chat-frame-note" role="status" hidden></div>
   </div>
   <div class="chat-header-band" hidden></div>
   <div class="chat-context-log-panel" hidden>
@@ -271,6 +290,15 @@ class ChatPane {
     this.professionNoteEl = q('.chat-profession-note');
     this.professionList = null; this.professionOpen = false; this.professionBusy = false; this.professionNote = ''; this.professionNoteFor = '';
     this.professionRow.onclick = (ev) => this.onProfessionClick(ev);
+    // The border, the state word and the effects (renderFrame). Touching the pane counts as looking at what waits for the owner.
+    this.stateWordEl = q('.chat-state-word');
+    this.frameNoteEl = q('.chat-frame-note');
+    this.connected = true;
+    this.seenNeed = '';
+    this.root.classList.add('chat-card');
+    this.root.addEventListener('pointerdown', () => this.markOpened());
+    this.root.addEventListener('keydown', () => this.markOpened());
+    framedPanes.add(this);
     this.loadProfessions();
     this.providerContainer = q('.chat-provider-container');
     // HUB0008 10/11: header provider label + Swap menu (see syncSwapHeader below).
@@ -449,12 +477,18 @@ class ChatPane {
   // load and for the host's 'agent-manager-chat-refresh' postMessage.
   async load() {
     let session = null;
+    let status = 200;
     if (this.sessionId) {
-      try { session = await fetchJson(`api/chat/${encodeURIComponent(this.sessionId)}`); } catch (e) { session = null; }
+      try { session = await fetchJson(`api/chat/${encodeURIComponent(this.sessionId)}`); } catch (e) { session = null; status = statusFromError(e); }
     }
     if (!session) {
-      try { session = await fetchJson('api/chat/active'); } catch (e) { session = null; }
+      try { session = await fetchJson('api/chat/active'); status = 200; } catch (e) { session = null; status = statusFromError(e); }
     }
+    this.noteConnection(status);
+    // A plugin that cannot be reached says nothing about the chat: keep what is on screen, marked disconnected.
+    if (!session && !this.connected) session = this.session;
+    // A list that was not read is asked for again on this refresh.
+    if (this.connected && this.professionList && !this.professionList.items.length) this.loadProfessions();
     this.setSession(session);
     this.render();
   }
@@ -467,7 +501,9 @@ class ChatPane {
     }
     try {
       this.setSession(await fetchJson(`api/chat/${encodeURIComponent(id)}`));
+      this.noteConnection(200);
     } catch (e) {
+      this.noteConnection(statusFromError(e));
       showToast('Could not load that chat: ' + e.message);
       return false;
     }
@@ -651,6 +687,7 @@ class ChatPane {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'text/event-stream' },
         body: JSON.stringify({ message }),
       });
+      this.noteConnection(resp.status);
       if (!resp.ok || !resp.body) {
         const body = await resp.json().catch(() => ({}));
         throw new Error(body.description || `HTTP ${resp.status}`);
@@ -699,7 +736,10 @@ class ChatPane {
       // entry shows. If it couldn't (dropped connection, server down) keep the local
       // transcript and write the error into it ourselves -- never let it only flash.
       let refreshed = null;
-      try { refreshed = await fetchJson(`api/chat/${encodeURIComponent(session.id)}`); } catch (e2) { /* fall back below */ }
+      try {
+        refreshed = await fetchJson(`api/chat/${encodeURIComponent(session.id)}`);
+        this.noteConnection(200);
+      } catch (e2) { this.noteConnection(statusFromError(e2)); /* fall back below */ }
       const last = refreshed && refreshed.transcript && refreshed.transcript[refreshed.transcript.length - 1];
       if (refreshed && refreshed.id === session.id && last && last.error) {
         this.setSession(refreshed);
@@ -800,6 +840,43 @@ class ChatPane {
     }
   }
 
+  // The owner has looked at this chat: what waits now stops shaking. A later approval request is a new key and shakes again.
+  markOpened() {
+    const key = needKey(this.session);
+    if (key === this.seenNeed) return;
+    this.seenNeed = key;
+    this.renderFrame();
+  }
+
+  // What a request of this pane found out about the chat plugin: its status, or 0 when there was no answer.
+  noteConnection(status) {
+    const connected = connectedFromStatus(status);
+    if (connected === this.connected) return;
+    this.connected = connected;
+    this.renderFrame();
+  }
+
+  renderFrame() {
+    if (!this.professionRow) return;
+    const view = paneState({
+      session: this.session, list: this.professionList, connected: this.connected, seenNeed: this.seenNeed,
+      busy: this.isSending || this.rowBusy, reducedMotion: readReducedMotion(window),
+    });
+    const set = (name, value) => { if (value) this.root.style.setProperty(name, value); else this.root.style.removeProperty(name); };
+    set('--card-colour', view.colour);
+    set('--card-text', view.textColour);
+    this.professionRow.classList.toggle('has-colour', !!view.colour);
+    this.professionRow.hidden = !(this.session && this.professionList) && this.connected;
+    this.stateWordEl.hidden = false;
+    this.stateWordEl.textContent = view.stateWord;
+    this.stateWordEl.classList.toggle('chat-fx-marker', !!view.marker);
+    this.frameNoteEl.hidden = !view.note;
+    this.frameNoteEl.textContent = view.note;
+    // The shake moves the pane sideways; its parent clips that so the page never scrolls.
+    if (this.root.parentElement) this.root.parentElement.classList.add('chat-fx-host');
+    applyEffects(this.root, view);
+  }
+
   async loadProfessions() {
     let status = 0; let body = null;
     try {
@@ -807,6 +884,7 @@ class ChatPane {
       status = resp.status;
       body = await resp.json().catch(() => null);
     } catch (e) { /* no answer: professionsFromResponse words it */ }
+    this.noteConnection(status);
     this.professionList = professionsFromResponse(status, body);
     this.renderProfessionRow();
   }
@@ -838,6 +916,7 @@ class ChatPane {
       status = resp.status;
       body = await resp.json().catch(() => null);
     } catch (e) { /* no answer: professionOutcome words it */ }
+    this.noteConnection(status);
     this.professionBusy = false;
     if (this.sessionId !== id) { this.renderProfessionRow(); return; }
     const out = professionOutcome(status, body);
@@ -848,7 +927,7 @@ class ChatPane {
   renderProfessionRow() {
     const note = this.professionNoteFor === this.sessionId ? this.professionNote : '';
     const view = professionBand(this.professionList, this.session, this.professionBusy, note);
-    this.professionRow.hidden = !view.show;
+    this.renderFrame();
     if (!view.show) return;
     const swatch = (colour) => {
       const dot = document.createElement('span');
@@ -860,7 +939,6 @@ class ChatPane {
     this.professionBtn.appendChild(swatch(view.colour));
     this.professionBtn.appendChild(document.createTextNode(view.label + ' \u25BE'));
     this.professionBtn.disabled = view.disabled;
-    this.professionRow.style.setProperty('--card-colour', view.colour || 'transparent');
     const open = this.professionOpen && !view.disabled;
     this.professionBtn.setAttribute('aria-expanded', String(open));
     this.professionMenu.hidden = !open;
@@ -893,6 +971,7 @@ class ChatPane {
   setRowBusy(busy) {
     this.rowBusy = !!busy;
     this.renderRunControls();
+    this.renderFrame();
   }
 
   appendRunControls(run) {
@@ -952,6 +1031,7 @@ class ChatPane {
       status = resp.status;
       body = await resp.json().catch(() => null);
     } catch (e) { /* no answer: editsFromResponse words it */ }
+    this.noteConnection(status);
     if (this.sessionId !== id) return; // another chat is on screen now
     this.editsView = editsFromResponse(status, body);
     this.renderEditsBand();
@@ -970,6 +1050,7 @@ class ChatPane {
       status = resp.status;
       body = await resp.json().catch(() => null);
     } catch (e) { /* no answer: editsToggleOutcome words it */ }
+    this.noteConnection(status);
     this.editsBusy = false;
     if (this.sessionId !== id) return;
     const out = editsToggleOutcome(status, body);
