@@ -76,7 +76,7 @@ class ChooseTest(Base):
         self.assertEqual(got, {"profession": "operator", "note": None, "persona": persona("operator"), "provider": "claude", "model": None})
 
     def test_a_profession_without_a_profile_keeps_the_default_behaviour_and_says_so(self):
-        got = profession_select.choose("developer", skills=ALL_SKILLS)
+        got = profession_select.choose("developer", profiles_dir=self.tmp, skills=ALL_SKILLS)
         self.assertEqual((got["profession"], got["persona"], got["provider"]), ("developer", None, None))
         self.assertIn("no profile yet", got["note"])
 
