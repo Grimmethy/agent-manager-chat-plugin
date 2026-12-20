@@ -10,6 +10,7 @@ import asyncio
 import logging
 import threading
 
+import cletus_library
 import cletus_community_profile as ccp
 import cletus_discord_config as cdc
 import cletus_greeting
@@ -147,6 +148,7 @@ def start_discord_gateway(config_path=None, on_allowed_event=None):
                                                              pools_dir=config['pools_dir'],
                                                              channel_pools=config['channel_pools'],
                                                              use_pools=True,
+                                                             library=cletus_library.CONFIG,
                                                              book=config['book'])
     gateway = CletusGateway(config['channel_id'], config['opt_in_role_id'], handler, config['extra_channel_ids'])
     gateway.owner_user_id = config['owner_user_id']

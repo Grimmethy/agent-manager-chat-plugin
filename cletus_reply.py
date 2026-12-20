@@ -17,6 +17,7 @@ import cletus_freeze
 import cletus_freeze_commands
 import cletus_freeze_gate
 import cletus_history
+import cletus_library
 import cletus_member
 import cletus_orders
 import cletus_persona
@@ -371,7 +372,8 @@ async def answer_member_message(message, owner_id, bot_user_id, generate, voice_
 
 
 def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status.report, history_chars=None, voice_file='', pools_dir='', channel_pools=None,
-                 use_pools=False, book=None, bot_user_id=None):
+                 use_pools=False, book=None, bot_user_id=None,
+                 library=''):
     '''Return the gateway's on_allowed_event. Its .reply coroutine answers one message.'''
     async def reply(message):
         if not await cletus_freeze_gate.admit(message, owner_id, _answer):
@@ -385,7 +387,8 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
             cdc.set_status('error', 'the Conversational profile cannot be read, so Cletus is not answering')
             return
         channel = message.channel
-        if await answer_member_message(message, owner_id, bot_user_id, generate, voice_file,
+        room = history_chars or ollama_client.pinned_num_ctx()
+        if await answer_member_message(message, owner_id, bot_user_id, cletus_library.wrap(generate, True, room, library), voice_file,
                                        (getattr(channel, 'parent_id', None) or channel.id, pools_dir, channel_pools) if use_pools else None,
                                        book, getattr(on_event, 'client', None), persona, history_chars):
             return
@@ -404,7 +407,7 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
         if check_for_leak(content, message_id) or check_rules(content, message_id):
             return
         poster = _ChannelPoster(message, note)
-        profile = ccp.CletusCommunityProfile(owner_id, poster, _LocalModel(generate, status, history, voice_file,
+        profile = ccp.CletusCommunityProfile(owner_id, poster, _LocalModel(cletus_library.wrap(generate, False, room, library), status, history, voice_file,
                                                                                           cletus_orders.order_words(message, owner_id),
                                                                                           (message.id, message.author.id, channel.id),
                                                                                           # a thread reads its channel's pool
