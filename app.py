@@ -286,5 +286,9 @@ if __name__ == "__main__":
         discord_gateway.start_discord_gateway()
     except RuntimeError as _gw_err:
         print(f"[discord-gateway] not started: {_gw_err}", file=sys.stderr, flush=True)
+    import chat_sessions
+    _cut_off = chat_sessions.close_unfinished_turns(CHAT_STORAGE_DIR)
+    if _cut_off:
+        print(f"[chat-unfinished] marked {_cut_off} turn(s) cut off by the last shutdown", file=sys.stderr, flush=True)
     port = int(os.environ.get("AGENT_MANAGER_CHAT_PLUGIN_PORT", "7442"))
     app.run(host="127.0.0.1", port=port)

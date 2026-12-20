@@ -1198,9 +1198,14 @@ _MARKER_LINE_RE = re.compile(r'^[ \t]*(?:TASK-REF|CONTEXT-LOG):.*$', re.M)
 _PROTOCOL_CUT_RE = re.compile(r'(?:CONTEXT-LOG|TASK-REF|SIDE-FINDING|AMPLIFY|CONCEPT-BUILD):')
 _MIN_RECOVERED_CHARS = 20
 EMPTY_REPLY_NOTICE = (
-    "*(The model ended this turn without writing an answer. Ask again, or narrow the "
-    "question.)*"
+    "The model ended this turn without writing an answer. Ask again, or narrow the "
+    "question."
 )
+# Why a turn that never finished is shown as failed (close_unfinished_turns, stream_message).
+RESTARTED_REASON = ("the chat service restarted before the model finished answering. Your message is kept above; "
+                    "send it again.")
+CUT_OFF_REASON = ("the turn was stopped, or the connection closed, before the model finished answering. Your message "
+                  "is kept above; send it again.")
 
 
 def _visible_text(text: str) -> str:
@@ -1336,6 +1341,9 @@ def _stream_local(session: dict, message: str, result_box: dict = None, context:
             # 'model ended this turn without writing an answer' notice -- an empty reply that hid the real cause (the 600 s local-turn
             # wait). Raise it as a named error instead; stream_message's callers record it on the transcript like any other turn error.
             raise local_tool_client.LocalToolClientError(f"local model turn failed: {event.get('error') or 'no error text from the core'}")
+    if result is None:
+        raise local_tool_client.LocalToolClientError(
+            "local model turn failed: the reply stream ended before the model finished (the dashboard closed the connection)")
     model_stats_client.record_call(session["id"], ollama_client.MODEL(), int((time.time() - started) * 1000),
                                     stage="chat", result=result or {}, source="chat",
                                     instance_id="chat")
@@ -1458,6 +1466,9 @@ def stream_message(storage_dir: Path, session_id: str, message: str):
         return
     try:
         yield from _stream_message_turn(storage_dir, session, message)
+    except GeneratorExit:  # closed mid-turn (Stop, or the browser went away): nothing else will ever finish this row
+        _close_cut_off_turn(storage_dir, session_id)
+        raise
     finally:
         with _busy_lock:
             _busy_sessions.discard(session_id)
@@ -1487,7 +1498,8 @@ def _stream_message_turn(storage_dir: Path, session: dict, message: str, clock=N
     # whatever hadn't streamed yet. Any interruption now loses at most the last unwritten
     # chunk, regardless of cause (a reloader restart, a crash, a dropped connection) --
     # the whole point is not depending on reaching a specific line of code at the end.
-    session["transcript"].append({"role": "assistant", "text": "", "timestamp": _now_iso(), "paragraph_times": []})
+    # `pending` stays until the turn ends; a row still carrying it (or blank) afterwards never got its answer.
+    session["transcript"].append({"role": "assistant", "text": "", "timestamp": _now_iso(), "paragraph_times": [], "pending": True})
     _touch(session)
     _write_session(storage_dir, session)
 
@@ -1644,6 +1656,12 @@ def _stream_message_turn(storage_dir: Path, session: dict, message: str, clock=N
         reply = reply + "\n\n" + verdict_block
     
     # Store the full text (with footers) in the transcript for persistence
+    if not reply.strip():  # any provider: an empty answer is a failed turn, never a blank bubble
+        reply = "Error: " + EMPTY_REPLY_NOTICE
+        session["transcript"][-1]["error"] = True
+    elif result_box.get("recovered") == "empty":
+        session["transcript"][-1]["error"] = True
+    session["transcript"][-1].pop("pending", None)
     session["transcript"][-1]["text"] = reply.strip()
     
     # Add display_text with footers stripped for user-visible display
@@ -1706,6 +1724,7 @@ def record_turn_error(storage_dir: Path, session_id: str, error_text: str):
     transcript = session["transcript"]
     last = transcript[-1] if transcript else None
     if last and last["role"] == "assistant" and not last.get("error"):
+        last.pop("pending", None)
         partial = (last.get("text") or "").strip()
         last["text"] = f"{partial}\n\n{text}" if partial else text
         last["error"] = True
@@ -1714,6 +1733,54 @@ def record_turn_error(storage_dir: Path, session_id: str, error_text: str):
     _touch(session)
     _write_session(storage_dir, session)
     return session
+
+
+def _is_unfinished_row(row: dict) -> bool:
+    """An assistant row whose turn never ended: still `pending`, or (rows stored before that flag) a blank placeholder that never got the
+    `display_text` every finished turn has."""
+    if row.get("role") != "assistant" or row.get("error") or row.get("marker") is True:
+        return False
+    if row.get("pending"):
+        return True
+    return row.get("text") == "" and "paragraph_times" in row and "display_text" not in row
+
+
+def _fail_row(row: dict, reason: str):
+    row.pop("pending", None)
+    partial = (row.get("text") or "").strip()
+    row["text"] = f"{partial}\n\nError: {reason}" if partial else f"Error: {reason}"
+    row["error"] = True
+
+
+def _close_cut_off_turn(storage_dir: Path, session_id: str):
+    """Marks the current turn's row failed when its stream is closed before it finished. Never raises: it runs while a generator closes."""
+    try:
+        session = _read_session(storage_dir, session_id)
+        transcript = (session or {}).get("transcript") or []
+        if transcript and _is_unfinished_row(transcript[-1]):
+            _fail_row(transcript[-1], CUT_OFF_REASON)
+            _write_session(storage_dir, session)
+    except Exception as e:  # noqa: BLE001
+        print(f"[chat-cut-off] could not record session {session_id}: {e}", file=sys.stderr, flush=True)
+
+
+def close_unfinished_turns(storage_dir: Path) -> int:
+    """Run once when the service starts, before it serves: no stream is live then, so every unfinished row was killed with the previous
+    process. Each becomes a visible failure; the user's message stays. Returns how many rows were marked."""
+    marked = 0
+    for session_id, session in _read_sessions(storage_dir).items():
+        rows = [r for r in session.get("transcript") or [] if isinstance(r, dict) and _is_unfinished_row(r)]
+        if not rows:
+            continue
+        for row in rows:
+            _fail_row(row, RESTARTED_REASON)
+        try:
+            _write_session(storage_dir, session)
+        except (OSError, ValueError) as e:
+            print(f"[chat-unfinished] could not record session {session_id}: {e}", file=sys.stderr, flush=True)
+            continue
+        marked += len(rows)
+    return marked
 
 
 def save_template(storage_dir: Path, session: dict, entry: int, index: int, key=None, text=None):

@@ -729,7 +729,9 @@ class ChatPane {
         }
       }
       if (streamErr) throw new Error(streamErr);
-      if (finalSession) this.setSession(finalSession);
+      // Every turn ends with a `final` frame. A stream that just stops (the chat service restarted) must not look like a blank answer.
+      if (!finalSession) throw new Error('the reply stopped before the turn finished (the chat service may have restarted)');
+      this.setSession(finalSession);
     } catch (e) {
       showToast('Chat message failed: ' + e.message);
       // The server persists stream errors into the transcript; re-read it so the saved
