@@ -41,15 +41,21 @@ def available_skills(dirs=None) -> set:
 
 
 def _settings(profile, profiles_dir) -> dict:
+    provider, model, note = profile.get('provider'), profile.get('model'), None
+    if profile.get('cloud') == 'owner-switch' and provider == 'claude':
+        # Choosing a profession is not the owner switching the cloud on: the chat keeps the provider it has.
+        provider = model = None
+        note = ('The ' + profile['name'] + ' profile uses the cloud model only when you switch to it, '
+                'so choosing it did not change the provider.')
     return {'persona': cletus_profiles.resolve_persona(profile, str(profiles_dir)),
-            'provider': profile.get('provider'), 'model': profile.get('model')}
+            'provider': provider, 'model': model, 'note': note}
 
 
 def _fallback(profiles_dir, why) -> dict:
     default = cletus_profiles.DEFAULT_PROFESSION
     profile, broken = cletus_profiles.load_profile(str(Path(profiles_dir) / (default + '.json')))
-    settings = {'persona': None, 'provider': None, 'model': None} if broken else _settings(profile, profiles_dir)
-    return {'profession': default, 'note': why, **settings}
+    settings = {'persona': None, 'provider': None, 'model': None, 'note': None} if broken else _settings(profile, profiles_dir)
+    return {'profession': default, **settings, 'note': ' '.join(n for n in (why, settings['note']) if n)}
 
 
 def choose(profession_id, profiles_dir=None, skills=None) -> dict:
@@ -68,4 +74,4 @@ def choose(profession_id, profiles_dir=None, skills=None) -> dict:
     started = cletus_profiles.effective_profession(profile, available_skills() if skills is None else skills)
     if started['note']:
         return _fallback(profiles_dir, started['note'])
-    return {'profession': profession_id, 'note': None, **_settings(profile, profiles_dir)}
+    return {'profession': profession_id, **_settings(profile, profiles_dir)}
