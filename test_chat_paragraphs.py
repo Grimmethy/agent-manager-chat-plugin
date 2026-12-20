@@ -42,7 +42,7 @@ class ChatParagraphStampsTest(unittest.TestCase):
         paragraphs = ["First paragraph.\n\n", "Second paragraph.\n\n", "Third paragraph."]
         t1, t2, t3, t_end = 100.0, 200.0, 300.0, 400.0
 
-        def fake_stream_local(session, message, result_box=None):
+        def fake_stream_local(session, message, result_box=None, context=""):
             for p in paragraphs:
                 yield p
             if result_box is not None:

@@ -1,7 +1,7 @@
 """The context panel's resolver: asks the wikilink command what a slug is, as the reader one chat serves.
 
 context_panel takes the resolver as an injected callable; resolver_for_chat(access) builds it. This module parses no link and reads no
-page: trust levels and titles are wikilink's answers. No route calls it yet.
+page: trust levels, titles and page text are wikilink's answers. profession_context.py calls it on a chat turn.
 
 Where the command and the pages are is read from a TOML file outside the repo (default ~/.config/agent-manager-chat/wikilink.toml,
 or the file named by CHAT_WIKILINK_CONFIG):
@@ -60,14 +60,16 @@ def load_config(path):
     return (os.path.expanduser(command), os.path.expanduser(registry), {k: os.path.expanduser(v) for k, v in roots.items()})
 
 
-def _ask(path, reader, slug):
-    """Closed, a title, or None (nothing to read). Raises ValueError or OSError when the command could not answer."""
+def _ask(path, reader, slug, texts=None):
+    """Closed, a title, or None (nothing to read). With texts (a dict) the page's text is asked for too and put in texts[slug]. Raises ValueError or OSError when the command could not answer."""
     command, registry, roots = load_config(path)
     args = [command, "--registry", registry]
     for kind, folder in roots.items():
         args += ["--root", "%s=%s" % (kind, folder)]
-    # --no-text: the panel never shows page text, so none is ever handed to it
-    done = subprocess.run(args + ["--no-text", "--reader", reader, "resolve", slug], capture_output=True, encoding="utf-8")
+    # --no-text unless a caller wants the text: the panel never shows page text, so none is ever handed to it
+    if texts is None:
+        args.append("--no-text")
+    done = subprocess.run(args + ["--reader", reader, "resolve", slug], capture_output=True, encoding="utf-8")
     try:
         answer = json.loads(done.stdout)
     except ValueError:
@@ -80,10 +82,16 @@ def _ask(path, reader, slug):
     title, restricted = answer.get("title"), answer.get("restricted")
     if answer.get("ok") is not True or not isinstance(title, str) or not isinstance(restricted, bool):
         raise ValueError("the answer has no title or no restricted flag")
-    return Closed("%s (closed)" % title) if restricted else title
+    if restricted:
+        return Closed("%s (closed)" % title)  # a closed page's text is never kept
+    if texts is not None:
+        if not isinstance(answer.get("text"), str):
+            raise ValueError("the answer has no text")
+        texts[slug] = answer["text"]
+    return title
 
 
-def resolver_for_chat(access, config_path=None):
+def resolver_for_chat(access, config_path=None, texts=None):
     """The resolver for a chat whose access is 'open', 'invited' or 'owner'. Any other value is a ValueError: no reader is guessed."""
     if access not in READERS:
         raise ValueError("unknown chat access: %r" % (access,))
@@ -93,7 +101,7 @@ def resolver_for_chat(access, config_path=None):
         path = os.path.expanduser(config_path or os.environ.get(CONFIG_ENV) or CONFIG_PATH)
         key = (path, slug.split("/", 1)[0])
         try:
-            answer = _ask(path, reader, slug)
+            answer = _ask(path, reader, slug, texts)
         except (OSError, ValueError) as exc:
             since = _down_since.setdefault(key, datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"))
             raise ResolverUnavailable(str(exc), since) from exc

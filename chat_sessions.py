@@ -47,6 +47,7 @@ import handoff
 import local_tool_client
 import model_stats_client
 import ollama_client
+import profession_context
 import template_store
 import tool_log
 from empty_turn_notice import empty_turn_detail
@@ -559,6 +560,19 @@ def set_profession(storage_dir: Path, session_id: str, choice: dict, labels: dic
     return session
 
 
+def _profession_context(session: dict) -> str:
+    """The chosen profession's pages for this turn (profession_context.load). What could not be loaded is logged in the transcript as a
+    marker row, when it changes. A Claude session that is being resumed was given the pages on its first turn, so nothing is loaded."""
+    if session["provider"] == PROVIDER_CLAUDE and session.get("claudeSessionId"):
+        return ""
+    text, note = profession_context.load(session)
+    if note != session.get("contextNote"):
+        session["contextNote"] = note
+        if note:
+            session["transcript"].append({"role": "assistant", "text": note, "marker": True, "timestamp": _now_iso()})
+    return text
+
+
 def is_busy(session_id: str) -> bool:
     """True while a turn is streaming for this chat in this process (its snapshot would overwrite a change made now)."""
     with _busy_lock:
@@ -645,7 +659,7 @@ _EDITS_OFF_NOTE = ("Edits are off for this chat: from now on you can only Read, 
                    "command, so do not say you did.")
 
 
-def _send_claude(session: dict, message: str, storage_dir: Path) -> str:
+def _send_claude(session: dict, message: str, storage_dir: Path, context: str = "") -> str:
     started = time.time()
     roots = session.get("roots") or [session["repoRoot"]]
     # First turn only: the CLI's --add-dir makes the extra repos reachable but doesn't
@@ -676,6 +690,8 @@ def _send_claude(session: dict, message: str, storage_dir: Path) -> str:
             preamble_parts.append(_agents_md_blurb(agents_md))
         if session.get("persona"):
             preamble_parts.append(_persona_blurb(session))
+        if context:
+            preamble_parts.append(context)
         if preamble_parts:
             message = "\n\n---\n\n".join(preamble_parts) + "\n\n---\n\n" + message
         # HUB0008 6/11: after a swap, claudeSessionId is None, so the new CLI session
@@ -900,7 +916,7 @@ _LOCAL_EDITS_OFF_NOTE = (
 )
 
 
-def _local_system_prompt(session: dict) -> str:
+def _local_system_prompt(session: dict, context: str = "") -> str:
     prompt = _LOCAL_SYSTEM_PROMPT
     # 2026-10-25 (walkthrough): a new chat opened with no indication of its target
     # project; the dashboard's active project was the wrong queue's project. When the
@@ -918,6 +934,8 @@ def _local_system_prompt(session: dict) -> str:
         prompt += "\n\n---\n\n" + _agents_md_blurb(agents_md)
     if session.get("persona"):
         prompt += "\n\n---\n\n" + _persona_blurb(session)
+    if context:
+        prompt += "\n\n---\n\n" + context
     if not writes_enabled(session):
         prompt += "\n\n---\n\n" + _LOCAL_EDITS_OFF_NOTE
     return prompt
@@ -966,7 +984,7 @@ def _read_capped_context_log(session: dict) -> str:
     return content
 
 
-def _build_local_messages(session: dict, message: str) -> list:
+def _build_local_messages(session: dict, message: str, context: str = "") -> list:
     """2026-08-26 (Open WebUI investigation, Grimmethy): replaces the old approach of
     flattening the whole conversation into one giant string inside a single
     {role:'user'} message -- Ollama's /api/chat (like every real chat frontend, Open
@@ -982,7 +1000,7 @@ def _build_local_messages(session: dict, message: str) -> list:
     When older entries exist beyond the bound, one extra message stands in for them,
     built from this session's own context-log note (context-log-sweep.js) rather than
     just dropping that history outright."""
-    messages = [{"role": "system", "content": _local_system_prompt(session)}]
+    messages = [{"role": "system", "content": _local_system_prompt(session, context)}]
     transcript = session["transcript"]
     trimmed_count = max(0, len(transcript) - CHAT_RECENT_TURNS_KEPT)
     if trimmed_count:
@@ -1247,7 +1265,7 @@ def _turn_timings(started: float, ended: float, first_chunk_at, tool_spans: list
     }
 
 
-def _stream_local(session: dict, message: str, result_box: dict = None):
+def _stream_local(session: dict, message: str, result_box: dict = None, context: str = ""):
     """Yields plain text chunks as the local model generates them (Open WebUI-style live
     streaming, see this module's own recent header note) -- the caller accumulates them
     into the final transcript entry for real-time display.
@@ -1273,7 +1291,7 @@ def _stream_local(session: dict, message: str, result_box: dict = None):
     first_chunk_at = None
     open_tools = []  # (name, started_at) of tool calls that have started and not ended
     tool_spans = []
-    messages = _build_local_messages(session, message)
+    messages = _build_local_messages(session, message, context)
     roots = session.get("roots") or [session["repoRoot"]]
     result = None
     raw_chunks = []
@@ -1453,6 +1471,7 @@ def _paragraph_count(text: str) -> int:
 def _stream_message_turn(storage_dir: Path, session: dict, message: str, clock=None):
     # HUB0072: injected clock used only for per-paragraph arrival times.
     clock = clock or _now_iso
+    context = _profession_context(session)  # before the user row, so a "not loaded" row sits above the message it belongs to
     # 2026-09-01 (Grimmethy: "time stamps to the second programmed into each
     # thought segment"): capture the turn's wall-clock time so the transcript
     # render (grillRenderTranscript in index.html) can stamp each segment. Old
@@ -1475,7 +1494,7 @@ def _stream_message_turn(storage_dir: Path, session: dict, message: str, clock=N
     reply_parts = []
     result_box = {}
     if session["provider"] == PROVIDER_CLAUDE:
-        reply = _send_claude(session, message, storage_dir)
+        reply = _send_claude(session, message, storage_dir, context)
         reply_parts.append(reply)
         session["transcript"][-1]["text"] = reply
         session["transcript"][-1]["paragraph_times"] = [clock()] * _paragraph_count(reply)
@@ -1502,7 +1521,7 @@ def _stream_message_turn(storage_dir: Path, session: dict, message: str, clock=N
                 coalesce_chars = 0
                 coalesce_last_time = time.time()
         
-        for item in _stream_local(session, message, result_box):
+        for item in _stream_local(session, message, result_box, context):
             if isinstance(item, dict):
                 # Tool event (tool_start or tool_end) - flush chunks first
                 yield from _flush_coalesced()

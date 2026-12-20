@@ -329,7 +329,7 @@ class StreamMessageTurnTranscriptTest(unittest.TestCase):
     """What _stream_message_turn SAVES after coalescing chunks, not just what it yields."""
 
     def _run(self, items, tmp):
-        def fake_local(session, message, result_box=None):
+        def fake_local(session, message, result_box=None, context=""):
             yield from items
         with mock.patch.object(chat_sessions, "_stream_local", fake_local):
             return list(chat_sessions._stream_message_turn(Path(tmp), _session(), "hi"))
