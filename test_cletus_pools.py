@@ -1,5 +1,6 @@
 '''Tests for Cletus's context pools. Run with: python -m unittest test_cletus_pools'''
 import asyncio
+import datetime
 import os
 import tempfile
 import types
@@ -128,6 +129,35 @@ class AudienceTests(Base):
     def test_with_no_folder_set_the_owners_pools_come_from_this_machines_config(self):
         with mock.patch.object(cp, 'DEFAULT_DIR', self.root):
             self.assertIn('CORE FACTS', cp.load('1', '', self.map)[0])
+
+
+class Talk(Channel):
+    """A channel with one earlier message."""
+
+    def __init__(self, fail=False):
+        super().__init__(1)
+        self.fail = fail
+
+    async def history(self, limit=None, before=None):
+        if self.fail:
+            raise RuntimeError('no history')
+        yield types.SimpleNamespace(id=7, content='I grow tomatoes', clean_content='I grow tomatoes', attachments=[], embeds=[], stickers=[],
+                                    author=types.SimpleNamespace(id=5, display_name='Nilla', bot=False), jump_url='https://discord.com/channels/1/1/7',
+                                    created_at=datetime.datetime(2026, 12, 20), reference=None)
+
+
+class MemberHistoryTests(Base):
+    def test_a_members_answer_is_given_the_earlier_messages(self):
+        prompt, said = self.ask(Talk(), author='5', content='cletus, what did I say?')
+        self.assertIn('I grow tomatoes', prompt)
+        self.assertIn(cr.MEMBER_HISTORY_END, prompt)
+        self.assertLess(prompt.index('I grow tomatoes'), prompt.index(cr.MEMBER_INSTRUCTION))
+        self.assertEqual(said, 'Baa.')
+
+    def test_a_member_is_still_answered_when_the_history_cannot_be_read(self):
+        prompt, said = self.ask(Talk(fail=True), author='5', content='cletus, hi')
+        self.assertNotIn('CHAT HISTORY', prompt)
+        self.assertEqual(said, 'Baa.')
 
 
 class ProfessionTests(Base):
