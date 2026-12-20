@@ -4,7 +4,6 @@ import os
 import sys
 import tempfile
 import unittest
-from unittest import mock
 
 import cletus_library as lib
 
@@ -20,25 +19,6 @@ else:
     slug = a[a.index('package-open') + 1]
     print(json.dumps({'ok': True, 'text': 'TEXT OF ' + slug + ' ' + 'x' * 50}))
 '''
-
-
-class Status(unittest.TestCase):
-    def test_the_status_of_a_request_page_is_counted_from_its_checklist(self):
-        with tempfile.TemporaryDirectory() as folder:
-            page = os.path.join(folder, 'request.md')
-            self.assertIn('unknown', lib._status(page))
-            for ticks, said in (('- [ ] a\n- [ ] b\n', '0 of 2 build items done. Nothing'), ('- [x] a\n- [ ] b\n  - [x] sub\n', '1 of 2 build')):
-                with open(os.path.join(folder, 'checklist.md'), 'w') as f:
-                    f.write(ticks)
-                self.assertIn(said, lib._status(page))
-            self.assertEqual(lib._status(os.path.join(folder, 'notes.md')), '')
-
-    def test_an_opened_page_carries_its_status(self):
-        with tempfile.TemporaryDirectory() as folder:
-            answer = {'ok': True, 'text': 'WANTED', 'path': os.path.join(folder, 'request.md')}
-            with mock.patch.object(lib, '_run', lambda *a: answer):
-                text = lib._open({}, 'cletus', 'ff/x')
-        self.assertTrue(text.startswith('BUILD STATUS') and text.endswith('WANTED'))
 
 
 class Library(unittest.TestCase):
@@ -71,6 +51,7 @@ class Library(unittest.TestCase):
         self.assertEqual(self.ask(['Baa.']), 'Baa.')
         self.assertIn('ff/private : T ff/private', self.prompts[0])
         self.assertIn('it is not the page', self.prompts[0])
+        self.assertIn('feature status pages', self.prompts[0])
         self.assertNotIn('ff/gone', self.prompts[0])
         self.assertTrue(self.prompts[0].endswith('\n\nCletus:'))
         self.assertEqual(len(self.prompts), 1)
