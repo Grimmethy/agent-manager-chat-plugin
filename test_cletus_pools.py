@@ -59,14 +59,14 @@ class Base(unittest.TestCase):
         with open(os.path.join(self.root, pool, name), 'w') as f:
             f.write(text)
 
-    def ask(self, channel, author=OWNER, content='hi'):
+    def ask(self, channel, author=OWNER, content='hi', library=''):
         prompts = []
 
         def generate(prompt, num_predict=0):
             prompts.append(prompt)
             return {'response': 'Baa.'}
         handler = cr.make_handler(OWNER, generate=generate, status=lambda: 'idle', pools_dir=self.root,
-                                  channel_pools=self.map, use_pools=True)
+                                  channel_pools=self.map, use_pools=True, library=library)
         msg = types.SimpleNamespace(id=1, content=content, channel=channel, to_reference=lambda **k: 'ref', mentions=[], reference=None,
                                     webhook_id=None, author=types.SimpleNamespace(id=int(author), bot=False))
         asyncio.run(handler.reply(msg))
@@ -158,6 +158,17 @@ class MemberHistoryTests(Base):
         prompt, said = self.ask(Talk(fail=True), author='5', content='cletus, hi')
         self.assertNotIn('CHAT HISTORY', prompt)
         self.assertEqual(said, 'Baa.')
+
+
+class LibraryWiringTests(Base):
+    def test_the_owner_gets_his_list_and_a_member_the_approved_one(self):
+        seen = []
+        with mock.patch.object(cr.cletus_library, '_config', lambda path: {'packages': ''} if path == 'lib' else None), \
+                mock.patch.object(cr.cletus_library, '_index', lambda config, package: {package: 'A PAGE'}):
+            for author in (OWNER, '5'):
+                seen.append(self.ask(Channel(1), author=author, content='cletus, hi', library='lib')[0])
+        self.assertIn('cletus : A PAGE', seen[0])
+        self.assertIn('cletus-open : A PAGE', seen[1])
 
 
 class ProfessionTests(Base):
