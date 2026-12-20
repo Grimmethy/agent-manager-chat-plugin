@@ -39,6 +39,7 @@ import uuid
 from pathlib import Path
 
 import accounts
+import chat_sandbox
 import claude_client
 import cletus_profiles
 import command_runs
@@ -197,21 +198,35 @@ def set_chosen_project(storage_dir: Path, session_id: str, project: str):
     return session
 
 
+def writes_enabled(session: dict) -> bool:
+    """May a turn of this chat change anything? Only when its Edits toggle is exactly True, it is not a read-only session and its
+    profession is not always off. Every turn path asks this; anything else gets the read tools only."""
+    if session.get("readOnly") or session.get("edits") is not True:
+        return False
+    return not chat_sandbox.edits_locked(session.get("profession"))[0]
+
+
 def set_edits(storage_dir: Path, session_id: str, on: bool):
     """The per-chat Edits toggle (chat toggles FF-1). Off by default: a session with no 'edits' key is off. Persists the flag, appends a
     one-line system note so the model and the UI both see the change, and returns {'session', 'policy'}; or None when the session does not
-    exist or is no longer active. A profession that is always off (chat_sandbox.ALWAYS_OFF_PROFESSIONS) stays off and the policy says why,
-    so the caller can refuse. The policy is computed by chat_sandbox.resolve_policy; nothing here starts a sandbox."""
-    import chat_sandbox
+    exist or is no longer active. A read-only session and a profession that is always off (chat_sandbox.ALWAYS_OFF_PROFESSIONS) stay off.
+    While a turn of this chat runs nothing changes and {'busy': True} is returned: the running turn holds its own copy of the session
+    and writes it back, which would undo the change. The policy is computed by chat_sandbox.resolve_policy; nothing here starts a sandbox."""
+    with _busy_lock:
+        if session_id in _busy_sessions:
+            return {"busy": True}
+        return _set_edits(storage_dir, session_id, on)
+
+
+def _set_edits(storage_dir: Path, session_id: str, on: bool):
     session = _read_session(storage_dir, session_id)
     if session is None or session.get("status") != "active":
         return None
-    locked, _reason = chat_sandbox.edits_locked(session.get("profession"))
-    if locked:
+    if session.get("readOnly") or chat_sandbox.edits_locked(session.get("profession"))[0]:
         on = False
     session["edits"] = bool(on)
     session.setdefault("transcript", []).append(
-        {"role": "system", "text": "Edits turned " + ("on (red mark)" if on else "off (sandbox)")}
+        {"role": "system", "text": "Edits turned " + ("on (red mark)" if on else "off (read-only)")}
     )
     _touch(session)
     _write_session(storage_dir, session)
@@ -625,6 +640,11 @@ def _agents_md_blurb(agents_md: str) -> str:
     )
 
 
+_EDITS_ON_NOTE = "Edits were turned on for this chat: you can now edit files and run commands."
+_EDITS_OFF_NOTE = ("Edits are off for this chat: from now on you can only Read, Grep and Glob. You cannot change a file or run a "
+                   "command, so do not say you did.")
+
+
 def _send_claude(session: dict, message: str, storage_dir: Path) -> str:
     started = time.time()
     roots = session.get("roots") or [session["repoRoot"]]
@@ -632,9 +652,14 @@ def _send_claude(session: dict, message: str, storage_dir: Path) -> str:
     # announce them, and nothing else primes Claude with this repo's own AGENTS.md (the
     # CLI's own auto-read only covers CLAUDE.md). Tell it both on turn one; --resume
     # carries all of this forward on every later turn, same as before.
+    writes = writes_enabled(session)
+    # What the CLI session was last told. A chat saved before this key existed was told it may write unless it was read-only.
+    told_writes = session.get("claudeWrites", not session.get("readOnly"))
+    if session.get("claudeSessionId") and told_writes != writes:
+        message = (_EDITS_ON_NOTE if writes else _EDITS_OFF_NOTE) + "\n\n---\n\n" + message
     if not session.get("claudeSessionId"):
         preamble_parts = []
-        if session.get("readOnly"):
+        if not writes:
             preamble_parts.append(
                 "This conversation is READ-ONLY: you can Read, Grep and Glob in the repos below, "
                 "and you must not try to change anything.\n" + _roots_blurb(session)
@@ -701,13 +726,14 @@ def _send_claude(session: dict, message: str, storage_dir: Path) -> str:
     result = claude_client.generate(
         message, model=session.get("model"), effort=session.get("effort"),
         cwd=session["repoRoot"],
-        allowed_tools=CHAT_CLAUDE_READ_ONLY_TOOLS if session.get("readOnly") else CHAT_CLAUDE_ALLOWED_TOOLS,
+        allowed_tools=CHAT_CLAUDE_ALLOWED_TOOLS if writes else CHAT_CLAUDE_READ_ONLY_TOOLS, read_only=not writes,
         max_turns=CHAT_CLAUDE_MAX_TURNS, resume=session.get("claudeSessionId"),
         add_dirs=roots[1:], allow_amplification=True,
         token_file=token_file, timeout_s=CHAT_CLAUDE_TIMEOUT_S,
     )
     if result.get("sessionId"):
         session["claudeSessionId"] = result["sessionId"]
+    session["claudeWrites"] = writes
     model_stats_client.record_call(session["id"], result["model"], int((time.time() - started) * 1000),
                                     stage="chat", result=result, source="chat",
                                     instance_id="chat")
@@ -867,6 +893,13 @@ _LOCAL_SYSTEM_PROMPT = (
 )
 
 
+_LOCAL_EDITS_OFF_NOTE = (
+    "Edits are off for this chat. This overrides what is said above about Bash and queue_reviewed_task: in this chat you have the "
+    "read tools only, with no run_bash, no queue_reviewed_task and no other task tool that changes something. Never say you ran a "
+    "command or filed a task. To get a change made, describe it and ask the user to turn Edits on."
+)
+
+
 def _local_system_prompt(session: dict) -> str:
     prompt = _LOCAL_SYSTEM_PROMPT
     # 2026-10-25 (walkthrough): a new chat opened with no indication of its target
@@ -885,6 +918,8 @@ def _local_system_prompt(session: dict) -> str:
         prompt += "\n\n---\n\n" + _agents_md_blurb(agents_md)
     if session.get("persona"):
         prompt += "\n\n---\n\n" + _persona_blurb(session)
+    if not writes_enabled(session):
+        prompt += "\n\n---\n\n" + _LOCAL_EDITS_OFF_NOTE
     return prompt
 
 
@@ -1244,7 +1279,7 @@ def _stream_local(session: dict, message: str, result_box: dict = None):
     raw_chunks = []
     since_tool = []  # chunks streamed after the most recent tool event (the closing answer)
     for event in local_tool_client.stream_plan_with_tools(
-        messages=messages, max_turns=CHAT_LOCAL_MAX_TURNS, source="chat", allow_write=not session.get("readOnly"),   # a read-only session keeps the read tools and gets no write tools
+        messages=messages, max_turns=CHAT_LOCAL_MAX_TURNS, source="chat", allow_write=writes_enabled(session),   # Edits off or a read-only session: the read tools only
         primary_root=roots[0], extra_roots=roots[1:], force_summary_on_cap=True,
         allow_amplification=True, context_log_session_id=session["id"],
     ):
@@ -1395,12 +1430,14 @@ def stream_message(storage_dir: Path, session_id: str, message: str):
 
     Persists only THIS session's file (2026-10-18), and marks the session busy in
     list_sessions() for exactly the life of the generator."""
-    session = _read_session(storage_dir, session_id)
+    # Busy BEFORE the read, under the lock set_edits takes: the turn never starts from an Edits value that changes under it.
+    with _busy_lock:
+        session = _read_session(storage_dir, session_id)
+        if session and session["status"] == "active":
+            _busy_sessions.add(session_id)
     if not session or session["status"] != "active":
         yield {"type": "final", "session": session}
         return
-    with _busy_lock:
-        _busy_sessions.add(session_id)
     try:
         yield from _stream_message_turn(storage_dir, session, message)
     finally:

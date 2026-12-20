@@ -31,6 +31,11 @@ from config import CORE_REPO_ROOT
 
 CLAUDE_CLIENT_JS = CORE_REPO_ROOT / "src" / "claude-client.js"
 
+# A read-only turn (chat Edits off). --allowedTools, which claude-client.js passes, only PRE-APPROVES tools: Edit, Write, Bash and the
+# MCP tools stay available and a settings.json allow rule runs them under --permission-mode dontAsk. What removes them is the CLI's
+# --tools and --strict-mcp-config, which claude-client.js has no request key for, so the child is pointed at a wrapper that adds both.
+READ_ONLY_CLAUDE_BIN = Path(__file__).resolve().parent / "claude_read_only.sh"
+
 # Mirrors claude-client.js's own REQUEST_TIMEOUT_MS default (300s) plus headroom for
 # Node startup itself -- the JS side already enforces its own timeout on the `claude`
 # subprocess; this is the outer bound on the `node` process wrapping it.
@@ -47,7 +52,7 @@ def generate(prompt: str, model: str = None, effort: str = None, think: bool = F
              temperature: float = None, num_predict: int = None,
              cwd: str = None, allowed_tools: str = None, max_turns: int = None,
              resume: str = None, add_dirs: list = None, allow_amplification: bool = False,
-             token_file: str = None, timeout_s: float = None) -> dict:
+             token_file: str = None, timeout_s: float = None, read_only: bool = False) -> dict:
     """Same return shape as ollama_client.generate(): {"response": str, "thinking": str}.
     `think`/`temperature`/`num_predict` are accepted but ignored -- they're Ollama sampling
     knobs with no Claude Code CLI equivalent; kept in the signature only so callers built
@@ -124,6 +129,18 @@ def generate(prompt: str, model: str = None, effort: str = None, think: bool = F
         if not _token:
             raise ClaudeClientError("account token file is not readable")
         child_env = {**os.environ, "CLAUDE_CODE_OAUTH_TOKEN": _token}
+
+    if read_only:
+        # Fail closed: a core client that no longer takes CLAUDE_CLI_BIN would run the turn with every tool, so the turn is refused.
+        try:
+            takes_override = "process.env.CLAUDE_CLI_BIN" in CLAUDE_CLIENT_JS.read_text(encoding="utf-8")
+        except OSError:
+            takes_override = False
+        if not takes_override:
+            raise ClaudeClientError("this turn must be read-only and claude-client.js cannot be restricted; the turn was not run")
+        child_env = dict(child_env if child_env is not None else os.environ)
+        child_env["CHAT_REAL_CLAUDE_BIN"] = child_env.get("CLAUDE_CLI_BIN") or "claude"
+        child_env["CLAUDE_CLI_BIN"] = str(READ_ONLY_CLAUDE_BIN)
 
     tmp_path = Path(tempfile.gettempdir()) / f"claude-client-req-{uuid.uuid4().hex}.json"
     try:

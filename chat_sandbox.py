@@ -1,8 +1,9 @@
 '''Chat sandbox policy: what a chat may touch while its Edits toggle is off (the default), as pure data and pure checks.
 
 This module only decides. It reads no service, starts no process and writes nothing; a caller (the chat turn runner, later) asks
-resolve_policy() what mode a chat is in and check_write() / check_change() before it lets a tool act. Nothing in the chat turn path
-calls it yet: wiring it to the real bwrap launch and to the header band is a later item.
+resolve_policy() what mode a chat is in and check_write() / check_change() before it lets a tool act. The chat turn path does not use
+these modes yet: it uses edits_locked() only, and a chat with Edits off is simply read-only (chat_sessions.writes_enabled), with no
+scratch folder. Wiring the 'sandbox' mode to a real bwrap launch is a later item.
 
 Modes (see resolve_policy):
   'open'       Edits on. Writes are allowed anywhere. The red mark shows.

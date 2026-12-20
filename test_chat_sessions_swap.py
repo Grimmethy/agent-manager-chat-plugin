@@ -246,7 +246,7 @@ class HandOffFirstTurnTests(unittest.TestCase):
 
     def test_fresh_session_first_turn_has_only_the_freshness_rules_before_the_message(self):
         # No earlier rows at all: no hand-off; the only addition is the freshness rules preamble, and the new message stays the tail.
-        out = self._send_captured(self._session(), "hello world")
+        out = self._send_captured(dict(self._session(), edits=True), "hello world")
         self.assertTrue(out.startswith(chat_sessions._FRESHNESS_RULES))
         self.assertTrue(out.endswith("\n\n---\n\nhello world"))
         self.assertNotIn("HANDOFF:", out)
@@ -255,6 +255,7 @@ class HandOffFirstTurnTests(unittest.TestCase):
         s = self._session()
         s["transcript"] = [dict(r) for r in self._two_rows()]
         s["claudeSessionId"] = "sess-existing"  # the CLI already knows the conversation
+        s["claudeWrites"] = False  # and was already told this chat's Edits are off
         chat_sessions._write_session(self.storage_dir, s)
         out = self._send_captured(self._session(), "second question")
         self.assertEqual(out, "second question")

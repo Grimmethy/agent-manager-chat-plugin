@@ -21,12 +21,15 @@ export function editsFromResponse(status, body) {
   return { known: false, on: false, mark: null, note: 'Edits state not read: ' + whyNot(status, body) };
 }
 
+// What "off" means, and no more than the turn path enforces: the model's tools. A command the user approves by hand is not a turn.
+export const OFF_NOTE = 'The model can read files, not change them or run commands.';
+
 // What the band draws. view is null until the first read (nothing is shown then); busy disables the button while a change is in flight;
 // extraNote is the refusal of the last change. An unread state shows its note and no button, because there is nothing safe to flip.
 export function editsBand(view, busy, extraNote) {
   if (!view) return { show: false, label: '', mark: null, buttonLabel: '', buttonDisabled: false, note: '' };
   if (!view.known) return { show: true, label: 'Edits unknown', mark: null, buttonLabel: '', buttonDisabled: true, note: view.note };
-  const note = [view.note, extraNote].filter((t) => typeof t === 'string' && t).join(' ');
+  const note = [view.on ? '' : OFF_NOTE, view.note, extraNote].filter((t) => typeof t === 'string' && t).join(' ');
   return {
     show: true,
     label: view.on ? 'Edits on' : 'Edits off',
