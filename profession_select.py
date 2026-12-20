@@ -1,8 +1,8 @@
 '''What choosing a profession for a chat means, from the files that already exist: static/professions.json is the list and
 profiles/<id>.json (checked by cletus_profiles) is what a profession sets. No second format, no service call, no timer.
 
-Only a profile's persona and its default provider and model are applied to a chat. Its edits, tools, sources, folders and
-startingPages are NOT applied or enforced here.
+Only a profile's persona and its default provider and model are applied to a chat here; its startingPages are loaded on each turn by
+profession_context.py. Its edits, tools and folders are NOT applied or enforced, and its sources are only named as not loaded.
 '''
 import sys
 from pathlib import Path

@@ -6,7 +6,7 @@ counts). The shared wiki-link resolver is a command and is INJECTED, never calle
     size_fn(slug)  -> a size as a non-negative number, or None when it is not known
 Either may raise; that slug's row is flagged and the other rows are unaffected. A resolver that could not ask at all raises
 ResolverUnavailable: the row then shows the plain link text, the note in reason and the time in since.
-wikilink_resolver.py is the resolver that runs the wikilink command. No route calls this module or that one yet, so nothing here is live.
+wikilink_resolver.py is the resolver that runs the wikilink command. No panel is shown yet; profession_context.py uses build_row on a chat turn.
 A row is {slug, title, size, unresolved, source, reason, closed, since}. A closed row shows only the title and the word closed and has no
 size. An unresolved row whose page was looked up and not found shows the label 'not found' as its title (the sender is told
 by the caller from rows with unresolved true) and keeps the slug. add_links_from_message appends rows for new slugs only, with source
