@@ -68,21 +68,49 @@ def _speaker(author, owner_id, own_id, by_handler=False):
     return f"member {getattr(author, 'display_name', author.id)}"
 
 
-async def read(message, owner_id, max_chars):
-    '''The blocks before `message` that fit in max_chars. Raises whatever Discord raises when history cannot be read.'''
-    own = getattr(getattr(message.channel, 'guild', None), 'me', None)
-    blocks, used = [], 0
+def _own_id(channel):
+    return getattr(getattr(getattr(channel, 'guild', None), 'me', None), 'id', None)
+
+
+def _handled():
     try:
-        handled = cletus_requests.handler_posts()
+        return cletus_requests.handler_posts()
     except OSError:
         log.exception('Cletus could not read which messages his handler wrote')
-        handled = set()  # unmarked lines read as claims, which is the safe side
+        return set()  # unmarked lines read as claims, which is the safe side
+
+
+async def _content(message):
+    return (message.content or '').strip()
+
+
+def _block(earlier, owner_id, own_id, handled, words):
+    return (f"[{earlier.created_at:%Y-%m-%d %H:%M} UTC] {_speaker(earlier.author, owner_id, own_id, str(getattr(earlier, 'id', '')) in handled)}"
+            f" ({earlier.jump_url}):\n{words}")
+
+
+async def thread_starter(channel, owner_id, words_of=_content):
+    '''The block of the parent channel's message a thread was started from (it has the thread's id), '' outside a thread.
+    Raises whatever Discord raises.'''
+    fetch = getattr(getattr(channel, 'parent', None), 'fetch_message', None)
+    if fetch is None:
+        return ''
+    first = await fetch(channel.id)
+    words = await words_of(first)
+    return _block(first, owner_id, _own_id(channel), _handled(), words) if words else ''
+
+
+async def read(message, owner_id, max_chars, words_of=_content):
+    '''The blocks before `message` that fit in max_chars. words_of(earlier) gives a message's words. Raises whatever
+    Discord raises when history cannot be read.'''
+    own_id = _own_id(message.channel)
+    blocks, used = [], 0
+    handled = _handled()
     async for earlier in message.channel.history(limit=None, before=message):
-        words = (earlier.content or '').strip()
+        words = await words_of(earlier)
         if not words:
             continue
-        block = (f"[{earlier.created_at:%Y-%m-%d %H:%M} UTC] {_speaker(earlier.author, owner_id, getattr(own, 'id', None), str(getattr(earlier, 'id', '')) in handled)}"
-                 f" ({earlier.jump_url}):\n{words}")
+        block = _block(earlier, owner_id, own_id, handled, words)
         if used + len(block) > max_chars:
             if not blocks:
                 blocks.append(block[:max_chars])

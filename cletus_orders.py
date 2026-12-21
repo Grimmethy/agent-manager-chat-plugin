@@ -34,9 +34,18 @@ def strip_pass_notes(text):
     return cleaned.strip(), bool(found)
 
 
+def _is_pass(line):
+    return line.strip().strip('*_ ').upper().startswith(PASS_MARKER)
+
+
+def pass_sentence(reply):
+    '''What the PASS line(s) of a reply say is asked, or ''.'''
+    return ' '.join(line.strip().strip('*_ ')[len(PASS_MARKER):].strip('*_ ') for line in (reply or '').split('\n') if _is_pass(line)).strip()
+
+
 def split_pass(reply):
     '''Take the PASS line(s) out of a reply. Returns (reply without them, whether there was one).'''
-    kept = [line for line in reply.split('\n') if not line.strip().strip('*_ ').upper().startswith(PASS_MARKER)]
+    kept = [line for line in reply.split('\n') if not _is_pass(line)]
     return '\n'.join(kept).strip(), len(kept) != len(reply.split('\n'))
 
 
