@@ -38,12 +38,15 @@ UNAVAILABLE_NOTICE = outgoing_filter.UNAVAILABLE_NOTICE
 NO_HISTORY_NOTE = "(I couldn't read the earlier messages.)"
 LEAK_FREEZE_REASON = 'LEAK_DETECTED'
 RULE_FREEZE_REASON = 'RULE_VIOLATION'
+# Posted in place of a drafted reply that failed the leak or rule check: fixed lines, never the draft.
+HELD_NOTICE = 'I held back my answer because it did not pass my safety check. I am frozen until the owner releases me.'
+HELD_NOT_FROZEN_NOTICE = 'I held back my answer because it did not pass my safety check, and I could not freeze myself.'
 
 
-def check_for_leak(text, message_id):
+def check_for_leak(text, message_id, allowed=''):
     '''Check `text` for secrets (API keys, tokens, private keys). On detection, freeze and return True. On check failure, log and return False.'''
     try:
-        verdict = outgoing_filter.check(text)
+        verdict = outgoing_filter.check(text, allowed=allowed)
     except Exception:
         log.exception('Leak check failed; skipping freeze for this message')
         return False
@@ -55,10 +58,10 @@ def check_for_leak(text, message_id):
     return True
 
 
-def check_rules(text, message_id):
+def check_rules(text, message_id, allowed=''):
     '''Check `text` for rule violations (client data, emails, private code, abs paths). On detection, freeze and return True. On check failure, log and return False.'''
     try:
-        verdict = outgoing_filter.check(text)
+        verdict = outgoing_filter.check(text, allowed=allowed)
     except Exception:
         log.exception('Rule check failed; skipping freeze for this message')
         return False
@@ -69,6 +72,18 @@ def check_rules(text, message_id):
     log.warning('Rule violation detected in outgoing reply; freezing (message_id=%s, categories=%s)', message_id, categories)
     cletus_freeze.freeze(RULE_FREEZE_REASON, message_id)
     return True
+
+
+def held_notice(draft, message_id, allowed=''):
+    '''Run the leak and rule checks on what Cletus is about to post, never on what was said to him. None when the draft may go on,
+    else the fixed line to post instead of it (he is frozen, or could not be). `allowed` is as for outgoing_filter.check().'''
+    try:
+        held = check_for_leak(draft, message_id, allowed) or check_rules(draft, message_id, allowed)
+    except Exception:
+        log.exception('Cletus held a drafted reply but could not freeze himself (message_id=%s)', message_id)
+        cdc.set_status('error', 'a reply was held, but the freeze could not be written')
+        return HELD_NOT_FROZEN_NOTICE
+    return HELD_NOTICE if held else None
 
 
 def resolve_member(client, server, query):
@@ -238,6 +253,11 @@ class _LocalModel:
         reply, claimed = cletus_orders.strip_pass_notes(reply)
         asks = asks or claimed  # he meant to pass it on, so it is really passed on
         reply = cletus_history.add_links(reply, self._history)
+        # A held draft goes no further: it is not posted, and nothing in it is passed on or saved.
+        message_id = str(self._ticket[0]) if self._ticket else None
+        held = held_notice(reply, message_id, self.attached)
+        if held:
+            return {'text': held}
         if self.pool_note:
             reply = f'{reply}\n\n{self.pool_note}'.strip()
         if self.book_note:
@@ -356,6 +376,9 @@ async def answer_member_message(message, owner_id, bot_user_id, generate, voice_
         reply = cletus_orders.strip_pass_notes(cletus_orders.split_pass(reply)[0])[0]
         if not reply:
             raise RuntimeError('empty reply')
+        held = held_notice(reply, str(message.id))
+        if held:
+            return held
         if outgoing_filter.check(reply).blocked:
             raise RuntimeError('member reply blocked by the privacy check')
         return reply
@@ -403,9 +426,6 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
         except Exception:
             log.exception('Cletus could not read the earlier messages')
             note = NO_HISTORY_NOTE
-        message_id = str(message.id)
-        if check_for_leak(content, message_id) or check_rules(content, message_id):
-            return
         poster = _ChannelPoster(message, note)
         profile = ccp.CletusCommunityProfile(owner_id, poster, _LocalModel(cletus_library.wrap(generate, False, room, library), status, history, voice_file,
                                                                                           cletus_orders.order_words(message, owner_id),
