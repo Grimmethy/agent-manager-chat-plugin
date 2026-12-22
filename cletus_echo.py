@@ -1,21 +1,33 @@
-'''A reply never starts by repeating the message it answers (awake FF-11).
+'''A reply never starts by repeating the message it answers (awake FF-11), and is never an earlier reply posted again.
 
 guard() wraps the model call. A reply that opens with the whole message is cut to what follows; with nothing left the model is
-asked once more, and if it only repeats again a fixed line is posted instead. Lines only the code reads (PASS, VOICE NOTE) are
+asked once more, and if it only repeats again a fixed line is posted instead. A draft that is
+nearly one of Cletus's own earlier posts is treated the same way, unless the message asks for it again. Lines only the code reads (PASS, VOICE NOTE) are
 kept, so a request is still passed on.
 '''
+import difflib
 import logging
 import re
+
+import cletus_history
+import cletus_orders
 
 log = logging.getLogger('cletus_echo')
 
 MIN_ECHO_WORDS = 4  # shorter messages ("hi", "yes please") open ordinary replies too
 AGAIN = 'Your draft only repeated the message back. Do not repeat it: answer it.'
 NOTICE = '(I only repeated your message back instead of answering it, so I did not post that. Please try again.)'
+REPEAT_MIN_CHARS = 80  # "Yes, will do." may rightly be said twice
+REPEAT_RATIO = 0.9  # the same post with a few words added or changed
+POSTED_AGAIN = 'Your draft is one of your earlier replies again. Do not post it. Answer the newest message and say only what is new.'
+REPEAT_NOTICE = '(I only had one of my earlier replies again, not an answer to this message, so I did not post it. Please try again.)'
 
 _MENTION = re.compile(r'<@[!&]?\d+>')
 _CONTROL = re.compile(r'^\W*(?:PASS|VOICE NOTE):', re.I)
 _WRAP = r'[*_"“”\'`]*'
+_ASKS_AGAIN = re.compile(r'\b(?:repeat|resend|(?:say|post|send) (?:that|it) again)\b', re.I)
+# Lines that differ between two posts of the same answer: quotes, links, the lines code reads and the notes code adds.
+_NOT_ITS_WORDS = re.compile(r'>|https?://\S+$|\(.*\)$|\W*(?:PASS|VOICE NOTE):', re.I)
 
 
 def strip_echo(reply, said):
@@ -30,6 +42,23 @@ def strip_echo(reply, said):
     return reply[found.end():].strip() if found else reply
 
 
+def _words(text):
+    text = cletus_orders.strip_pass_notes(text)[0]
+    return ' '.join(' '.join(line for line in text.split('\n') if not _NOT_ITS_WORDS.match(line.strip())).lower().split())
+
+
+def repeats(reply, history, said):
+    '''True when `reply` is nearly one of Cletus\'s own posts in `history` and `said` did not ask for it again.'''
+    draft = _words(reply)
+    if len(draft) < REPEAT_MIN_CHARS or _ASKS_AGAIN.search(said or ''):
+        return False
+    for post in cletus_history.own_posts(history):
+        same = difflib.SequenceMatcher(None, _words(post), draft, autojunk=False)
+        if same.real_quick_ratio() >= REPEAT_RATIO and same.quick_ratio() >= REPEAT_RATIO and same.ratio() >= REPEAT_RATIO:
+            return True
+    return False
+
+
 def _says_something(reply):
     return any(line.strip() and not _CONTROL.match(line.strip()) for line in reply.split('\n'))
 
@@ -39,20 +68,27 @@ def _redraft(prompt, why):
     return f'{head}\n\n({why}){mark}{tail}' if mark else f'{prompt}\n\n({why})'
 
 
-def guard(generate, said):
-    '''`generate` for one message whose words are `said`.'''
+def guard(generate, said, history=''):
+    '''`generate` for one message whose words are `said`, after the earlier messages `history`.'''
     def guarded(prompt, **kwargs):
         ask = prompt
         for _attempt in range(2):
             answer = generate(ask, **kwargs)
             reply = (answer.get('response') or '').strip()
             cut = strip_echo(reply, said)
-            if cut == reply:
+            again = repeats(cut, history, said)
+            if again:
+                log.warning('Cletus drafted an earlier reply again')
+                why, notice = POSTED_AGAIN, REPEAT_NOTICE
+            elif cut == reply:
                 return answer
-            log.warning('Cletus repeated the message back (%s)', 'cut' if _says_something(cut) else 'nothing else said')
-            if _says_something(cut):
-                return dict(answer, response=cut)
-            ask = _redraft(prompt, AGAIN)
-        return dict(answer, response=f'{NOTICE}\n{cut}'.strip())
+            else:
+                log.warning('Cletus repeated the message back (%s)', 'cut' if _says_something(cut) else 'nothing else said')
+                if _says_something(cut):
+                    return dict(answer, response=cut)
+                why, notice = AGAIN, NOTICE
+            ask = _redraft(prompt, why)
+        kept = '\n'.join(line for line in cut.split('\n') if _CONTROL.match(line.strip()))
+        return dict(answer, response=f'{notice}\n{kept}'.strip())
 
     return guarded
