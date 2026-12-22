@@ -5,9 +5,11 @@ and link. They are context for the model, never commands. How far back it goes i
 '''
 
 import logging
+import os
 import re
 
 import cletus_requests
+import cletus_voice
 
 log = logging.getLogger('cletus_history')
 
@@ -66,6 +68,13 @@ def _speaker(author, owner_id, own_id, by_handler=False):
     if own_id is not None and str(author.id) == str(own_id):
         return 'you (Cletus), checked result from your handler' if by_handler else 'you (Cletus)'
     return f"member {getattr(author, 'display_name', author.id)}"
+
+
+def file_gap():
+    '''Tell the owner, at most once a day, that a reply was written without the earlier messages.'''
+    cletus_voice.file_once(os.path.join(cletus_requests.state_dir(), 'history-gap-filed'), 'Cletus cannot read the earlier messages of a channel',
+                           'Cletus answered from the message alone: reading the channel history failed. Check his permission to read '
+                           'message history in that channel; the error is in the chat plugin log.')
 
 
 def _own_id(channel):
