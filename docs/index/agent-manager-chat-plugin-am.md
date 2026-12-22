@@ -7,7 +7,7 @@
 
 ## Areas
 
-- [[doc/index/agent-manager-chat-plugin-am-root|./]] -- 176 files
+- [[doc/index/agent-manager-chat-plugin-am-root|./]] -- 178 files
 - [[doc/index/agent-manager-chat-plugin-am-docs|Docs/]] -- 5 files
 - [[doc/index/agent-manager-chat-plugin-am-cletus-adversarial|cletus_adversarial/]] -- 4 files
 - [[doc/index/agent-manager-chat-plugin-am-deploy|deploy/]] -- 2 files
