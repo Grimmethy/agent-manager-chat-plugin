@@ -1,4 +1,5 @@
 '''Tests for Cletus's Discord replies. Run with: python -m unittest test_cletus_reply'''
+import test_000_sandbox_home  # noqa: F401 -- first: a temporary HOME
 import cletus_voice
 import asyncio
 import types

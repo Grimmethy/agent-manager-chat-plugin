@@ -13,6 +13,7 @@ import unittest
 from datetime import datetime, timezone
 from unittest import mock
 
+import test_000_sandbox_home  # noqa: F401 -- first: a temporary HOME
 import cletus_community_profile as ccp
 from src.digest import build_weekly_digest, write_review_digest, record_decision
 

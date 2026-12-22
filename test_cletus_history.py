@@ -1,4 +1,5 @@
 '''Tests for what Cletus reads of the earlier conversation. Run with: python -m unittest test_cletus_history'''
+import test_000_sandbox_home  # noqa: F401 -- first: a temporary HOME
 import cletus_voice
 import asyncio
 import datetime

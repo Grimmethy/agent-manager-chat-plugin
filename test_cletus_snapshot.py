@@ -7,6 +7,7 @@ import types
 import unittest
 from unittest import mock
 
+import test_000_sandbox_home  # noqa: F401 -- first: a temporary HOME
 import cletus_freeze_gate
 import cletus_reply as cr
 import cletus_requests as rq

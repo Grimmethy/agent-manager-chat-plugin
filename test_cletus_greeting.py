@@ -11,6 +11,7 @@ try:
 except ImportError:  # the checker's environment has no discord package
     discord = None
 
+import test_000_sandbox_home  # noqa: F401 -- first: a temporary HOME
 import cletus_discord_config as cdc
 import cletus_freeze_gate
 import cletus_freeze_test_support

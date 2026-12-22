@@ -3,6 +3,7 @@ import os
 import tempfile
 import unittest
 
+import test_000_sandbox_home  # noqa: F401 -- first: a temporary HOME
 import cletus_profiles as cp
 
 HERE = os.path.dirname(os.path.abspath(__file__))

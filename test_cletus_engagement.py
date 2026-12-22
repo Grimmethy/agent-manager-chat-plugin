@@ -7,6 +7,7 @@ import socket
 import unittest
 from unittest import mock
 
+import test_000_sandbox_home  # noqa: F401 -- first: a temporary HOME
 import cletus_engagement as ce
 
 
