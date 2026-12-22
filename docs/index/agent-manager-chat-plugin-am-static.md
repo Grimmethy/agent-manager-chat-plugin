@@ -30,6 +30,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 
 ## other
 
+- `static/account-strip-view.js` -- JavaScript functions for formatting account usage data and managing a low-balance banner state.
 - `static/attention-view.js` -- It exports keyOf, attentionStep, and shouldChime functions for computing attention state and chime decisions.
 - `static/cletus-status.js` -- A JavaScript module that fetches a Discord status endpoint and displays a fixed dismissible button when the connection is not active.
 - `static/commands-view.js` -- It exports a DOM-free renderer that converts command proposals and executions into escaped HTML cards with confirm and deny buttons.

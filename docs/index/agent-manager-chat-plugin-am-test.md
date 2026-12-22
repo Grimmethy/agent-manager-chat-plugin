@@ -39,6 +39,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 
 ## other
 
+- `test/account-strip-view.test.mjs` -- Node.js tests for the account strip view module covering bar levels, windows, and banner logic.
 - `test/archived-open.test.mjs` -- Tests verify chat.js source code for archive restore button rendering, click handling, and restoreChat method behavior.
 - `test/attention-view.test.mjs` -- It contains Node.js tests for attentionStep and shouldChime functions.
 - `test/commands-view.test.mjs` -- Tests for the commands-view renderer, chat.js integration, and CSS styling.
