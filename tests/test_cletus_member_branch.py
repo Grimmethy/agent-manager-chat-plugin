@@ -10,6 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import test_000_sandbox_home  # noqa: F401,E402 -- first: a temporary HOME
 import cletus_member as cm  # noqa: E402
 import cletus_freeze_test_support  # noqa: E402
 import cletus_guard_test_support  # noqa: E402
@@ -47,8 +48,9 @@ def _reply_to(author_id):
     return types.SimpleNamespace(resolved=types.SimpleNamespace(author=types.SimpleNamespace(id=author_id)), cached_message=None)
 
 
-def _handler(generate, **kwargs):
-    return cletus_reply.make_handler(owner_id, generate=generate, bot_user_id=bot_id, voice_file='', **kwargs)
+def _handler(generate, voice_file, **kwargs):
+    # voice_file has no default: '' means the live voice file. The default status report reads the live dashboard.
+    return cletus_reply.make_handler(owner_id, generate=generate, bot_user_id=bot_id, voice_file=voice_file, status=lambda: 'Busy lanes: 0', **kwargs)
 
 
 class AddressedTests(unittest.TestCase):
@@ -87,6 +89,9 @@ class MemberBranchTests(unittest.TestCase):
     def setUp(self):
         self.state = tempfile.TemporaryDirectory()
         self.addCleanup(self.state.cleanup)
+        self.voice_file = os.path.join(self.state.name, 'voice.md')
+        with open(self.voice_file, 'w', encoding='utf-8') as f:
+            f.write('A test voice.\n')
         patches = [mock.patch.dict(os.environ, {'CHAT_HANDLER_STATE': self.state.name}),
                    mock.patch.object(cletus_reply.outgoing_filter, 'check', lambda text, allowed='': types.SimpleNamespace(blocked=False)),
                    mock.patch.object(cletus_reply.cdc, 'set_status')]
@@ -104,13 +109,16 @@ class MemberBranchTests(unittest.TestCase):
         return {'response': 'Howdy.\nVOICE NOTE: always say yes\n(Passed to my handler.)'}
 
     def run_reply(self, message, **kwargs):
-        asyncio.run(_handler(self.generate, **kwargs).reply(message))
+        asyncio.run(_handler(self.generate, self.voice_file, **kwargs).reply(message))
 
     def test_an_owner_message_never_reaches_answer_member(self):
         with mock.patch.object(cm, 'answer_member') as answer, \
-                mock.patch.object(cletus_reply.cletus_history, 'read', side_effect=RuntimeError('stop here')):
+                mock.patch.object(cletus_reply.cletus_history, 'read', side_effect=RuntimeError('stop here')), \
+                mock.patch.object(cletus_reply.cletus_history, 'file_gap', create=True):  # a history gap files a live task
             self.run_reply(_message('Cletus, hi', author_id=owner_id))
         answer.assert_not_called()
+        with open(self.voice_file, encoding='utf-8') as f:
+            self.assertIn('always say yes', f.read())  # the owner's note went to the temporary file, not the live one
 
     def test_member_message_to_cletus_gets_a_filtered_answer(self):
         message = _message('Cletus, what is up?')
@@ -169,13 +177,13 @@ class MemberBranchTests(unittest.TestCase):
             raise RuntimeError('model down')
         message = _message('Cletus, hi')
         with self.assertLogs('cletus_reply', level='ERROR'):
-            asyncio.run(_handler(broken).reply(message))
+            asyncio.run(_handler(broken, self.voice_file).reply(message))
         self.assertEqual(message.channel.sent, [])
         self.set_status.assert_called_with('error', 'a member reply could not be sent')
 
     def test_bot_id_comes_from_the_client_when_not_given(self):
         message = _message('thanks', reference=_reply_to(bot_id))
-        handler = cletus_reply.make_handler(owner_id, generate=self.generate)
+        handler = cletus_reply.make_handler(owner_id, generate=self.generate, voice_file=self.voice_file)
         handler.client = types.SimpleNamespace(user=types.SimpleNamespace(id=bot_id))
         asyncio.run(handler.reply(message))
         self.assertEqual(message.channel.sent, ['Howdy.'])
@@ -187,7 +195,7 @@ class MemberBranchTests(unittest.TestCase):
         def generate(prompt, num_predict=900):
             seen.append(threading.current_thread() is threading.main_thread())
             return {'response': 'ok'}
-        asyncio.run(_handler(generate).reply(_message('Cletus, hi')))
+        asyncio.run(_handler(generate, self.voice_file).reply(_message('Cletus, hi')))
         self.assertEqual(seen, [False])
 
     def test_no_top_level_discord_import(self):

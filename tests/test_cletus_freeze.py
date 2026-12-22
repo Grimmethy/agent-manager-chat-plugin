@@ -10,6 +10,7 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+import test_000_sandbox_home  # noqa: F401,E402 -- first: a temporary HOME
 import cletus_freeze  # noqa: E402 -- an ImportError here is the failure when the module is absent
 
 OWNER = '7' * 18  # a fake owner ID, built at runtime so no digit literal sits in the code

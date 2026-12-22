@@ -8,6 +8,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import test_000_sandbox_home  # noqa: F401,E402 -- first: a temporary HOME
 import outgoing_filter as of  # noqa: E402
 
 CLIENT = 'Zzyzx Fixture Co'

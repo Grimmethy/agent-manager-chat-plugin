@@ -15,6 +15,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+import test_000_sandbox_home  # noqa: F401,E402 -- first: a temporary HOME
 import profession_select  # noqa: E402
 from routes import cletus  # noqa: E402
 

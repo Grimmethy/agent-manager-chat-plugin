@@ -62,6 +62,9 @@ an error that fails the run, and a whole-suite run loads it; a test that needs t
 `internal_api_client` function with a fake. A test module that exercises the client imports `test_no_live_service` itself, so
 it is guarded when run alone too.
 
+No test may read or write anything under the real home folder. `test_000_sandbox_home.py` gives the test process an empty temporary
+HOME. Every test module that imports Cletus code imports it before any project module, and a test in that file fails when one does not.
+
 ## Session agent (`session_agent.py`)
 
 Standalone, stdlib-only (Python 3.12) helper that runs on the developer's machine, discovers

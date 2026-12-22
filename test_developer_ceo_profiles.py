@@ -12,6 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+import test_000_sandbox_home  # noqa: F401,E402 -- first: a temporary HOME
 import app  # noqa: E402
 import chat_sessions  # noqa: E402
 import cletus_profiles  # noqa: E402

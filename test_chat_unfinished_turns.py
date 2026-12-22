@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 import flask  # noqa: E402
 
+import test_000_sandbox_home  # noqa: F401,E402 -- first: a temporary HOME
 import chat_sessions  # noqa: E402
 import discord_gateway  # noqa: E402
 

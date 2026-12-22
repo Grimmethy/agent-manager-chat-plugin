@@ -7,6 +7,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import test_000_sandbox_home  # noqa: F401,E402 -- first: a temporary HOME
 import outgoing_filter  # noqa: E402
 import cletus_reply  # noqa: E402
 

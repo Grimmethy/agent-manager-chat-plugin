@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 
+import test_000_sandbox_home  # noqa: F401 -- first: a temporary HOME
 import cletus_library as lib
 
 # A stand-in for wikilink: two packages, one page each the other does not have.

@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+import test_000_sandbox_home  # noqa: F401 -- first: a temporary HOME
 import cletus_community_profile as ccp
 import cletus_discord_config as cdc
 import discord_gateway as dg

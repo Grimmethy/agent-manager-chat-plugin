@@ -17,6 +17,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+import test_000_sandbox_home  # noqa: F401,E402 -- first: a temporary HOME
 import cletus_figures  # noqa: E402
 import cletus_gateway as gw  # noqa: E402
 from cletus_figures import unsupplied_figures as cletus_figures_unsupplied  # noqa: E402

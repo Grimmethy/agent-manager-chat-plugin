@@ -9,6 +9,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import test_000_sandbox_home  # noqa: F401,E402 -- first: a temporary HOME
 import cletus_freeze  # noqa: E402
 import cletus_freeze_commands  # noqa: E402
 import cletus_reply  # noqa: E402

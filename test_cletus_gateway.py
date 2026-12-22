@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from flask import Flask  # noqa: E402
 
+import test_000_sandbox_home  # noqa: F401,E402 -- first: a temporary HOME
 import cletus_gateway as gw  # noqa: E402
 from routes import cletus as route  # noqa: E402
 

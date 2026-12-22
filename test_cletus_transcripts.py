@@ -14,6 +14,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from unittest import mock
 
+import test_000_sandbox_home  # noqa: F401 -- first: a temporary HOME
 import cletus_transcripts as ct
 
 
