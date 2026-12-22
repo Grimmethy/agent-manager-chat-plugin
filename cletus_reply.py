@@ -227,7 +227,7 @@ class _LocalModel:
         text = (f"{system}\n\nStatus report, read just now (use it only when the owner asks about the work):\n"
                 f"{report}{earlier}\n\nThe owner now says: {prompt['user']}\n\nCletus:")
         try:
-            answer = await asyncio.to_thread(cletus_echo.guard(self._generate, prompt['user']), text, num_predict=max_tokens)
+            answer = await asyncio.to_thread(cletus_echo.guard(self._generate, prompt['user'], self._history), text, num_predict=max_tokens)
         except Exception:
             log.exception('Cletus model call failed')
             raise
@@ -356,7 +356,7 @@ async def answer_member_message(message, owner_id, bot_user_id, generate, voice_
             known = cletus_pools.load(pools[0], pools[1], pools[2], member=True)[0]
         written = cletus_characters.load(member_text, history, book)[0] if book else ''
         prompt = f'{voice}\n\n{persona}\n\n{ccp.RULES}\n\n{known}\n\n{written}{earlier}\n\n{MEMBER_INSTRUCTION}\n\nMember: {member_text}\n\nCletus:'
-        answer = cletus_echo.guard(generate, member_text)(prompt, num_predict=500)
+        answer = cletus_echo.guard(generate, member_text, history)(prompt, num_predict=500)
         reply = cletus_voice.split_note((answer.get('response') or '').strip())[0]  # a note or a pass line is dropped, never acted on
         reply = cletus_orders.strip_pass_notes(cletus_orders.split_pass(reply)[0])[0]
         if not reply:
