@@ -25,6 +25,10 @@ class _Channel:
     def __init__(self):
         self.sent = []
 
+    async def history(self, limit=None, before=None):
+        for earlier in ():
+            yield earlier
+
     async def send(self, text, **kwargs):
         self.sent.append(text)
         return types.SimpleNamespace(id=7)

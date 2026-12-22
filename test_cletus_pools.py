@@ -157,7 +157,8 @@ class MemberHistoryTests(Base):
     def test_a_member_is_still_answered_when_the_history_cannot_be_read(self):
         prompt, said = self.ask(Talk(fail=True), author='5', content='cletus, hi')
         self.assertNotIn('CHAT HISTORY', prompt)
-        self.assertEqual(said, 'Baa.')
+        self.assertEqual(said, 'Baa.\n\n' + cr.NO_HISTORY_NOTE)
+        self.assertEqual([a[1] for a in self.filed], ['Cletus cannot read the earlier messages of a channel'])
 
 
 class LibraryWiringTests(Base):

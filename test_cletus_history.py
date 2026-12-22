@@ -118,8 +118,9 @@ class HistoryTests(unittest.TestCase):
 
     def test_when_history_cannot_be_read_the_reply_says_so(self):
         channel = Channel(broken=True)
-        with self.assertLogs('cletus_reply', level='ERROR'):
+        with self.assertLogs('cletus_reply', level='ERROR'), mock.patch.object(ch, 'file_gap') as told:
             prompt = self.run_reply(channel)
+        told.assert_called_once_with()
         self.assertNotIn(ch.HEADING, prompt)
         self.assertEqual(channel.sent, ['You said you have five.\n\n' + cr.NO_HISTORY_NOTE])
 

@@ -13,6 +13,7 @@ import re
 import cletus_characters
 import cletus_community_profile as ccp
 import cletus_discord_config as cdc
+import cletus_echo
 import cletus_freeze
 import cletus_freeze_commands
 import cletus_freeze_gate
@@ -226,7 +227,7 @@ class _LocalModel:
         text = (f"{system}\n\nStatus report, read just now (use it only when the owner asks about the work):\n"
                 f"{report}{earlier}\n\nThe owner now says: {prompt['user']}\n\nCletus:")
         try:
-            answer = await asyncio.to_thread(self._generate, text, num_predict=max_tokens)
+            answer = await asyncio.to_thread(cletus_echo.guard(self._generate, prompt['user']), text, num_predict=max_tokens)
         except Exception:
             log.exception('Cletus model call failed')
             raise
@@ -338,11 +339,13 @@ async def answer_member_message(message, owner_id, bot_user_id, generate, voice_
         return True
 
     # The channel's earlier messages, which the member can scroll up and read, so he can follow a conversation.
-    history = ''
+    history, note = '', ''
     try:
         history = await cletus_history.read(message, owner_id, history_chars or ollama_client.pinned_num_ctx())
     except Exception:
         log.exception('Cletus could not read the earlier messages for a member')
+        note = NO_HISTORY_NOTE
+        await asyncio.to_thread(cletus_history.file_gap)
     earlier = f'\n\n{cletus_history.HEADING}\n\n{cletus_orders.strip_pass_notes(history)[0]}\n\n{MEMBER_HISTORY_END}' if history else ''
 
     def member_generate(member_text):
@@ -353,7 +356,7 @@ async def answer_member_message(message, owner_id, bot_user_id, generate, voice_
             known = cletus_pools.load(pools[0], pools[1], pools[2], member=True)[0]
         written = cletus_characters.load(member_text, history, book)[0] if book else ''
         prompt = f'{voice}\n\n{persona}\n\n{ccp.RULES}\n\n{known}\n\n{written}{earlier}\n\n{MEMBER_INSTRUCTION}\n\nMember: {member_text}\n\nCletus:'
-        answer = generate(prompt, num_predict=500)
+        answer = cletus_echo.guard(generate, member_text)(prompt, num_predict=500)
         reply = cletus_voice.split_note((answer.get('response') or '').strip())[0]  # a note or a pass line is dropped, never acted on
         reply = cletus_orders.strip_pass_notes(cletus_orders.split_pass(reply)[0])[0]
         if not reply:
@@ -371,7 +374,7 @@ async def answer_member_message(message, owner_id, bot_user_id, generate, voice_
     if reply is None:
         cdc.set_status('error', 'a member reply could not be sent')
         return True
-    await _ChannelPoster(message).release_reply({'text': reply})
+    await _ChannelPoster(message, note).release_reply({'text': reply})
     return True
 
 
@@ -409,6 +412,7 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
         except Exception:
             log.exception('Cletus could not read the earlier messages')
             note = NO_HISTORY_NOTE
+            await asyncio.to_thread(cletus_history.file_gap)
         message_id = str(message.id)
         if check_for_leak(content, message_id) or check_rules(content, message_id):
             return
