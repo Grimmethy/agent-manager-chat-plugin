@@ -28,4 +28,5 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 ## other
 
 - `tests/chat-premium-css.test.js` -- A Node test file that reads static/chat.css and asserts four premium CSS selectors exist with correct amber color and no nowrap or fixed widths.
+- `tests/handback.test.js` -- A Node.js test file verifying the validateReason, buildHandback, and summarizeHandbacks functions from static/handback.js.
 <!-- wiki-index:end -->

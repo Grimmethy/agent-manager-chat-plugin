@@ -36,6 +36,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `static/commands-view.js` -- It exports a DOM-free renderer that converts command proposals and executions into escaped HTML cards with confirm and deny buttons.
 - `static/dockview-grid.js` -- Defines window.DockviewGrid, a dockview-core adapter with addPane, onClose, and dispose methods.
 - `static/edits-view.js` -- It defines functions for parsing edits API responses, building a UI band, and toggling edits state.
+- `static/handback.js` -- A JavaScript module exporting validateReason, buildHandback, summarizeHandbacks, and a constant for unsaved handback delay.
 - `static/multi-chat.js` -- The file defines pure layout state helpers and a browser adapter for managing multiple chat panes.
 - `static/pane-state.js` -- Pure functions computing a chat pane's colour, state word, classes, marker, and note from a session and list.
 - `static/premium-view.js` -- It defines functions for premium toggle view logic, color constants, and HTTP response handling.

@@ -43,6 +43,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `cletus_gateway.py` -- The file defines a gateway module with signature verification, payload validation, a queue, a limiter, and a streaming function.
 - `cletus_greeting.py` -- It defines a Greeter class that sends a templated welcome message to new Discord members through a guarded send path.
 - `cletus_guard_test_support.py` -- It provides test helpers that replace the production denylist and fingerprint index with temporary files during tests.
+- `cletus_handoff_claim.py` -- Defines regex patterns and functions to detect handoff orders, claims, and load local model facts.
 - `cletus_history.py` -- The file defines functions to read Discord chat history, add message links to replies, and identify the bot's own posts.
 - `cletus_library.py` -- The file defines a Python library wrapper that indexes wikilink pages and opens requested pages for a model.
 - `cletus_member.py` -- A Python function that answers a member message using injected dependencies, with silent failure handling and task filing.
@@ -52,7 +53,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `cletus_pools.py` -- The file defines constants and functions to read markdown or text files from context pool folders.
 - `cletus_profiles.py` -- The file defines profile constants, a restricted profiles dictionary, and a ProfileError class with a name-checking function.
 - `cletus_prompt.py` -- The file defines constants, rules, and functions for building a system prompt with a data fence and hard rules.
-- `cletus_reply.py` -- The file defines a Discord bot reply handler with leak detection, rule checking, member resolution, and ping functionality.
+- `cletus_reply.py` -- The file defines a Discord bot reply handler with leak detection, rule checking, member resolution, and message handling functions.
 - `cletus_requests.py` -- Manages a JSONL request queue for a handler, using inotify to wake it when new requests arrive.
 - `cletus_role_button.py` -- It defines classes for an opt-in Discord role button that toggles membership and records engagement events.
 - `cletus_snapshot.py` -- The file defines a !handoff command handler that saves Discord discussions to context files.
@@ -130,6 +131,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `test_cletus_engagement.py` -- The file contains Python unit tests for an engagement tracker and brain dump intake system with a fake Discord client.
 - `test_cletus_gateway.py` -- It contains Python unittest tests for a Cletus gateway module covering signatures, payloads, queueing, and routing.
 - `test_cletus_greeting.py` -- The file contains Python unit tests for a greeting feature using fake Discord objects and mocks.
+- `test_cletus_handler_handoff.py` -- Tests that handoff orders are filed, claims without orders are redrafted, and model facts reach the prompt.
 - `test_cletus_history.py` -- Tests for reading conversation history and adding message links to replies.
 - `test_cletus_library.py` -- Tests for the library module that handles wikilink page reading and list filtering.
 - `test_cletus_member_messages.py` -- Tests for the member reply module covering privacy checks, task filing, and error handling.
@@ -154,6 +156,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `test_handoff.py` -- It contains unittest test cases for handoff.py functions including window_tokens, estimate_tokens, transcript_tokens, needs_summary, and build_handoff.
 - `test_handoff_titles.py` -- Tests for handoff_titles.resolve_handoff covering access control, invalid slugs, resolver errors, and deduplication.
 - `test_internal_api_client.py` -- It contains Python unittest test cases for an internal API client module.
+- `test_item_chats.py` -- A Python unittest file testing item_chats and chat_sessions functions with mocked busy sessions.
 - `test_limit_errors.py` -- Tests classify error text as usage or rate limits and record samples as JSONL with 0600 permissions.
 - `test_mini_card.py` -- A Python unittest file verifying static mini card files, their imports, palette usage, dimensions, and absence of timers.
 - `test_no_live_service.py` -- A Python module that patches socket methods to raise LiveServiceReached when connecting to port 7420.
@@ -200,6 +203,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `discord_gateway.py` -- A Discord gateway module with a CletusGateway class, event handling, client building, and background startup.
 - `empty_turn_notice.py` -- The function determines an empty turn reason and builds a detail message from the done reason, tool count, and token usage.
 - `internal_api_client.py` -- It defines an HTTP client for an internal Chat API with functions for roots, commands, preemption, reservation, and streaming.
+- `item_chats.py` -- Defines functions to create, find, and archive developer chats linked to Feature Forge entries via session files.
 - `limit_errors.py` -- It defines a classify function and a record_sample function for limit errors.
 - `local_tool_client.py` -- A Python module providing a streaming compatibility shim over an internal API client function.
 - `model_stats_client.py` -- It defines Python functions that invoke a Node.js script to record model statistics and query a database.
