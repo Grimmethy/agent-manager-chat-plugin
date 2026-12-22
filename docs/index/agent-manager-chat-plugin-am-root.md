@@ -42,18 +42,19 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `cletus_gateway.py` -- The file defines a gateway module with signature verification, payload validation, a queue, a limiter, and a streaming function.
 - `cletus_greeting.py` -- It defines a Greeter class that sends a templated welcome message to new Discord members through a guarded send path.
 - `cletus_guard_test_support.py` -- It provides test helpers that replace the production denylist and fingerprint index with temporary files during tests.
-- `cletus_history.py` -- It defines functions to read Discord chat history and add message links to quoted replies.
+- `cletus_history.py` -- Formats previous Discord messages into a history block for Cletus, adding links to quoted text.
 - `cletus_library.py` -- It defines a Python library wrapper that indexes wikilink pages and opens requested ones for a chat model.
 - `cletus_member.py` -- A Python function that answers a member message using injected dependencies, with silent failure handling and task filing.
 - `cletus_model.py` -- The file defines a streaming gateway with sources and ID filters, price-basis rewrites, and a truncated function.
-- `cletus_orders.py` -- The file defines Discord bot helper functions for owner identification and message processing.
+- `cletus_orders.py` -- Identifies owner orders in Discord messages, strips pass markers, and extracts the requested action.
 - `cletus_persona.py` -- It defines a load function that reads a conversational profile and appends Discord-specific instructions.
 - `cletus_pools.py` -- The file defines constants and functions to read markdown or text files from context pool folders.
 - `cletus_profiles.py` -- The file defines profile constants, a restricted profiles dictionary, and a ProfileError class with a name-checking function.
 - `cletus_prompt.py` -- The file defines constants, rules, and functions for building a system prompt with a data fence and hard rules.
-- `cletus_reply.py` -- The file defines a Discord bot reply handler with leak detection, rule checking, member resolution, and a ping command.
-- `cletus_requests.py` -- It defines functions to manage a JSONL request queue with inotify-based blocking waits.
+- `cletus_reply.py` -- The file defines Discord reply handling functions including leak checks, rule checks, member resolution, and a ping command parser.
+- `cletus_requests.py` -- Manages a JSONL request queue for a handler, using inotify to wake it when new requests arrive.
 - `cletus_role_button.py` -- It defines classes for an opt-in Discord role button that toggles membership and records engagement events.
+- `cletus_snapshot.py` -- The file defines a !handoff command handler that saves Discord discussions to context files.
 - `cletus_status.py` -- It defines functions that query APIs and files to produce a plain text status report.
 - `cletus_transcripts.py` -- It defines functions to append, read, and clear JSONL transcript files for conversation threads.
 - `cletus_voice.py` -- It defines functions to load, edit, and file voice notes for a Discord bot named Cletus.
@@ -136,6 +137,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `test_cletus_reply.py` -- Unit tests for Cletus's Discord reply module covering message handling, filtering, and error scenarios.
 - `test_cletus_requests.py` -- The file contains Python unit tests for the cletus_requests module, covering request handling, list management, and history reading.
 - `test_cletus_role_button.py` -- The file contains Python unit tests for an opt-in role button module using a stubbed Discord client.
+- `test_cletus_snapshot.py` -- A Python test file defining test cases for a snapshot module using unittest.
 - `test_cletus_status.py` -- A Python unittest file testing the cletus_status module's busy lanes, lane free, waiting on owner, merged today, and report functions.
 - `test_cletus_transcripts.py` -- A Python test file with unittest cases validating transcript append, read, clear, and validation functions.
 - `test_cletus_voice.py` -- A Python unittest file testing the cletus_voice module's voice file handling and gap filing logic.
