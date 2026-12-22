@@ -10,18 +10,18 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `tests/test_chat_sessions_profession.py` -- It tests that list_sessions returns a profession field set to developer for one chat and None for another.
 - `tests/test_chat_sessions_recovered_reply.py` -- Tests verify recovered_reply handling for chat sessions with footer-only or empty final responses.
 - `tests/test_chat_stop_end.py` -- A Python unittest file testing server-side chat end and stop behavior.
-- `tests/test_cletus_freeze.py` -- Tests for cletus_freeze covering the freeze state file, owner-only release, and freeze persistence across restarts.
-- `tests/test_cletus_freeze_commands.py` -- It contains Python unit tests for freeze and release commands using mocks without Discord or a model.
-- `tests/test_cletus_gateway_freeze_gate.py` -- A Python test file containing unit tests for the cletus_freeze_gate module using mocks and fake classes.
-- `tests/test_cletus_member_branch.py` -- It contains Python unittest test cases for the member branch of cletus_reply.make_handler.
-- `tests/test_cletus_ping_one_member.py` -- A Python unit test file with fake Discord objects testing the owner's ping command for one member.
-- `tests/test_cletus_profile_resolver.py` -- A Python test file containing unittest cases for profile resolution, save validation, and folder guard logic.
-- `tests/test_cletus_reply_auto_freeze.py` -- Tests verify that auto-freeze triggers on secrets or rule violations and skips sending.
-- `tests/test_cletus_reply_ping.py` -- Tests for cletus_reply.handle_ping_one_member using mocked discord and outgoing_filter modules.
+- `tests/test_cletus_freeze.py` -- Tests for the freeze state module handling freeze release, persistence, and alert callbacks.
+- `tests/test_cletus_freeze_commands.py` -- Tests for freeze and release commands using fakes, verifying state changes and confirmation messages.
+- `tests/test_cletus_gateway_freeze_gate.py` -- It contains Python unit tests for a freeze gate module using mocks and async helpers.
+- `tests/test_cletus_member_branch.py` -- Tests for cletus_reply.make_handler's member branch, verifying addressing logic and reply behavior.
+- `tests/test_cletus_ping_one_member.py` -- A Python test file with fake Discord objects and mock patches for testing a ping command.
+- `tests/test_cletus_profile_resolver.py` -- Tests for profile resolution, save validation, and folder access control in routes/cletus.py.
+- `tests/test_cletus_reply_auto_freeze.py` -- It contains Python unit tests for auto-freeze behavior in the cletus reply module.
+- `tests/test_cletus_reply_ping.py` -- Tests for the reply ping handler that pings members or asks the owner based on resolution results.
 - `tests/test_node_client_util.py` -- Unit tests for node_client_util.run_node_with_tempfile covering argument construction, JSON payload writing, timeout propagation, and temp file cleanup.
-- `tests/test_outgoing_filter.py` -- Tests for blocking private code, secrets, and emails, rewriting blocked replies, and logging each block by hash.
-- `tests/test_outgoing_guard_routing.py` -- A Python unittest module testing routing of Discord sends through an outgoing filter guard function.
-- `tests/test_outgoing_private_topics.py` -- Tests for outgoing_filter guard_and_send, check, and private_topic_hit functions using unittest and mocks.
+- `tests/test_outgoing_filter.py` -- Tests for the outgoing filter that blocks private code, secrets, and logs blocks by hash.
+- `tests/test_outgoing_guard_routing.py` -- It defines a test class verifying that Discord sends in cletus_reply route through outgoing_filter.guard_and_send_async.
+- `tests/test_outgoing_private_topics.py` -- Tests for the outgoing filter choke point handling private topics, absolute paths, and send failures.
 - `tests/test_security_profile.py` -- It contains a Python unittest class verifying a TOML file has nine specific keys, values, no absolute paths, and no model names.
 - `tests/test_wikilink_resolver.py` -- The file contains Python unit tests for a wikilink resolver using a fake command and temporary files.
 
