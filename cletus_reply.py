@@ -17,6 +17,7 @@ import cletus_echo
 import cletus_freeze
 import cletus_freeze_commands
 import cletus_freeze_gate
+import cletus_handoff_claim
 import cletus_history
 import cletus_library
 import cletus_member
@@ -241,20 +242,33 @@ class _LocalModel:
         self.attached = f'{report}\n{self._history}{book}'
         text = (f"{system}\n\nStatus report, read just now (use it only when the owner asks about the work):\n"
                 f"{report}{earlier}\n\nThe owner now says: {prompt['user']}\n\nCletus:")
-        try:
-            answer = await asyncio.to_thread(cletus_echo.guard(self._generate, prompt['user'], self._history), text, num_predict=max_tokens)
-        except Exception:
-            log.exception('Cletus model call failed')
-            raise
-        reply = (answer.get('response') or '').strip()
-        if not reply:
-            log.error('Cletus model call returned no text')
-            raise RuntimeError('empty reply')
-        reply, note = cletus_voice.split_note(reply)
-        sentence = cletus_orders.pass_sentence(reply)
-        reply, asks = cletus_orders.split_pass(reply)
-        reply, claimed = cletus_orders.strip_pass_notes(reply)
-        asks = asks or claimed  # he meant to pass it on, so it is really passed on
+        facts = await asyncio.to_thread(cletus_handoff_claim.facts_note, prompt['user'])
+        if facts:
+            text = text.replace('\n\nThe owner now says: ', f'\n\n{facts}\n\nThe owner now says: ', 1)
+        handoff = cletus_handoff_claim.is_handoff_order(self._order)  # an order to send it to the handler is always filed
+        nudge = ''
+        for _attempt in range(2):
+            try:
+                answer = await asyncio.to_thread(cletus_echo.guard(self._generate, prompt['user'], self._history), text + nudge, num_predict=max_tokens)
+            except Exception:
+                log.exception('Cletus model call failed')
+                raise
+            reply = (answer.get('response') or '').strip()
+            if not reply:
+                log.error('Cletus model call returned no text')
+                raise RuntimeError('empty reply')
+            reply, note = cletus_voice.split_note(reply)
+            sentence = cletus_orders.pass_sentence(reply)
+            reply, asks = cletus_orders.split_pass(reply)
+            reply, claimed = cletus_orders.strip_pass_notes(reply)
+            asks = asks or claimed  # he meant to pass it on, so it is really passed on
+            if asks or handoff or not cletus_handoff_claim.claims_handoff(reply):
+                break
+            log.warning('Cletus claimed a handoff with no request; redrafting')
+            nudge = f'\n\n{cletus_handoff_claim.NUDGE}\n\nCletus:'
+        else:
+            log.error('Cletus claimed a handoff with no request twice; nothing sent')
+            raise RuntimeError('reply claimed a handoff but no request was filed')
         reply = cletus_history.add_links(reply, self._history)
         # A held draft goes no further: it is not posted, and nothing in it is passed on or saved.
         message_id = str(self._message.id) if self._message else None
@@ -266,8 +280,11 @@ class _LocalModel:
         if self.book_note:
             reply = f'{reply}\n\n{self.book_note}'.strip()
         # The list holds the owner's own words, never the model's or anything quoted.
-        if asks and self._order and self._message:
-            reply = f'{reply}\n\n{await self._pass_on(sentence)}'.strip()
+        if (asks or handoff) and self._order and self._message:
+            result = await self._pass_on(sentence or self._order[:300])
+            reply = f'{reply}\n\n{result}'.strip()
+            if handoff and result != cletus_orders.NOT_PASSED:
+                reply = f'{reply}\n(Request {self._message.id} is on my handler list.)'
         # A note changes his voice file, so it takes the owner's own words, not only quoted or forwarded ones.
         if note and self._order:
             try:
