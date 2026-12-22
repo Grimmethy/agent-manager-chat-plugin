@@ -4,6 +4,8 @@ One file, requests.jsonl, one JSON line per request, in the handler's state fold
 ~/.local/state/chat-handler). Cletus adds to it; the handler (a terminal today, a worker lane later) waits on it with
 `python cletus_requests.py wait`, which is woken by the file changing, never by a timer. A request is open until the
 handler's log.jsonl records an outcome for its message id.
+A request also says where it was said and points at its context file, context/<message id>.md (see cletus_snapshot, which also
+holds the owner's "!handoff" command).
 
   python cletus_requests.py open    the requests not yet dealt with, one JSON line each
   python cletus_requests.py wait    the same, blocking until there is at least one
@@ -70,8 +72,9 @@ def handler_posts():
     return {str(e['posted']) for e in _lines('log.jsonl') if e.get('posted')}
 
 
-def add(message_id, asker_id, channel_id, words, asker='owner', now=None):
+def add(message_id, asker_id, channel_id, words, asker='owner', now=None, extra=None):
     '''Put one request on the list; a message already there is not added again. Returns True when it was added.
+    `extra` adds fields (where it was said, the context file; see cletus_snapshot) and never replaces a basic one.
     Raises OSError when the list cannot be read or written.'''
     path = os.path.join(state_dir(), 'requests.jsonl')
     with open(path, 'a', encoding='utf-8') as f:
@@ -79,8 +82,8 @@ def add(message_id, asker_id, channel_id, words, asker='owner', now=None):
         if any(str(r.get('id')) == str(message_id) for r in all_requests()):
             return False
         at = (now or datetime.datetime.now(datetime.timezone.utc)).isoformat(timespec='seconds')
-        f.write(json.dumps({'id': str(message_id), 'asker': asker, 'asker_id': str(asker_id),
-                            'channel_id': str(channel_id), 'words': words, 'at': at}, ensure_ascii=False) + '\n')
+        row = {'id': str(message_id), 'asker': asker, 'asker_id': str(asker_id), 'channel_id': str(channel_id), 'words': words, 'at': at}
+        f.write(json.dumps({**(extra or {}), **row}, ensure_ascii=False) + '\n')
     return True
 
 

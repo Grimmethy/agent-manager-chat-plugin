@@ -23,6 +23,7 @@ import cletus_orders
 import cletus_persona
 import cletus_pools
 import cletus_requests
+import cletus_snapshot
 import cletus_status
 import cletus_voice
 import ollama_client
@@ -146,7 +147,7 @@ async def handle_ping_command(message, owner_id, client=None):
         refused = await handle_ping_one_member(client, message.channel, message.author, member, text) is not None
     if refused:
         try:
-            cletus_requests.add(message.id, message.author.id, message.channel.id, message.content)
+            cletus_snapshot.file_request(message, message.content, files=await cletus_snapshot.attachments(message))
         except OSError:
             log.exception('Cletus could not file a refused ping on his handler list')
     return True
@@ -155,13 +156,13 @@ async def handle_ping_command(message, owner_id, client=None):
 class _LocalModel:
     '''The model_client the Community profile expects. Local only: its second-chance cloud model is refused.'''
 
-    def __init__(self, generate, status, history='', voice_file='', order='', ticket=None, pools=None, book=None, persona=''):
+    def __init__(self, generate, status, history='', voice_file='', order='', message=None, pools=None, book=None, persona=''):
         self._persona = persona
         self._book = book  # the character book settings, or None without one
         self.book_note = ''
         self._pools = pools  # (channel id, pools folder, {channel id: pool}), or None with no pools
         self.pool_note = ''
-        self._ticket = ticket  # (message id, author id, channel id), to put a request on the handler's list
+        self._message = message  # the Discord message being answered, to put a request on the handler's list
         self._voice_file = voice_file
         self._order = order  # the owner's own words in this message; '' when there is no order
         self._generate = generate
@@ -176,10 +177,10 @@ class _LocalModel:
     #         except Exception: return "I couldn't generate a reply right now. Try again later."
     # so a failed or empty model call is said in the channel.
 
-    def _pass_on(self):
+    async def _pass_on(self, sentence):
         try:
-            message_id, author_id, channel_id = self._ticket
-            cletus_requests.add(message_id, author_id, channel_id, self._order)
+            files = await cletus_snapshot.attachments(self._message)
+            await asyncio.to_thread(cletus_snapshot.file_request, self._message, self._order, self._history, files, pass_sentence=sentence)
             return cletus_orders.PASSED if cletus_requests.handler_waiting() else cletus_orders.QUEUED
         except OSError:
             log.exception('Cletus could not pass a request to his handler')
@@ -234,6 +235,7 @@ class _LocalModel:
             log.error('Cletus model call returned no text')
             raise RuntimeError('empty reply')
         reply, note = cletus_voice.split_note(reply)
+        sentence = cletus_orders.pass_sentence(reply)
         reply, asks = cletus_orders.split_pass(reply)
         reply, claimed = cletus_orders.strip_pass_notes(reply)
         asks = asks or claimed  # he meant to pass it on, so it is really passed on
@@ -243,8 +245,8 @@ class _LocalModel:
         if self.book_note:
             reply = f'{reply}\n\n{self.book_note}'.strip()
         # The list holds the owner's own words, never the model's or anything quoted.
-        if asks and self._order and self._ticket:
-            reply = f'{reply}\n\n{await asyncio.to_thread(self._pass_on)}'.strip()
+        if asks and self._order and self._message:
+            reply = f'{reply}\n\n{await self._pass_on(sentence)}'.strip()
         # A note changes his voice file, so it takes the owner's own words, not only quoted or forwarded ones.
         if note and self._order:
             try:
@@ -360,8 +362,10 @@ async def answer_member_message(message, owner_id, bot_user_id, generate, voice_
             raise RuntimeError('member reply blocked by the privacy check')
         return reply
 
+    files = await cletus_snapshot.attachments(message)
+
     def file_task(description='', due_date=None):
-        cletus_requests.add(message.id, message.author.id, message.channel.id, text, asker='member')
+        cletus_snapshot.file_request(message, text, history, files, asker='member')
 
     reply = await asyncio.to_thread(cletus_member.answer_member, text, member_generate, privacy_ok, file_task)
     if reply is None:
@@ -381,6 +385,8 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
         if await cletus_freeze_commands.handle(message, owner_id, _answer):
             return
         if await handle_ping_command(message, owner_id, getattr(on_event, 'client', None)):
+            return
+        if await cletus_snapshot.handle(message, owner_id, _answer, lambda text, mid: check_for_leak(text, mid) or check_rules(text, mid)):
             return
         persona = cletus_persona.load()
         if persona is None:
@@ -409,7 +415,7 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
         poster = _ChannelPoster(message, note)
         profile = ccp.CletusCommunityProfile(owner_id, poster, _LocalModel(cletus_library.wrap(generate, False, room, library), status, history, voice_file,
                                                                                           cletus_orders.order_words(message, owner_id),
-                                                                                          (message.id, message.author.id, channel.id),
+                                                                                          message,
                                                                                           # a thread reads its channel's pool
                                                                                           (getattr(channel, 'parent_id', None) or channel.id, pools_dir, channel_pools) if use_pools else None,
                                                                                           book, persona))
