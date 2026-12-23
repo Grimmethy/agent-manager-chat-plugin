@@ -106,5 +106,100 @@ class GapTests(unittest.TestCase):
             self.assertEqual(posted[0]['repo'], 'agent-manager-chat-plugin-am')
 
 
+# Mutant -> killing test. The mutant list was not in the task record, so this list is reconstructed from the plan.
+# load: empty file kept as text          -> test_an_empty_file_counts_as_missing
+# load: undecodable file kept as text    -> test_an_undecodable_file_counts_as_missing
+# load: text not stripped / not returned -> test_a_file_with_text_is_loaded_and_stripped
+# split_note: first note not chosen     -> test_the_first_of_several_notes_is_returned_and_all_are_removed
+# split_note: marker line kept in reply -> test_the_first_of_several_notes_is_returned_and_all_are_removed
+# split_note: blank note returned       -> test_a_blank_note_is_not_returned
+# split_note: marker case-sensitive     -> test_the_marker_is_matched_in_any_case
+# add_note: note before default voice   -> test_a_missing_file_gets_the_built_in_voice_before_the_note
+# add_note: existing text overwritten   -> test_an_existing_file_keeps_its_text_and_gets_one_line_added
+# file_once: same day filed twice       -> test_a_second_call_the_same_day_files_nothing
+# file_once: next day not filed         -> test_the_next_day_files_again
+# file_gap: marker not beside the file  -> test_the_gap_marker_sits_beside_the_voice_file
+
+
+class VoiceFileTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = tmp.name
+        self.path = os.path.join(self.dir, 'voice.md')
+
+    def test_an_empty_file_counts_as_missing(self):
+        with open(self.path, 'w', encoding='utf-8') as f:
+            f.write('   \n')
+        self.assertEqual(cv.load(self.path), (cv.DEFAULT_VOICE, True))
+
+    def test_an_undecodable_file_counts_as_missing(self):
+        with open(self.path, 'wb') as f:
+            f.write(b'\xff\xfe\xfa bad')
+        self.assertEqual(cv.load(self.path), (cv.DEFAULT_VOICE, True))
+
+    def test_a_file_with_text_is_loaded_and_stripped(self):
+        with open(self.path, 'w', encoding='utf-8') as f:
+            f.write('  Be warm.\n')
+        self.assertEqual(cv.load(self.path), ('Be warm.', False))
+
+    def test_the_first_of_several_notes_is_returned_and_all_are_removed(self):
+        reply, note = cv.split_note('Ok.\nVOICE NOTE: first\nMore.\nVOICE NOTE: second')
+        self.assertEqual(note, 'first')
+        self.assertEqual(reply, 'Ok.\nMore.')
+        self.assertNotIn('VOICE NOTE', reply)
+
+    def test_a_blank_note_is_not_returned(self):
+        reply, note = cv.split_note('Ok.\nVOICE NOTE:   \nVOICE NOTE: real one')
+        self.assertEqual((reply, note), ('Ok.', 'real one'))
+
+    def test_the_marker_is_matched_in_any_case(self):
+        self.assertEqual(cv.split_note('voice note: be kind'), ('', 'be kind'))
+
+    def test_a_missing_file_gets_the_built_in_voice_before_the_note(self):
+        cv.add_note(self.path, 'Keep it short.', today=DAY)
+        with open(self.path, encoding='utf-8') as f:
+            self.assertEqual(f.read(), cv.DEFAULT_VOICE + '\n\n- 2026-12-14: Keep it short.')
+
+    def test_an_existing_file_keeps_its_text_and_gets_one_line_added(self):
+        with open(self.path, 'w', encoding='utf-8') as f:
+            f.write('Be warm.')
+        cv.add_note(self.path, 'Keep it short.', today=DAY)
+        with open(self.path, encoding='utf-8') as f:
+            self.assertEqual(f.read(), 'Be warm.\n- 2026-12-14: Keep it short.')
+
+
+class GapFilingTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = tmp.name
+        self.marker = os.path.join(self.dir, 'voice.md.gap-filed')
+
+    def test_a_second_call_the_same_day_files_nothing(self):
+        posted = []
+        cv.file_once(self.marker, 'Title', 'text', posted.append, DAY)
+        cv.file_once(self.marker, 'Title', 'text', posted.append, DAY)
+        self.assertEqual(len(posted), 1)
+        self.assertEqual((posted[0]['title'], posted[0]['text']), ('Title', '2026-12-14: text'))
+        with open(self.marker, encoding='utf-8') as f:
+            self.assertEqual(f.read(), '2026-12-14')
+
+    def test_the_next_day_files_again(self):
+        posted = []
+        cv.file_once(self.marker, 'Title', 'text', posted.append, DAY)
+        cv.file_once(self.marker, 'Title', 'text', posted.append, DAY + datetime.timedelta(days=1))
+        self.assertEqual(len(posted), 2)
+        self.assertEqual(posted[1]['text'], '2026-12-15: text')
+
+    def test_the_gap_marker_sits_beside_the_voice_file(self):
+        posted = []
+        path = os.path.join(self.dir, 'voice.md')
+        cv.file_gap(path, posted.append, DAY)
+        with open(path + '.gap-filed', encoding='utf-8') as f:
+            self.assertEqual(f.read(), '2026-12-14')
+        self.assertIn(path, posted[0]['text'])
+
+
 if __name__ == '__main__':
     unittest.main()
