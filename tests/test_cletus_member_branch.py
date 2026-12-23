@@ -1,6 +1,7 @@
 '''Tests for the member branch of cletus_reply.make_handler. Run from the repo root: python -m unittest tests.test_cletus_member_branch
 Nothing here reaches Discord, a model or the real handler list.'''
 import asyncio
+import datetime
 import os
 import sys
 import tempfile
@@ -204,6 +205,55 @@ class MemberBranchTests(unittest.TestCase):
             top = ast.parse(f.read()).body
         imported = [a.name for n in top if isinstance(n, ast.Import) for a in n.names] + [n.module for n in top if isinstance(n, ast.ImportFrom)]
         self.assertNotIn('discord', imported)
+
+
+class AnswerMemberTests(unittest.TestCase):
+    '''answer_member on its own: the privacy check, generation and task filing each fail silently.'''
+
+    def test_private_content_returns_none_and_nothing_runs_after_the_check(self):
+        generate, file_task = mock.Mock(return_value='x'), mock.Mock()
+        with self.assertLogs('cletus_reply', level='ERROR'):
+            self.assertIsNone(cm.answer_member('my bank pin', generate, lambda text: False, file_task))
+        generate.assert_not_called()
+        file_task.assert_not_called()
+
+    def test_a_failing_privacy_check_returns_none(self):
+        def broken(text):
+            raise RuntimeError('check down')
+        generate, file_task = mock.Mock(return_value='x'), mock.Mock()
+        with self.assertLogs('cletus_reply', level='ERROR'):
+            self.assertIsNone(cm.answer_member('hi', generate, broken, file_task))
+        generate.assert_not_called()
+        file_task.assert_not_called()
+
+    def test_the_privacy_check_sees_the_members_message(self):
+        seen = []
+
+        def check(text):
+            seen.append(text)
+            return True
+        cm.answer_member('hello there', lambda text: 'Hi.', check, mock.Mock())
+        self.assertEqual(seen, ['hello there'])
+
+    def test_a_failing_generation_returns_none_and_files_nothing(self):
+        def broken(text):
+            raise RuntimeError('model down')
+        file_task = mock.Mock()
+        with self.assertLogs('cletus_reply', level='ERROR'):
+            self.assertIsNone(cm.answer_member('hi', broken, lambda text: True, file_task))
+        file_task.assert_not_called()
+
+    def test_a_success_files_one_task_and_returns_the_reply(self):
+        file_task = mock.Mock()
+        reply = cm.answer_member('hi', lambda text: 'Howdy.', lambda text: True, file_task)
+        self.assertEqual(reply, 'Howdy.')
+        file_task.assert_called_once_with(description='Reply to member', due_date=datetime.date.today())
+
+    def test_a_failing_task_filing_returns_none(self):
+        def broken(**kwargs):
+            raise RuntimeError('dashboard away')
+        with self.assertLogs('cletus_reply', level='ERROR'):
+            self.assertIsNone(cm.answer_member('hi', lambda text: 'Howdy.', lambda text: True, broken))
 
 
 if __name__ == '__main__':
