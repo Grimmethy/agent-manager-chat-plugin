@@ -12,6 +12,7 @@ import tomllib
 CONFIG_PATH = '~/.config/cletus-discord/config.toml'
 DEFAULT_TOKEN_KEY = 'DISCORD_BOT_TOKEN'
 REQUIRED = ('channel_id', 'owner_user_id', 'token_file')
+ACK_WINDOW_DEFAULT = 10
 
 _lock = threading.Lock()
 _status = {'state': 'off', 'detail': 'not started', 'since': None}
@@ -45,6 +46,15 @@ def _read_token(path, key):
             if value:
                 return value
     raise ConfigError(f'token_file has no {key} value: {path}')
+
+
+def ack_window_seconds(path=None):
+    '''Seconds an owner answer may take before a busy-lane acknowledgement is posted: ack_window_seconds in [discord], default 10.
+    Falls back to the default when the settings cannot be read.'''
+    try:
+        return load(path)['ack_window_seconds']
+    except ConfigError:
+        return ACK_WINDOW_DEFAULT
 
 
 def load(path=None):
@@ -85,9 +95,16 @@ def load(path=None):
     greeting = str(section.get('greeting_text') or '')
     if greeting and not ('{member}' in greeting and '{start}' in greeting):
         raise ConfigError(f'greeting_text in {p} must contain {{member}} and {{start}}')
+    ack = section.get('ack_window_seconds')
+    if ack is None:
+        ack_window = ACK_WINDOW_DEFAULT
+    elif isinstance(ack, bool) or not isinstance(ack, (int, float)) or ack < 0:
+        raise ConfigError(f'ack_window_seconds in {p} must be a number of seconds, 0 or more')
+    else:
+        ack_window = ack
     token = _read_token(os.path.expanduser(str(section['token_file'])), str(section.get('token_key') or DEFAULT_TOKEN_KEY))
     return {**ids, 'token': token, 'voice_file': os.path.expanduser(str(section.get('voice_file') or '')),
             'history_chars': int(history) if history else None,
             'extra_channel_ids': [str(c).strip() for c in extra],
             'pools_dir': os.path.expanduser(str(section.get('pools_dir') or '')), 'channel_pools': dict(pools),
-            'book': dict(book) or None, 'greeting_text': greeting}
+            'book': dict(book) or None, 'greeting_text': greeting, 'ack_window_seconds': ack_window}

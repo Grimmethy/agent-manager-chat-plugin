@@ -13,6 +13,8 @@ start_channel_id = ""    # optional: the channel a new member is pointed to (for
 welcome_channel_id = ""  # optional: where the greeting is posted; unset, the server's system channel
 greeting_text = ""       # optional: the greeting; must contain {member} and {start}; unset, a built-in sentence
 
+ack_window_seconds = 10  # optional: seconds an answer may take before a "jobs ahead" line is posted when every lane is busy; 0 means at once
+
 [pools]                  # optional: channel id = the pool folder read in that channel, as well as core
 # "1234567890" = "shop"
 

@@ -418,9 +418,40 @@ async def answer_member_message(message, owner_id, bot_user_id, generate, voice_
     return True
 
 
+async def _acknowledge_if_slow(answer, message, window):
+    '''Wait up to `window` seconds for `answer`. If it is still not ready and no lane is free, post one short line: how many jobs
+    are ahead, or that he is on it. The acknowledgement's message id is kept on the request. Returns once `answer` is done.
+    Errors are logged and never raised: a failed lane check counts as busy, and a failed post leaves the answer to post itself.'''
+    await asyncio.wait({answer}, timeout=window)
+    if not answer.done():
+        try:
+            free = await asyncio.to_thread(cletus_status.lane_free)
+        except Exception:
+            log.exception('Cletus could not check the lanes; counting them as busy')
+            free = False
+        if not free:
+            try:
+                ahead = await asyncio.to_thread(cletus_requests.ahead_count, {'id': str(message.id)})
+                text = cletus_orders.ACK_AHEAD_TEXT.format(ahead) if ahead else '(I am on it.)'
+                sent = await _answer(message, text)
+                ack_id = getattr(sent, 'id', None)
+                if ack_id is not None:
+                    await asyncio.to_thread(cletus_requests.set_ack, str(message.id), str(ack_id))
+            except Exception:
+                log.exception('Cletus could not post the acknowledgement')
+    await asyncio.wait({answer})
+
+
+async def _reply_with_ack(message, window, handle, *args):
+    '''Run one owner answer as a task, with the acknowledgement wait of _acknowledge_if_slow. The answer is never cancelled.'''
+    answer = asyncio.ensure_future(handle(*args))
+    await _acknowledge_if_slow(answer, message, window)
+    return await answer
+
+
 def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status.report, history_chars=None, voice_file='', pools_dir='', channel_pools=None,
                  use_pools=False, book=None, bot_user_id=None,
-                 library=''):
+                 library='', ack_window=None):
     '''Return the gateway's on_allowed_event. Its .reply coroutine answers one message.'''
     async def reply(message):
         if not await cletus_freeze_gate.admit(message, owner_id, _answer):
@@ -471,7 +502,8 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
                 log.error('Cletus privacy check unavailable: %s', exc)
                 await _answer(message, UNAVAILABLE_NOTICE)
                 return
-            sent = await profile.handle_message(thread, {'id': str(message.id), 'content': content,
+            window = cdc.ack_window_seconds() if ack_window is None else ack_window
+            sent = await _reply_with_ack(message, window, profile.handle_message, thread, {'id': str(message.id), 'content': content,
                                                          'author_id': str(owner_id), 'thread_id': str(channel.id)})
             if sent is None and not poster.failed:
                 await _answer(message, BLOCKED_NOTICE)
