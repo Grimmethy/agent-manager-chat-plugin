@@ -116,6 +116,35 @@ def set_ack(message_id, ack_message_id):
     return found
 
 
+def mark_failed(message_id):
+    '''Mark a request failed (its answer never arrived) on its line in requests.jsonl. A line that is not JSON is kept as it is.
+    Returns True when the request was found. Raises OSError when the list cannot be read or written.'''
+    path = os.path.join(state_dir(), 'requests.jsonl')
+    try:
+        f = open(path, 'r+', encoding='utf-8')
+    except FileNotFoundError:
+        return False
+    with f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        out, found = [], False
+        for line in f.read().splitlines():
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                out.append(line)
+                continue
+            if isinstance(entry, dict) and str(entry.get('id')) == str(message_id):
+                entry['failed'] = True
+                line = json.dumps(entry, ensure_ascii=False)
+                found = True
+            out.append(line)
+        if found:
+            f.seek(0)
+            f.truncate()
+            f.write(''.join(line + '\n' for line in out))
+    return found
+
+
 def _lock_file():
     return open(os.path.join(state_dir(), 'handler.lock'), 'a')
 
