@@ -2,6 +2,8 @@
 import test_000_sandbox_home  # noqa: F401 -- first: a temporary HOME
 import cletus_voice
 import asyncio
+import os
+import tempfile
 import types
 import unittest
 from unittest import mock
@@ -142,6 +144,103 @@ class ReplyTests(unittest.TestCase):
             await asyncio.gather(*[t for t in asyncio.all_tasks() if t is not asyncio.current_task()])
         asyncio.run(run())
         self.assertEqual(channel.sent, ['Baa. Hello!'])
+
+
+class AckTests(unittest.TestCase):
+    '''An owner answer waits up to the ack window; a slow answer on a busy lane gets one acknowledgement, then the answer.'''
+
+    def setUp(self):
+        self.posted = []
+        self.stored = []
+        for patch in (
+            mock.patch.object(cr, '_answer', self.fake_answer),
+            mock.patch.object(cr.cletus_status, 'lane_free', return_value=False),
+            mock.patch.object(cr.cletus_requests, 'ahead_count', return_value=2),
+            mock.patch.object(cr.cletus_requests, 'set_ack', side_effect=lambda mid, aid: self.stored.append((mid, aid))),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    async def fake_answer(self, message, text, allowed='', notify=None):
+        self.posted.append(text)
+        return types.SimpleNamespace(id=99)
+
+    def answer_after(self, delay):
+        async def answer(*args):
+            await asyncio.sleep(delay)
+            self.posted.append('answer')
+            return 'answer'
+        return answer
+
+    def run_ack(self, delay, window=0.05):
+        return asyncio.run(cr._reply_with_ack(message(Channel()), window, self.answer_after(delay), 'x'))
+
+    def test_a_quick_answer_posts_no_acknowledgement(self):
+        self.assertEqual(self.run_ack(0), 'answer')
+        self.assertEqual(self.posted, ['answer'])
+        self.assertEqual(self.stored, [])
+
+    def test_a_slow_answer_on_a_busy_lane_gets_one_acknowledgement_then_the_answer(self):
+        self.assertEqual(self.run_ack(0.2), 'answer')
+        self.assertEqual(self.posted, [cr.cletus_orders.ACK_AHEAD_TEXT.format(2), 'answer'])
+        self.assertEqual(self.stored, [('1', '99')])
+
+    def test_the_acknowledgement_says_the_count_and_zero_or_none_says_only_on_it(self):
+        with mock.patch.object(cr.cletus_requests, 'ahead_count', return_value=0):
+            self.run_ack(0.2)
+        self.assertEqual(self.posted[0], '(I am on it.)')
+        self.posted.clear()
+        with mock.patch.object(cr.cletus_requests, 'ahead_count', return_value=None):
+            self.run_ack(0.2)
+        self.assertEqual(self.posted[0], '(I am on it.)')
+
+    def test_a_free_lane_posts_nothing(self):
+        with mock.patch.object(cr.cletus_status, 'lane_free', return_value=True):
+            self.run_ack(0.2)
+        self.assertEqual(self.posted, ['answer'])
+        self.assertEqual(self.stored, [])
+
+    def test_a_failed_lane_check_counts_as_busy_and_is_logged(self):
+        with mock.patch.object(cr.cletus_status, 'lane_free', side_effect=RuntimeError('lanes down')):
+            with self.assertLogs('cletus_reply', level='ERROR'):
+                self.run_ack(0.2)
+        self.assertEqual(self.posted[0], cr.cletus_orders.ACK_AHEAD_TEXT.format(2))
+
+    def test_default_ack_window_is_ten_seconds(self):
+        with mock.patch.dict(os.environ, {'CLETUS_DISCORD_CONFIG': '/nonexistent/cletus-config.toml'}):
+            self.assertEqual(cdc.ack_window_seconds(), 10)
+        self.assertEqual(cdc.ACK_WINDOW_DEFAULT, 10)
+
+    def test_ack_window_is_read_from_the_settings_file_and_a_bad_value_falls_back(self):
+        with tempfile.TemporaryDirectory() as folder:
+            token = os.path.join(folder, 'token.env')
+            with open(token, 'w', encoding='utf-8') as f:
+                f.write('DISCORD_BOT_TOKEN=abc\n')
+            config = os.path.join(folder, 'config.toml')
+            for value, expected in (('3', 3), ('-1', 10)):
+                with open(config, 'w', encoding='utf-8') as f:
+                    f.write(f'[discord]\nchannel_id = "111"\nowner_user_id = "222"\ntoken_file = "{token}"\nack_window_seconds = {value}\n')
+                with mock.patch.dict(os.environ, {'CLETUS_DISCORD_CONFIG': config}):
+                    self.assertEqual(cdc.ack_window_seconds(), expected)
+
+
+class AckStoreTests(unittest.TestCase):
+    def test_set_ack_records_the_id_and_keeps_other_lines(self):
+        import cletus_requests as rq
+        import json
+        import os as _os
+        import tempfile
+        with tempfile.TemporaryDirectory() as state, mock.patch.dict(_os.environ, {'CHAT_HANDLER_STATE': state}):
+            path = _os.path.join(state, 'requests.jsonl')
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write('not json\n{"id": "5", "asker": "owner"}\n{"id": "6"}\n')
+            self.assertTrue(rq.set_ack('5', '99'))
+            self.assertFalse(rq.set_ack('7', '1'))
+            with open(path, encoding='utf-8') as f:
+                lines = f.read().splitlines()
+        self.assertEqual(lines[0], 'not json')
+        self.assertEqual(json.loads(lines[1]), {'id': '5', 'asker': 'owner', 'ack_message_id': '99'})
+        self.assertEqual(json.loads(lines[2]), {'id': '6'})
 
 
 if __name__ == '__main__':
