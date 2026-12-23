@@ -83,7 +83,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 
 ## question
 
-- `question_ask.py` -- The file defines functions to parse questions from chat replies and send them to a dashboard API.
+- `question_ask.py` -- Defines a QUESTION-UP marker, parses it from replies, and posts questions to a dashboard API.
 - `question_link.py` -- A Python module managing chat questions with states, file saving, and threading for delivery coordination.
 
 ## session
@@ -146,7 +146,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `test_cletus_status.py` -- A Python test file with mock API data, test classes, and a truncated final test method.
 - `test_cletus_thread.py` -- The file contains Python unittest tests for Cletus thread behavior including repeat detection and channel history simulation.
 - `test_cletus_transcripts.py` -- The file contains Python unit tests for a transcript module, including a fake Discord client and validation checks for event fields.
-- `test_cletus_voice.py` -- Tests for the voice file module managing voice settings and handling file gaps.
+- `test_cletus_voice.py` -- A Python test file containing unit tests for a voice module's file handling, note splitting, and gap filing logic.
 - `test_command_allowlist.py` -- A Python unittest file testing command allowlist registration, enabling, confirmation, and decision logic.
 - `test_command_runs.py` -- The file contains Python unit tests for command proposal recording, decision handling, and execution logging.
 - `test_context_panel.py` -- A Python unittest file testing context_panel functions including link extraction, row generation, message handling, and search.
@@ -158,6 +158,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `test_internal_api_client.py` -- It contains Python unittest test cases for an internal API client module.
 - `test_item_chats.py` -- A Python unittest file testing item_chats and chat_sessions functions with mocked busy sessions.
 - `test_limit_errors.py` -- Tests classify error text as usage or rate limits and record samples as JSONL with 0600 permissions.
+- `test_manager_link.py` -- The file contains Python unit tests for a manager_link module, verifying connection state persistence and validation.
 - `test_mini_card.py` -- A Python unittest file verifying static mini card files, their imports, palette usage, dimensions, and absence of timers.
 - `test_no_live_service.py` -- A Python module that patches socket methods to raise LiveServiceReached when connecting to port 7420.
 - `test_node_client_util.py` -- Unit tests for node_client_util.run_node_with_tempfile covering argument construction, JSON payload handling, timeout propagation, and temp file cleanup.
@@ -168,6 +169,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `test_profession_select.py` -- A Python unittest file testing profession selection logic with mocked storage and static profile data.
 - `test_professions.py` -- It is a Python unittest file verifying profession colour distinctness and static file serving.
 - `test_question_ask.py` -- Tests for parsing questions, checking applicability, and sending questions via an internal API client.
+- `test_question_ask_gate.py` -- Tests that sending a question raises QuestionNotSent when the chat is disconnected from its manager.
 - `test_question_link.py` -- A Python test file importing modules and defining test classes with setUp methods and test methods.
 - `test_relay_service.py` -- The file defines test classes and methods for a relay service using stub browser and model.
 - `test_restore_plan.py` -- A Python test file verifying restore_plan.build_plan behavior with mocked storage and session files.
@@ -206,6 +208,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `item_chats.py` -- Defines functions to create, find, and archive developer chats linked to Feature Forge entries via session files.
 - `limit_errors.py` -- It defines a classify function and a record_sample function for limit errors.
 - `local_tool_client.py` -- A Python module providing a streaming compatibility shim over an internal API client function.
+- `manager_link.py` -- Manages a JSON flag per chat indicating whether it is connected to its manager, with a check gate.
 - `model_stats_client.py` -- It defines Python functions that invoke a Node.js script to record model statistics and query a database.
 - `node_client_util.py` -- It defines a function that writes a JSON payload to a temp file, runs a Node.js script with it, and deletes the temp file.
 - `ollama_client.py` -- It defines a Python Ollama HTTP client with environment-based configuration and a generate function.
