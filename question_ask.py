@@ -6,6 +6,7 @@ tells a model how to write such a line. question_link.py keeps what each chat as
 import re
 
 import internal_api_client
+import manager_link
 
 MARKER = "QUESTION-UP:"
 INSTRUCTION = (
@@ -50,6 +51,9 @@ def title_of(text: str) -> str:
 
 def send(chat_id: str, profession: str, text: str, context: str = "") -> dict:
     """Files the question as the chat's profession. Returns {"id", "holder"}; raises QuestionNotSent."""
+    if not manager_link.connected(chat_id):
+        # A cut-off chat files nothing: the question stays in the chat as not_sent, with its text kept.
+        raise QuestionNotSent("chat is cut off from its manager; question kept in this chat")
     body = text if not context else f"{text}\n\nThe last thing this chat was asked:\n{context}"
     try:
         response = internal_api_client._request(
