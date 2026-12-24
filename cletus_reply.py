@@ -281,6 +281,13 @@ class _LocalModel:
             reply = f'{reply}\n\n{self.pool_note}'.strip()
         if self.book_note:
             reply = f'{reply}\n\n{self.book_note}'.strip()
+        # An owner request, or a promise to act, answered with no PASS line is put on the handler's list here too.
+        # Only when _pass_on below does not file it already (it files on asks or handoff), so nothing is listed twice.
+        if not (asks or handoff) and self._order and self._message and cletus_orders.needs_pass(self._order, reply):
+            try:
+                cletus_requests.add(self._message.id, self._message.author.id, self._message.channel.id, self._order)
+            except Exception as exc:
+                log.error('Cletus could not put owner message %s on his handler list: %s', self._message.id, type(exc).__name__)
         # The list holds the owner's own words, never the model's or anything quoted.
         if (asks or handoff) and self._order and self._message:
             result = await self._pass_on(sentence or self._order[:300])
