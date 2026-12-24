@@ -103,6 +103,79 @@ def _write(message_id, text):
     return path
 
 
+_OPENERS = ('ask', 'tell', 'then', 'please', 'also', 'set', 'post', 'send', 'make', 'build', 'fix', 'add', 'the', 'a', 'i')
+_NOT_NAMES = ('cletus', 'discord', 'handler')
+_PUNCT = '.,;:!?()[]{}"\''
+_BREAKS = ',;:.!?'  # a word ending in one of these ends a run of names
+_SENTENCE_END = '.!?'
+
+
+def _key(word):
+    '''The word as compared with the owner's words: no punctuation at either end, no #, @ or <...> wrapper, no closing 's, lowercase.'''
+    w = word.strip(_PUNCT)
+    if w.startswith('<') and w.endswith('>'):
+        w = w[1:-1]
+    w = w.lstrip('#@').strip(_PUNCT)
+    for end in ("'s", '’s'):
+        if w.lower().endswith(end):
+            w = w[:-len(end)]
+    return w.lower()
+
+
+def _add(found, name):
+    if name and name not in found:
+        found.append(name)
+
+
+def _flush(run, said, found):
+    '''Adds the names in one run of capitalized words, given as (word, key, opens_sentence). Words the owner said, the
+    well-known names and the opening words of a sentence are left out; the rest that stand together make one name. A lone
+    word that opens a sentence is not a name.'''
+    kept = [i for i, (_word, key, opens) in enumerate(run)
+            if not (opens and key in _OPENERS) and key not in said and key not in _NOT_NAMES]
+    groups = []
+    for i in kept:
+        if groups and groups[-1][-1] == i - 1:
+            groups[-1].append(i)
+        else:
+            groups.append([i])
+    for group in groups:
+        if group == [0] and run[0][2]:
+            continue
+        _add(found, ' '.join(run[i][0] for i in group))
+
+
+def not_said(sentence, words):
+    '''Names in `sentence` that the owner did not say in `words`, each as written. A #channel, an @mention or a <#id> or <@id>
+    is a name unless the owner's words hold the same name (compared without # or @). A run of capitalized words is one name,
+    minus the words the owner said. A capitalized word that opens a sentence is a name only with a capitalized word after it
+    that the owner did not say; "I" is never a name. Returns a deduplicated list in first-seen order.'''
+    said = {_key(word) for word in (words or '').split()} - {''}
+    found = []
+    for line in (sentence or '').splitlines():
+        run = []
+        starts = True  # the next word opens a sentence
+        for token in line.split():
+            key = _key(token)
+            cleaned = token.strip(_PUNCT)
+            if token.startswith(('#', '@', '<#', '<@')):
+                _flush(run, said, found)
+                run = []
+                if key and key not in said:
+                    _add(found, cleaned)
+            elif cleaned[:1].isupper() and key != 'i':
+                run.append((cleaned, key, starts and not run))
+                if token[-1] in _BREAKS:
+                    _flush(run, said, found)
+                    run = []
+            else:
+                _flush(run, said, found)
+                run = []
+            starts = token[-1] in _SENTENCE_END
+        _flush(run, said, found)
+    return found
+
+
 def file_request(message, words, history='', files=(), asker='owner', pass_sentence='', title='', problems=(), need_context=False):
     '''File one request with its place in Discord and its context file. Returns False when it was already listed.
     A context file that cannot be written is said on the record, unless need_context, when nothing is filed. Raises OSError.'''
@@ -111,11 +184,19 @@ def file_request(message, words, history='', files=(), asker='owner', pass_sente
     reply_to = getattr(getattr(message, 'reference', None), 'message_id', None)
     where = {'link': str(getattr(message, 'jump_url', '') or ''), 'parent_channel_id': str(parent or ''), 'reply_to_id': str(reply_to or ''),
              'pass_sentence': pass_sentence}
+    not_said_list = not_said(pass_sentence, words)
+    if not_said_list:
+        where['not_said'] = not_said_list
     if title:
         where['title'] = title
     lines = [f'# Context for request {message.id}', '', DATA_HEADING, '', f'Asker: {asker}', f"Link: {where['link']}",
-             f"Channel: {channel.id}", f"Parent channel: {where['parent_channel_id']}", f"Reply to: {where['reply_to_id']}"]
+             f'Channel: {channel.id}', f"Parent channel: {where['parent_channel_id']}", f"Reply to: {where['reply_to_id']}"]
     lines += [f'Missing: {problem}' for problem in problems]
+    lines += ['', '## What the asker said', '', _fenced(words)]
+    if pass_sentence:
+        lines += ['', f'His reading (written by the model, may be wrong): {pass_sentence}']
+    if not_said_list:
+        lines += ['', f"Not said by the owner: {', '.join(not_said_list)}"]
     lines += ['', '## The message as sent', '', _fenced(getattr(message, 'content', '') or '')]
     for name, text, _complete in files:
         lines += ['', f'## Attachment {name!r}', '', _fenced(text)]
