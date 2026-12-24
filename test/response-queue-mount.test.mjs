@@ -57,3 +57,54 @@ test('no timers, relative paths in the page', () => {
     assert.ok(!html.includes('="/' + f));
   }
 });
+
+test('renderPanel: an empty queue says so and a closed setting stays closed', () => {
+  const html = view.renderPanel({ ok: true, items: [] }, false);
+  assert.ok(html.startsWith('<details class="rq-panel">'));
+  assert.ok(html.includes('0 waiting'));
+  assert.ok(html.includes('Nothing waiting'));
+});
+
+test('renderPanel: each row shows its kind and who it waits on, and the open flag is honoured', () => {
+  const html = view.renderPanel({ ok: true, items: [{ kind: 'role-question', holder: 'Ann', since: '10:00' }, { kind: 'answer', chatId: 7 }] }, true);
+  assert.ok(html.startsWith('<details class="rq-panel" open>'));
+  assert.ok(html.includes('2 waiting'));
+  assert.ok(html.includes('<span class="rq-kind">role-question</span><span class="rq-waits">Ann</span>'));
+  assert.ok(html.includes('<span class="rq-kind">answer</span><span class="rq-waits">chat 7</span>'));
+});
+
+test('renderPanel: row text is escaped, so a hostile kind cannot inject markup', () => {
+  const html = view.renderPanel({ ok: true, items: [{ kind: '<img src=x>' }] }, false);
+  assert.ok(!html.includes('<img'));
+  assert.ok(html.includes('&lt;img src=x&gt;'));
+});
+
+test('loadQueue: asks the relative api path and reads the queue wrapper', async () => {
+  const calls = [];
+  const fetchFn = async (url) => { calls.push(url); return { ok: true, status: 200, json: async () => ({ queue: [{ kind: 'x' }] }) }; };
+  const r = await view.loadQueue(fetchFn);
+  assert.deepEqual(calls, ['api/response-queue']);
+  assert.equal(r.ok, true);
+  assert.equal(r.items.length, 1);
+});
+
+test('loadQueue: a non-OK response reports its status instead of throwing', async () => {
+  assert.deepEqual(await view.loadQueue(async () => ({ ok: false, status: 503 })), { ok: false, reason: 'Server returned 503' });
+});
+
+test('the page template has the mount point and the fallback onerror on the mount script', () => {
+  const html = read('../templates/chat.html');
+  assert.ok(html.includes('<div class="rq-mount"></div>'));
+  assert.ok(html.includes('src="static/response-queue-mount.js" onerror='));
+  assert.ok(html.includes("textContent='Response queue unavailable - reload to retry.'"));
+});
+
+test('mount: queued rows reach the page, and a toggle is remembered', async () => {
+  const doc = fakeDoc();
+  const storage = memoryStorage();
+  const fetchFn = async () => ({ ok: true, status: 200, json: async () => ({ queue: [{ kind: 'role-question', holder: 'Ann' }] }) });
+  await mountPanel({ doc, fetchFn, storage, matchMediaFn: desktop, loadView: async () => view });
+  assert.ok(doc.node.innerHTML.includes('<span class="rq-waits">Ann</span>'));
+  doc.node.listeners.toggle({ target: { tagName: 'DETAILS', open: false } });
+  assert.equal(view.readOpenSetting(storage, desktop), false);
+});
