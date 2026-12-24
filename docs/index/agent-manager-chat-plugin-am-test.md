@@ -50,6 +50,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `test/premium-view.test.mjs` -- It contains Node test cases for four premium-view functions covering status parsing, band rendering, patch body generation, and toggle outcomes.
 - `test/question-view.test.mjs` -- The file contains Node.js tests for question view functions and chat.js behavior at 375 px.
 - `test/refresh-gate.test.mjs` -- Five tests verify createRefreshGate behavior and one test verifies chat.js wiring.
+- `test/response-queue-view.test.mjs` -- Node.js tests for response queue view functions using fixtures and mocked storage.
 - `test/reviewer-loader.test.js` -- Tests loadReviewedTask for loaded and not_loaded outcomes, shape, and absence of timer calls.
 - `test/sessions-view.test.mjs` -- The file contains Node.js tests for a sessions-view module's formatting and ordering functions.
 - `test/sidebar-flags.test.mjs` -- A Node test file verifying sidebar flag parsing, notice text generation, and DOM flag application behaviors.
