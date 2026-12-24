@@ -214,5 +214,31 @@ class DigestTests(unittest.TestCase):
         self.assertNotIn('First I read the log', prompts[0])
 
 
+class StripTopicNoteTest(unittest.TestCase):
+    def test_full_note_then_text_returns_rest_and_true(self):
+        draft = 'topic: Plan; questions already asked: What is it? (already said, do not repeat) Sure, here it is.'
+        self.assertEqual(ch.strip_topic_note(draft), ('Sure, here it is.', True))
+
+    def test_topic_only_note_then_text_returns_rest_and_true(self):
+        draft = 'topic: Here is the plan (already said, do not repeat)\n\nThe plan is ready.'
+        self.assertEqual(ch.strip_topic_note(draft), ('The plan is ready.', True))
+
+    def test_note_only_draft_returns_empty_and_true(self):
+        draft = 'topic: Plan; questions already asked: Why? (already said, do not repeat)'
+        self.assertEqual(ch.strip_topic_note(draft), ('', True))
+
+    def test_ordinary_sentence_with_topic_is_unchanged(self):
+        draft = 'The topic of the plan is the budget.'
+        self.assertEqual(ch.strip_topic_note(draft), (draft, False))
+
+    def test_note_not_at_start_is_unchanged(self):
+        draft = 'Sure. topic: Plan (already said, do not repeat)'
+        self.assertEqual(ch.strip_topic_note(draft), (draft, False))
+
+    def test_note_without_closing_marker_is_unchanged(self):
+        draft = 'topic: Plan; questions already asked: Why?'
+        self.assertEqual(ch.strip_topic_note(draft), (draft, False))
+
+
 if __name__ == '__main__':
     unittest.main()
