@@ -52,6 +52,9 @@ import { applyEffects, readReducedMotion, watchReducedMotion } from "./chat-effe
 // Questions this chat sent up the chain: what to say about each, and the stream that says when an answer arrived.
 import { questionRows, answerRow, replyRole, createQuestionWatcher } from "./question-view.js";
 import { ManagerLink } from "./manager-link.js";
+// The handler block above the transcript; open/closed state is kept per session id.
+import { drawHandlerBlock, noteHandlerToggle, resolveHandlerPage } from "./handler-page.js";
+const handlerOpenBySession = new Map();
 
 const questionWatcher = createQuestionWatcher(() => (typeof EventSource === 'undefined' ? null : new EventSource('api/chat/question-events')));
 
@@ -281,6 +284,7 @@ class ChatPane {
     <select class="chat-project-select" aria-label="Project this chat acts on"></select>
   </div>
   <div class="chat-body">
+    <div class="chat-handler-host"></div>
     <div class="chat-transcript-host"></div>
     <div class="chat-question-strip" role="status" hidden></div>
     <textarea class="chat-input" rows="3" placeholder="Talk to the chat... (Enter to send, Shift+Enter for a new line)"></textarea>
@@ -336,6 +340,8 @@ class ChatPane {
     this.projectSelect.addEventListener('change', () => this.changeProject(this.projectSelect.value));
     this.loadProjects();
     this.transcriptEl = q('.chat-transcript-host');
+    this.handlerEl = q('.chat-handler-host');
+    this.handlerEl.addEventListener('toggle', (e) => noteHandlerToggle(handlerOpenBySession, this.sessionId, e.target), true);
     this.input = q('.chat-input');
     this.sendBtn = q('.chat-send-btn');
 
@@ -407,6 +413,7 @@ class ChatPane {
     } else {
       this.loadManagerLink();
     }
+    this.drawHandlerPage(session);
     this.onSessionChange(session);
   }
 
@@ -753,6 +760,26 @@ class ChatPane {
         this.logContent.textContent = 'Failed to load context log. Please try again.';
       }
     }
+  }
+
+  // Draws the handler block for the session on screen. A session that carries handlerPage is drawn as is. A
+  // cletus-handler session without it (the stored session from a turn never has it) is read once with GET
+  // api/chat/<id>; the result is drawn only if that chat is still on screen, and a failed read keeps the block
+  // already shown. Any other chat clears the block. Runs only on a chat load or a turn end: no timer, no poll.
+  drawHandlerPage(session) {
+    if (!this.handlerEl || !session) return;
+    const id = session.id;
+    resolveHandlerPage(
+      session,
+      (chatId) => fetchJson(`api/chat/${encodeURIComponent(chatId)}`),
+      (chatId) => this.sessionId === chatId,
+    )
+      .then((r) => {
+        if (r) drawHandlerBlock(this.handlerEl, r.handlerPage, escapeHtml, id, handlerOpenBySession);
+      })
+      .catch((e) => {
+        console.warn('handler page not refreshed:', e && e.message);
+      });
   }
 
   async send() {
