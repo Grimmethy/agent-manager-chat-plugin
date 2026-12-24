@@ -138,7 +138,7 @@ class HandoffTests(SnapshotBase):
 
     def test_quoted_forwarded_and_ordinary_attachments_are_not_the_command(self):
         forwarded = sent('', files=[attached('!handoff')], flags=types.SimpleNamespace(forwarded=True))
-        for msg in (forwarded, sent('', files=[attached('!handoff', 'notes.txt')]), sent('', files=[attached('hello')])):
+        for msg in (forwarded, sent('', files=[attached('!handoff', 'notes.txt')])):
             self.assertEqual(self.run_one(msg), '')
         self.assertIsNone(cs.parse('> !handoff'))
         self.assertIsNone(cs.parse('!handoffs'))

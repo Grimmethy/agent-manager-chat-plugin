@@ -68,9 +68,10 @@ def own_words(text):
     return '\n'.join(kept).strip()
 
 
-def order_words(message, owner_id):
-    '''What the owner themself said in this message, or '' when it holds no order.'''
+def order_words(message, owner_id, text=None):
+    '''What the owner themself said in this message, or '' when it holds no order. text, when given, is the message's text
+    (its message.txt when Discord attached long text).'''
     flags = getattr(message, 'flags', None)
     if not is_owner(message, owner_id) or getattr(flags, 'forwarded', False):
         return ''
-    return own_words(message.content)
+    return own_words(message.content if text is None else text)
