@@ -17,16 +17,14 @@
 .handler-page-error { color: #e5534b; margin-top: 4px; }
 .handler-page-empty { margin: 4px 0; opacity: 0.7; }
 
-.handler-page-requests {
-  display: block;
-  max-width: 100%;
-  overflow-x: auto;
-  border-collapse: collapse;
-}
-.handler-page-requests th,
-.handler-page-requests td {
-  padding: 3px 6px;
-  text-align: left;
-  vertical-align: top;
+.handler-page-requests { max-width: 100%; }
+.handler-page-request {
+  padding: 4px 0;
   border-bottom: 1px solid rgba(128, 128, 128, 0.25);
+}
+.handler-page-request .wq-meta { font-size: 0.85em; opacity: 0.8; }
+.handler-page-request .wq-words {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  margin-top: 2px;
 }
