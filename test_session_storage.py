@@ -251,6 +251,8 @@ class LifecycleTest(StorageTestBase):
         self.assertEqual(second["lastActivityAt"], "2026-10-18T10:00:00Z")
         self.assertEqual(rows[0]["title"], "New chat")
         self.assertEqual(rows[0]["provider"], "claude")
+        # list_sessions rows gained a "profession" field (string or None, taken from the stored
+        # session) as step 1 of the profession-in-session-list chain, so this exact-match key set was updated.
         self.assertEqual(set(rows[0]), {"id", "title", "provider", "model", "profession", "status", "startedAt",
                                         "lastActivityAt", "turnCount", "busy", "reserved"})
 
