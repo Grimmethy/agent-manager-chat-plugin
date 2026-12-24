@@ -15,6 +15,7 @@
 <link rel="stylesheet" href="static/chat.css">
 <link rel="stylesheet" href="static/mini-card.css">
 <link rel="stylesheet" href="static/chat-effects.css">
+<link rel="stylesheet" href="static/response-queue-view.css">
 </head>
 <body>
 <!-- This page is served inside the host dashboard's persistent-sidebar iframe (see
@@ -32,6 +33,8 @@
 <!-- Sole-id contract: #chat-panel is the ONLY id in this document and the sole getElementById contract (mountChat() in static/chat.js).
      ChatPane.build() replaces its innerHTML with class-based DOM on load, so any consumer (host core-ui.js persistent-sidebar
      mount, a future multi-pane orchestrator) must query class selectors inside the pane root -- never id-based names. -->
+<!-- Response queue panel mounts here (static/response-queue-mount.js), above the chat boxes. -->
+<div class="rq-mount"></div>
 <div id="chat-panel"></div>
 <!-- Classic (non-module) script, so it runs before any module below: chat.js's mountChat() then returns early and the old single
      ChatPane above the strip is never mounted; static/multi-chat.js owns the whole page (switcher, strip, panes). -->
@@ -44,5 +47,8 @@
 <script src="static/dockview-grid.js"></script>
 <script type="module" src="static/multi-chat.js"></script>
 <script src="static/cletus-status.js"></script>
+<!-- Response queue panel: the mount script reports its own failure to load the view; this onerror covers the mount script itself. -->
+<script type="module" src="static/response-queue-view.js"></script>
+<script type="module" src="static/response-queue-mount.js" onerror="var m=document.querySelector('.rq-mount');if(m)m.textContent='Response queue unavailable - reload to retry.'"></script>
 </body>
 </html>

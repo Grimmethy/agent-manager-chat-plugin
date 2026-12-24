@@ -26,7 +26,8 @@ export function waitsOn(row) {
 // Never throws. Returns { ok:true, items } or { ok:false, reason }.
 export async function loadQueue(fetchFn) {
   try {
-    const res = await fetchFn('/api/response-queue');
+    // Relative on purpose: the page is reached through the host proxy path (see templates/chat.html).
+    const res = await fetchFn('api/response-queue');
     if (!res.ok) return { ok: false, reason: 'Server returned ' + res.status };
     const body = await res.json();
     return { ok: true, items: itemsOf(body) };
@@ -66,13 +67,28 @@ export function renderPanel(state, open) {
   return '<details class="rq-panel"' + (open ? ' open' : '') + '>' + head + body + '</details>';
 }
 
-// Default open. Blocked storage falls back to open without throwing.
-export function readOpenSetting(storage) {
+export const PHONE_QUERY = '(max-width: 600px)';
+
+// A stored choice wins. With none: closed on a phone-width screen, open otherwise.
+// Blocked storage or a missing matchMedia falls back without throwing.
+export function readOpenSetting(storage, matchMediaFn) {
+  let stored = null;
   try {
-    return storage.getItem(STORAGE_KEY) !== '0';
+    stored = storage.getItem(STORAGE_KEY);
   } catch (err) {
-    return true;
+    stored = null;
   }
+  if (stored === '0') return false;
+  if (stored === '1') return true;
+  try {
+    if (typeof matchMediaFn === 'function') {
+      const q = matchMediaFn(PHONE_QUERY);
+      if (q && q.matches) return false;
+    }
+  } catch (err) {
+    // Fall through to open.
+  }
+  return true;
 }
 
 export function writeOpenSetting(storage, open) {
