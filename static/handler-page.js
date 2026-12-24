@@ -2,14 +2,39 @@
 //
 // Input shape (handlerPage):
 //   {
-//     text: string,                              // page text, shown escaped
+//     page: string,                              // persona text, shown escaped
 //     errors: string[],                          // each shown as an escaped line
-//     requests: [{ asker: string, since: string, words: string }]
+//     waiting: [{ id, asker: string, asker_id, words: string, since: string }]
 //   }
-// Missing text/errors/requests are treated as empty. `esc` must be a function
+// This is the shape cletus_handler_page.handler_page() returns. Missing page/errors/waiting are treated as empty. `esc` must be a function
 // that escapes & < > " ' and is supplied by the caller.
 
 const WRAP = 'overflow-wrap: anywhere';
+
+// Draws (or clears) the block in `host`. The open/closed state lives in `openMap` (session id -> boolean) and is
+// reapplied after every redraw. A bad payload clears the host instead of throwing.
+export function drawHandlerBlock(host, handlerPage, esc, sessionId, openMap) {
+  if (!host) return;
+  if (!handlerPage) { host.innerHTML = ''; return; }
+  let html;
+  try {
+    html = handlerPageHtml(handlerPage, esc);
+  } catch (e) {
+    host.innerHTML = '';
+    if (typeof console !== 'undefined') console.warn('handler page not drawn:', e && e.message);
+    return;
+  }
+  host.innerHTML = html;
+  const d = host.querySelector('details.handler-page');
+  if (d) d.open = openMap.get(sessionId) === true;
+}
+
+// Records a details toggle for the session. `toggle` does not bubble, so the caller listens with capture.
+export function noteHandlerToggle(openMap, sessionId, target) {
+  if (target && typeof target.matches === 'function' && target.matches('details.handler-page')) {
+    openMap.set(sessionId, target.open === true);
+  }
+}
 
 export function handlerPageHtml(handlerPage, esc) {
   if (typeof esc !== 'function') {
@@ -17,9 +42,9 @@ export function handlerPageHtml(handlerPage, esc) {
   }
   const page = handlerPage || {};
   const s = (v) => esc(v == null ? '' : String(v));
-  const text = s(page.text);
+  const text = s(page.page);
   const errors = Array.isArray(page.errors) ? page.errors : [];
-  const requests = Array.isArray(page.requests) ? page.requests : [];
+  const requests = Array.isArray(page.waiting) ? page.waiting : [];
 
   const errorLines = errors
     .map((e) => `<div class="handler-page-error">${s(e)}</div>`)
@@ -48,4 +73,18 @@ export function handlerPageHtml(handlerPage, esc) {
     questions +
     '</details>'
   );
+}
+
+// Decides what the block should show for a loaded or just-finished session. Resolves to {handlerPage} to draw
+// (null clears the block), or to null when the chat changed during the read, so nothing is drawn into it.
+// A session that carries handlerPage uses it as is. A cletus-handler session without it is read once through
+// readChat(id); a failed read rejects, and the caller keeps the block already shown. Other chats resolve to null-handlerPage.
+export async function resolveHandlerPage(session, readChat, isStillCurrent) {
+  if (session && session.handlerPage) return { handlerPage: session.handlerPage };
+  if (session && session.profession === 'cletus-handler' && session.id) {
+    const full = await readChat(session.id);
+    if (!isStillCurrent(session.id)) return null;
+    return { handlerPage: full && full.handlerPage };
+  }
+  return { handlerPage: null };
 }

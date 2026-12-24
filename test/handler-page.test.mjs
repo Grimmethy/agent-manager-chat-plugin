@@ -11,12 +11,12 @@ const esc = (s) =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 
-test('a <script> in request words renders escaped, never as a tag', () => {
+test('a <script> in waiting words renders escaped, never as a tag', () => {
   const html = handlerPageHtml(
     {
-      text: 'ok',
+      page: 'ok',
       errors: [],
-      requests: [{ asker: 'bob', since: '1m', words: '<script>alert(1)</script>' }],
+      waiting: [{ id: 'q1', asker: 'bob', asker_id: 'u1', since: '1m', words: '<script>alert(1)</script>' }],
     },
     esc,
   );
@@ -24,18 +24,35 @@ test('a <script> in request words renders escaped, never as a tag', () => {
   assert.ok(!html.includes('<script'));
 });
 
-test('empty requests list shows "No waiting questions" and no request rows', () => {
-  const html = handlerPageHtml({ text: 'hi', errors: [], requests: [] }, esc);
+test('empty waiting list shows "No waiting questions" and no request rows', () => {
+  const html = handlerPageHtml({ page: 'hi', errors: [], waiting: [] }, esc);
   assert.ok(html.includes('No waiting questions'));
   assert.ok(!html.includes('<tbody><tr>'));
 });
 
 test('an error containing markup is shown escaped, not as a tag', () => {
-  const html = handlerPageHtml({ text: '', errors: ['<b>x</b>'], requests: [] }, esc);
+  const html = handlerPageHtml({ page: '', errors: ['<b>x</b>'], waiting: [] }, esc);
   assert.ok(html.includes('&lt;b&gt;x&lt;/b&gt;'));
   assert.ok(!html.includes('<b>'));
 });
 
 test('throws a TypeError when esc is not a function', () => {
-  assert.throws(() => handlerPageHtml({ text: 'x' }), TypeError);
+  assert.throws(() => handlerPageHtml({ page: 'x' }), TypeError);
+});
+
+test('exact handler_page() shape: persona text and each waiting row show', () => {
+  const shape = {
+    page: 'I am the handler persona text',
+    errors: [],
+    waiting: [
+      { id: 'q1', asker: 'alice', asker_id: 'u1', words: 'can we meet tomorrow', since: '5m' },
+      { id: 'q2', asker: 'bob', asker_id: 'u2', words: 'status on the order', since: '12m' },
+    ],
+  };
+  const html = handlerPageHtml(shape, esc);
+  assert.ok(html.includes('I am the handler persona text'));
+  assert.ok(html.includes('can we meet tomorrow'));
+  assert.ok(html.includes('status on the order'));
+  assert.ok(html.includes('alice'));
+  assert.ok(!html.includes('No waiting questions'));
 });
