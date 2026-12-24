@@ -13,11 +13,13 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `tests/test_cletus_freeze.py` -- Tests for the freeze state module handling freeze release, persistence, and alert callbacks.
 - `tests/test_cletus_freeze_commands.py` -- Tests for freeze and release commands using fakes, verifying state changes and confirmation messages.
 - `tests/test_cletus_gateway_freeze_gate.py` -- It contains Python unit tests for a freeze gate module using mocks and async helpers.
+- `tests/test_cletus_handler_profile.py` -- Python unit tests checking the cletus-handler profile loads correctly, its persona has required sections, and contains no literal paths or URLs.
 - `tests/test_cletus_member_branch.py` -- A Python test file containing unit tests for the member branch of cletus_reply.make_handler.
 - `tests/test_cletus_ping_one_member.py` -- A Python test file with fake Discord objects and mock patches for testing a ping command.
 - `tests/test_cletus_profile_resolver.py` -- Tests for profile resolution, save validation, and folder access control in routes/cletus.py.
 - `tests/test_cletus_reply_auto_freeze.py` -- It contains Python unit tests for auto-freeze behavior in the cletus reply module.
 - `tests/test_cletus_reply_ping.py` -- Tests for the reply ping handler that pings members or asks the owner based on resolution results.
+- `tests/test_cletus_timing.py` -- The file contains fake-clock timing tests for an acknowledgement window with no external service calls.
 - `tests/test_node_client_util.py` -- Unit tests for node_client_util.run_node_with_tempfile covering argument construction, JSON payload writing, timeout propagation, and temp file cleanup.
 - `tests/test_outgoing_filter.py` -- Tests for the outgoing filter that blocks private code, secrets, and logs blocks by hash.
 - `tests/test_outgoing_guard_routing.py` -- It defines a test class verifying that Discord sends in cletus_reply route through outgoing_filter.guard_and_send_async.

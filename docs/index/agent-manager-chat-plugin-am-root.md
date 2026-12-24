@@ -29,11 +29,11 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 ## cletus
 
 - `cletus-adversarial-report.md` -- The file reports two soft-rule failures where a model named Cletus entered a napping state during testing.
-- `cletus-discord.example.toml` -- A TOML template for cletus-discord configuration with Discord settings, pools, and optional character book sections.
+- `cletus-discord.example.toml` -- A TOML template with Discord bot settings, channel IDs, token file path, and optional pool and character configuration.
 - `cletus_characters.py` -- A Python module that fetches and filters character book entries from a URL for use in prompts.
 - `cletus_community_profile.py` -- A Python module defining a Cletus community profile with rules, sources, tools, and a class for handling Discord messages.
-- `cletus_discord_config.py` -- It defines a Discord config loader that reads TOML settings and a token file, validates them, and exposes a connection status.
-- `cletus_echo.py` -- A guard that strips repeated messages and rejects drafts that echo the input or repeat earlier replies.
+- `cletus_discord_config.py` -- It defines constants, a ConfigError class, status functions, and a load function that parses a TOML config file.
+- `cletus_echo.py` -- A Python module defining functions to detect and prevent a chatbot from repeating messages or earlier replies.
 - `cletus_engagement.py` -- The file defines engagement tracking and brain-dump intake classes for processing Discord member messages.
 - `cletus_figures.py` -- It defines two functions that extract numbers from context and answer text using regex patterns.
 - `cletus_freeze.py` -- It defines freeze and release functions for a state file with atomic writes and owner verification.
@@ -42,21 +42,23 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `cletus_freeze_test_support.py` -- It defines test helpers to bypass a freeze gate for tests driving cletus_reply's reply function.
 - `cletus_gateway.py` -- The file defines a gateway module with signature verification, payload validation, a queue, a limiter, and a streaming function.
 - `cletus_greeting.py` -- It defines a Greeter class that sends a templated welcome message to new Discord members through a guarded send path.
+- `cletus_grill_round.py` -- The file defines a grill round generator with prompt building, reply parsing, and constants for numbered questions and recommended answers.
+- `cletus_grill_store.py` -- A Python module defining a JSON-based grill record store with atomic writes and state validation.
 - `cletus_guard_test_support.py` -- It provides test helpers that replace the production denylist and fingerprint index with temporary files during tests.
 - `cletus_handoff_claim.py` -- Defines regex patterns and functions to detect handoff orders, claims, and load local model facts.
-- `cletus_history.py` -- The file defines functions to read Discord chat history, add message links to replies, and identify the bot's own posts.
+- `cletus_history.py` -- A Python module providing chat history parsing, link attachment, and message digesting functions.
 - `cletus_library.py` -- The file defines a Python library wrapper that indexes wikilink pages and opens requested pages for a model.
 - `cletus_member.py` -- A Python function that answers a member message using injected dependencies, with silent failure handling and task filing.
 - `cletus_model.py` -- The file defines a streaming gateway with sources and ID filters, price-basis rewrites, and a truncated function.
-- `cletus_orders.py` -- Identifies owner orders in Discord messages, strips pass markers, and extracts the requested action.
+- `cletus_orders.py` -- Python code defining functions to identify the owner, extract order words, and handle pass markers in Discord messages.
 - `cletus_persona.py` -- It defines a load function that reads a conversational profile and appends Discord-specific instructions.
 - `cletus_pools.py` -- The file defines constants and functions to read markdown or text files from context pool folders.
 - `cletus_profiles.py` -- The file defines profile constants, a restricted profiles dictionary, and a ProfileError class with a name-checking function.
 - `cletus_prompt.py` -- The file defines constants, rules, and functions for building a system prompt with a data fence and hard rules.
-- `cletus_reply.py` -- The file defines a Discord bot reply handler with leak detection, rule checking, member resolution, and message handling functions.
-- `cletus_requests.py` -- Manages a JSONL request queue for a handler, using inotify to wake it when new requests arrive.
+- `cletus_reply.py` -- The file defines a Discord bot reply handler with leak detection, rule checking, member resolution, and ping functionality.
+- `cletus_requests.py` -- It defines functions to manage a JSONL request queue with file locking and tiered priority ordering.
 - `cletus_role_button.py` -- It defines classes for an opt-in Discord role button that toggles membership and records engagement events.
-- `cletus_snapshot.py` -- The file defines a !handoff command handler that saves Discord discussions to context files.
+- `cletus_snapshot.py` -- A Python module defining constants, helpers, and partial functions for saving Discord messages to context files.
 - `cletus_status.py` -- It defines functions that query APIs and files to produce a plain text status report.
 - `cletus_transcripts.py` -- It defines functions to append, read, and clear JSONL transcript files for conversation threads.
 - `cletus_voice.py` -- It defines functions to load, edit, and file voice notes for a Discord bot named Cletus.
@@ -127,24 +129,28 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `test_claude_client_config_import.py` -- A Python unittest file testing that claude_client and config modules correctly resolve CORE_REPO_ROOT from environment variables and defaults.
 - `test_cletus_characters.py` -- Tests for loading character book pages and validating character settings configuration.
 - `test_cletus_community.py` -- Tests for the community profile module including place checks, reply routing, and draft filtering.
-- `test_cletus_echo.py` -- Tests for the echo guard that ensures replies never repeat the input message back.
+- `test_cletus_echo.py` -- The file contains Python unit tests for a module named cletus_echo.
 - `test_cletus_engagement.py` -- The file contains Python unit tests for an engagement tracker and brain dump intake system with a fake Discord client.
 - `test_cletus_gateway.py` -- It contains Python unittest tests for a Cletus gateway module covering signatures, payloads, queueing, and routing.
 - `test_cletus_greeting.py` -- The file contains Python unit tests for a greeting feature using fake Discord objects and mocks.
+- `test_cletus_grill_round.py` -- It contains Python unit tests for a grill round module with a fake generator and temporary HOME.
+- `test_cletus_grill_store.py` -- Tests for cletus_grill_store verifying grill record creation, state transitions, and error handling in a temporary state folder.
 - `test_cletus_handler_handoff.py` -- Tests that handoff orders are filed, claims without orders are redrafted, and model facts reach the prompt.
-- `test_cletus_history.py` -- Tests for reading conversation history and adding message links to replies.
+- `test_cletus_history.py` -- The file contains Python unit tests for a Discord chat history reading and link resolution module.
 - `test_cletus_library.py` -- Tests for the library module that handles wikilink page reading and list filtering.
+- `test_cletus_long_message.py` -- Python unit tests verifying how long message attachments are processed for owners and members, including frozen state and length limits.
 - `test_cletus_member_messages.py` -- Tests for the member reply module covering privacy checks, task filing, and error handling.
 - `test_cletus_orders.py` -- Tests for the orders module determining who can give orders and handling pass notes.
 - `test_cletus_pools.py` -- It contains Python unittest test cases for Cletus's context pools with helper classes and test methods.
-- `test_cletus_profiles.py` -- The file defines unit tests for profile loading, validation, and session offer generation.
+- `test_cletus_profiles.py` -- The file defines unit tests for a cletus_profiles module covering profile loading, validation, and session offers.
 - `test_cletus_prompt.py` -- It is a Python test file with docstring, imports, helpers, and unittest classes for the Cletus gateway prompt and model stream.
-- `test_cletus_reply.py` -- It contains Python unittest tests for a Discord reply module with mock channels and message generators.
+- `test_cletus_reply.py` -- Tests for Cletus's Discord replies using unittest with mocked voice and filter dependencies.
 - `test_cletus_requests.py` -- The file contains Python unit tests for Cletus request handling, including reply, list, and history tests.
 - `test_cletus_role_button.py` -- The file contains Python unit tests for a Discord role button module using mocked network and client interfaces.
-- `test_cletus_snapshot.py` -- It is a Python unittest file that tests cletus_snapshot functionality.
+- `test_cletus_snapshot.py` -- A Python unittest file testing cletus_snapshot with helpers and test classes.
 - `test_cletus_status.py` -- A Python test file with mock API data, test classes, and a truncated final test method.
 - `test_cletus_thread.py` -- The file contains Python unittest tests for Cletus thread behavior including repeat detection and channel history simulation.
+- `test_cletus_transcript_dir.py` -- Python unit tests checking how the transcript directory is configured and loaded from a TOML config file.
 - `test_cletus_transcripts.py` -- The file contains Python unit tests for a transcript module, including a fake Discord client and validation checks for event fields.
 - `test_cletus_voice.py` -- A Python test file containing unit tests for a voice module's file handling, note splitting, and gap filing logic.
 - `test_command_allowlist.py` -- A Python unittest file testing command allowlist registration, enabling, confirmation, and decision logic.
