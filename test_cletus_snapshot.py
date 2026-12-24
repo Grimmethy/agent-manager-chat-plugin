@@ -218,5 +218,127 @@ class HandoffTests(SnapshotBase):
         self.assertEqual(rq.all_requests(), [])
 
 
+class NotSaidTests(unittest.TestCase):
+    def test_real_message_and_sentence(self):
+        words = "I also want you to respond to Sylva and Nilla the same way you respond to me."
+        sentence = "Ask the handler to set up Cletus to respond proactively to Sylva and Nilla in the Code Monkeys channel"
+        self.assertEqual(cs.not_said(sentence, words), ['Code Monkeys'])
+
+    def test_sentence_uses_only_owners_words(self):
+        words = "I want you to respond to Sylva and Nilla"
+        sentence = "respond to Sylva and Nilla"
+        self.assertEqual(cs.not_said(sentence, words), [])
+
+    def test_empty_sentence(self):
+        self.assertEqual(cs.not_said('', "some words"), [])
+
+    def test_three_asks_all_not_in_words(self):
+        words = "respond to me"
+        sentence = "Ask Cletus to respond to Sylva and Nilla in Code Monkeys and Discord"
+        result = cs.not_said(sentence, words)
+        self.assertIn('Sylva', result)
+        self.assertIn('Nilla', result)
+        self.assertIn('Code Monkeys', result)
+        self.assertNotIn('Discord', result)
+        self.assertNotIn('Cletus', result)
+
+    def test_code_monkeys_alone_is_a_name(self):
+        self.assertEqual(cs.not_said("Code Monkeys need it", ""), ['Code Monkeys'])
+
+    def test_channel_and_mention_are_listed_as_written(self):
+        self.assertEqual(cs.not_said("Post it in #general and tell @Bob", "respond to me"), ['#general', '@Bob'])
+
+    def test_channel_and_mention_the_owner_said_are_not_listed(self):
+        self.assertEqual(cs.not_said("Post it in #general and tell @Bob", "post it in general and tell bob"), [])
+
+    def test_punctuation_and_possessive_do_not_hide_a_name_or_count_as_said(self):
+        self.assertEqual(cs.not_said("Tell Sylva and Nilla", "Sylva, Nilla"), [])
+        self.assertEqual(cs.not_said("Tell Sylva", "Sylva's"), [])
+        self.assertEqual(cs.not_said("I need Marco", ""), ['Marco'])
+
+    def test_every_sentence_start_is_checked(self):
+        self.assertEqual(cs.not_said('Tell Sylva. Ask Nilla too. Then Marco decides', ''), ['Sylva', 'Nilla', 'Marco'])
+
+    def test_a_run_lists_only_the_words_the_owner_did_not_say(self):
+        self.assertEqual(cs.not_said('Ask Sylva Nilla', 'Sylva'), ['Nilla'])
+
+    def test_first_word_skipped_when_only_starting(self):
+        words = "build it"
+        sentence = "Please build it"
+        self.assertEqual(cs.not_said(sentence, words), [])
+
+
+class FileRequestNotSaidTests(SnapshotBase):
+    def test_row_stores_not_said_and_channel_is_messages(self):
+        msg = sent('build it', room=Room())
+        msg.channel.id = 111
+        cs.file_request(msg, words="build it",
+                        pass_sentence="Ask Cletus to set up in Code Monkeys",
+                        asker='owner')
+        [row] = rq.open_requests()
+        self.assertEqual(row['channel_id'], '111')
+        self.assertEqual(row['not_said'], ['Code Monkeys'])
+
+    def test_context_file_order_and_not_said(self):
+        msg = sent('build it', room=Room())
+        msg.channel.id = 111
+        cs.file_request(msg, words="build it",
+                        pass_sentence="Ask Cletus to set up in Code Monkeys",
+                        asker='owner')
+        text = self.context()
+        owner_words_start = text.index('build it')
+        reading_start = text.index('His reading (written by the model, may be wrong):')
+        not_said_start = text.index('Not said by the owner:')
+        self.assertLess(owner_words_start, reading_start)
+        self.assertLess(reading_start, not_said_start)
+        self.assertIn('Code Monkeys', text)
+
+    def test_no_not_said_when_all_words_match(self):
+        msg = sent('build it', room=Room())
+        msg.channel.id = 111
+        cs.file_request(msg, words="build it",
+                        pass_sentence="build it",
+                        asker='owner')
+        [row] = rq.open_requests()
+        self.assertNotIn('not_said', row)
+        text = self.context()
+        self.assertNotIn('Not said by the owner:', text)
+
+    def test_three_asks_all_in_file(self):
+        msg = sent('respond to me', room=Room())
+        msg.channel.id = 111
+        cs.file_request(msg, words="respond to me",
+                        pass_sentence="Ask Cletus to respond to Sylva and Nilla in Code Monkeys and Discord",
+                        asker='owner')
+        [row] = rq.open_requests()
+        self.assertIn('Sylva', row['not_said'])
+        self.assertIn('Nilla', row['not_said'])
+        self.assertIn('Code Monkeys', row['not_said'])
+        self.assertNotIn('Discord', row['not_said'])
+        text = self.context()
+        self.assertIn('Not said by the owner: Sylva, Nilla, Code Monkeys', text)
+
+
+class FileRequestOrderTests(SnapshotBase):
+    def test_header_order_and_the_list_below_data_heading(self):
+        msg = sent('build it', room=Room())
+        msg.channel.id = 111
+        cs.file_request(msg, words='build it', history='a member said this',
+                        pass_sentence='Ask Cletus to set up in Sylva and Nilla', asker='owner')
+        text = self.context()
+        order = [text.index(cs.DATA_HEADING), text.index('## What the asker said'), text.index('His reading'),
+                 text.index('Not said by the owner: Sylva, Nilla')]
+        self.assertEqual(order, sorted(order))
+        self.assertLess(text.index(cs.DATA_HEADING), text.index('a member said this'))
+
+    def test_no_reading_or_not_said_line_when_empty(self):
+        msg = sent('build it', room=Room())
+        msg.channel.id = 111
+        cs.file_request(msg, words='build it', pass_sentence='', asker='owner')
+        text = self.context()
+        self.assertNotIn('His reading', text)
+        self.assertNotIn('Not said by the owner', text)
+
+
 if __name__ == '__main__':
     unittest.main()
