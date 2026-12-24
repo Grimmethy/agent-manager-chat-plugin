@@ -200,7 +200,7 @@ class RouteTest(Base):
     def test_the_list_route(self):
         body = self.client.get("/api/chat/professions").get_json()
         self.assertTrue(body["ok"])
-        self.assertEqual(len(body["professions"]), 11)
+        self.assertEqual(len(body["professions"]), 12)
 
     def test_choosing_applies_the_profile_provider_with_the_claude_defaults(self):
         chat = self.new_chat()

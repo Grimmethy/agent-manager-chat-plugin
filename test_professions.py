@@ -17,7 +17,7 @@ import professions  # noqa: E402
 import test_no_live_service  # noqa: E402,F401  (any connection to the live dashboard fails the run)
 
 MIN_DISTANCE = 30  # CIE76 distance in Lab; the same threshold as static/profession-palette.js
-IDS = ["ceo", "developer", "security", "operator", "community-manager", "creative", "marketing", "customer-service", "shopkeeper", "accountant", "conversational"]
+IDS = ["ceo", "developer", "security", "operator", "community-manager", "creative", "marketing", "customer-service", "shopkeeper", "accountant", "conversational", "cletus-handler"]
 
 
 def _lab(hex_colour):
@@ -39,7 +39,7 @@ class ProfessionListTest(unittest.TestCase):
     def setUp(self):
         self.data = professions.load_professions()
 
-    def test_the_eleven_professions_are_listed_in_order_with_labels_and_hex_colours(self):
+    def test_the_twelve_professions_are_listed_in_order_with_labels_and_hex_colours(self):
         self.assertEqual([p["id"] for p in self.data["professions"]], IDS)
         for p in self.data["professions"]:
             self.assertTrue(p["label"].strip(), p["id"])
