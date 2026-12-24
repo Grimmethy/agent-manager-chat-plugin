@@ -13,7 +13,7 @@ PASS_INSTRUCTION = (
     'When the owner asks you for something you cannot answer or do from what you are given (a question whose answer you do '
     'not know, a name or thing you do not recognise, or something to look up, change, build, fix or file), say plainly what '
     f'you do not know or cannot do, and end your answer with one extra line starting "{PASS_MARKER}" that says in one short '
-    'sentence what is asked. This holds even when you also ask the owner for more detail. Never write it for chat that asks '
+    'sentence what is asked, naming the thing in full (the item, the file, the name) and never a bare "it", "them" or "that". Write that line only when you pass a request to my handler. Never write it for chat that asks '
     'for nothing or when your answer already covers what was asked, and never say yourself that you passed it on: a line '
     'saying so is added for you.'
 )
@@ -42,8 +42,13 @@ def _is_pass(line):
 
 
 def pass_sentence(reply):
-    '''What the PASS line(s) of a reply say is asked, or ''.'''
-    return ' '.join(line.strip().strip('*_ ')[len(PASS_MARKER):].strip('*_ ') for line in (reply or '').split('\n') if _is_pass(line)).strip()
+    '''What the PASS line(s) of a reply say is asked, or None when nothing is asked: no PASS line, an empty one, or one whose
+    only words are function words and bare pronouns (it, them, that...), so the handler could not tell what to do.'''
+    said = ' '.join(line.strip().strip('*_ ')[len(PASS_MARKER):].strip('*_ ') for line in (reply or '').split('\n') if _is_pass(line)).strip()
+    filler = {'the', 'a', 'an', 'to', 'please', 'do', 'fix', 'check', 'look', 'up', 'it', 'them', 'that', 'this', 'those', 'these', 'they', 'is', 'for', 'me', 'on', 'and', 'or', 'of', 'with', 'in'}
+    if not [word for word in re.findall(r"[a-z0-9']+", said.lower()) if word not in filler]:
+        return None
+    return said
 
 
 def split_pass(reply):

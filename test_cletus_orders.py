@@ -100,8 +100,17 @@ class ReplyGateTests(unittest.TestCase):
 class PassRuleTests(unittest.TestCase):
     def test_an_unanswerable_ask_is_passed_and_chat_or_a_full_answer_is_not(self):
         rule = co.PASS_INSTRUCTION
-        for wanted in ('do not know', 'do not recognise', 'also ask the owner for more detail', 'chat that asks', 'already covers'):
+        for wanted in ('do not know', 'do not recognise', 'chat that asks', 'already covers'):
             self.assertIn(wanted, rule)
+        self.assertNotIn('even when you also ask', rule)
+
+    def test_a_bare_pronoun_pass_line_is_not_passed(self):
+        self.assertIsNone(co.pass_sentence('...\nPASS: it'))
+        self.assertIsNone(co.pass_sentence('...\nPASS: '))
+        self.assertIsNone(co.pass_sentence('...\nPASS: look up it'))
+
+    def test_a_named_pass_line_is_passed(self):
+        self.assertEqual(co.pass_sentence('...\nPASS: look up the BTC price chart'), 'look up the BTC price chart')
 
 
 class OwnNoteTests(unittest.TestCase):
