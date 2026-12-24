@@ -9,6 +9,7 @@ Pure functions over the session dict; the route in routes/chat.py does the stora
 """
 from datetime import datetime, timezone
 
+import action_kinds
 import tool_log
 
 STATUSES = ("pending", "confirmed", "denied", "ran")
@@ -28,7 +29,8 @@ def record_proposals(entry: dict, proposals) -> None:
             continue
         stored.append({
             "proposalId": p["proposalId"], "repo": p["repo"], "argv": [str(a) for a in p["argv"]],
-            "why": str(p.get("why") or ""), "status": "pending", "decidedAt": None,
+            "why": str(p.get("why") or ""), "kind": p.get("kind") if isinstance(p.get("kind"), str) else None,
+            "status": "pending", "decidedAt": None, "dashboardConfirmedAt": None,
         })
     if stored:
         entry["commandProposals"] = stored
@@ -43,19 +45,40 @@ def find_proposal(session: dict, proposal_id: str):
     return None, None
 
 
-def decide(session: dict, proposal_id: str, action: str, now: str = None) -> dict:
+def decide(session: dict, proposal_id: str, action: str, now: str = None, source: str = "dashboard") -> dict:
     """Persisted owner decision: a pending proposal becomes 'confirmed' or 'denied' with decidedAt. LookupError when there is no such proposal, ValueError for an
     unknown action or one that is already decided (a second click can never run it twice)."""
     if action not in ("confirm", "deny"):
         raise ValueError("action must be confirm or deny")
+    if source not in ("dashboard", "discord"):
+        raise ValueError("source must be dashboard or discord")
     _, proposal = find_proposal(session, proposal_id)
     if proposal is None:
         raise LookupError(proposal_id)
-    if proposal.get("status") != "pending":
-        raise ValueError(f"this proposal is already {proposal.get('status')}")
-    proposal["status"] = "confirmed" if action == "confirm" else "denied"
-    proposal["decidedAt"] = now or _now_iso()
+    status = proposal.get("status")
+    awaiting_dashboard = status == "pending_dashboard" and source == "dashboard"
+    if status != "pending" and not awaiting_dashboard:
+        raise ValueError(f"this proposal is already {status}")
+    stamp = now or _now_iso()
+    if action == "deny":
+        proposal["status"] = "denied"
+        proposal["decidedAt"] = stamp
+        return proposal
+    if source == "discord" and action_kinds.is_dangerous(proposal.get("kind")):
+        proposal["status"] = "pending_dashboard"  # a Discord order alone never runs a dangerous kind
+        return proposal
+    proposal["status"] = "confirmed"
+    proposal["decidedAt"] = stamp
+    if source == "dashboard":
+        proposal["dashboardConfirmedAt"] = stamp
     return proposal
+
+
+def may_run(proposal: dict) -> bool:
+    """True only for a confirmed proposal; a dangerous kind also needs the dashboard confirm recorded."""
+    if proposal.get("status") != "confirmed":
+        return False
+    return not action_kinds.is_dangerous(proposal.get("kind")) or bool(proposal.get("dashboardConfirmedAt"))
 
 
 def record_execution(session: dict, proposal_id: str, reply) -> dict:
@@ -89,6 +112,8 @@ def context_note(entry: dict) -> str:
         status = p.get("status")
         if status == "pending":
             lines.append(f"[Proposed command awaiting the owner's confirmation (not run): {cmd}]")
+        elif status == "pending_dashboard":
+            lines.append(f"[Proposed command waiting for the owner's dashboard confirm (not run): {cmd}]")
         elif status == "denied":
             lines.append(f"[The owner denied the proposed command (not run): {cmd}]")
         else:

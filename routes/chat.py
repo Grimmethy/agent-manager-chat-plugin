@@ -805,13 +805,14 @@ def api_chat_command_decide(session_id, proposal_id, action):
     if not session or session.get("status") != "active":
         abort(404)
     try:
-        proposal = command_runs.decide(session, proposal_id, action)
+        proposal = command_runs.decide(session, proposal_id, action, source="dashboard")
     except LookupError:
         abort(404, description="no such command proposal")
     except ValueError as e:
         abort(409 if "already" in str(e) else 400, description=str(e))
     _write_session(CHAT_STORAGE_DIR, session)  # the decision is on disk before anything runs
-    if action == "confirm":
+    # FF-4: a dangerous kind (command_runs.decide, action_kinds.is_dangerous) confirmed from Discord stays pending_dashboard and runs only after this dashboard confirm.
+    if action == "confirm" and command_runs.may_run(proposal):
         try:
             reply = internal_api_client.run_command(proposal["argv"], proposal["repo"], proposal_id, proposal["decidedAt"], session_id)
         except internal_api_client.InternalApiError as e:
