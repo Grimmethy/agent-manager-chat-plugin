@@ -8,6 +8,7 @@ and counted (cletus_community_profile.in_place is the allowlist check).
 '''
 import asyncio
 import logging
+import os
 import threading
 
 import cletus_library
@@ -15,8 +16,23 @@ import cletus_community_profile as ccp
 import cletus_discord_config as cdc
 import cletus_greeting
 import cletus_reply
+import cletus_requests
+import cletus_transcripts
+import cletus_voice
 
 log = logging.getLogger('discord_gateway')
+
+# A member asks to have their own messages removed from the transcripts; the owner confirms with the request id.
+REMOVE_COMMAND = '!forget-me'
+CONFIRM_COMMAND = '!confirm-removal'
+
+
+def _file_transcript_failure(thread_id, error_name):
+    '''File a task saying the transcript disk cannot be written (at most once a day; a failed filing is retried next time).'''
+    cletus_voice.file_once(os.path.join(cletus_requests.state_dir(), 'transcript-write-filed'),
+                           'Cletus cannot write his transcripts',
+                           f'Writing a transcript record failed ({error_name}, thread {thread_id}). The disk may be full or '
+                           'unwritable. Cletus keeps answering; check transcript_dir in his settings.')
 
 PLACEHOLDER_CHANNEL_ID = 'OWNER_SET_CHANNEL_ID'
 # Least intents: guild events, guild messages, guild reactions, message content and server members
@@ -37,6 +53,102 @@ class CletusGateway:
         self.on_allowed_event = on_allowed_event
         self.handled_count = 0
         self.ignored_count = 0
+        self.owner_user_id = ''
+        self.recording = False  # turned on at startup once the transcript directory is set from the settings
+        self.notify_owner = None  # async callable(text): a plain message in the owner's channel
+        self.file_task = _file_transcript_failure
+        self._write_failing = False
+        self._tasks = set()
+
+    def _in_place(self, channel_id, parent_id):
+        return ccp.in_place(None if channel_id is None else str(channel_id), None if parent_id is None else str(parent_id), self.place)
+
+    def _spawn(self, coro):
+        try:
+            task = asyncio.get_running_loop().create_task(coro)
+        except RuntimeError:
+            coro.close()
+            return None
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return task
+
+    async def _notify_owner(self, text):
+        if self.notify_owner is None:
+            log.warning('No owner channel to post to: %s', text)
+            return
+        try:
+            await self.notify_owner(text)
+        except Exception:
+            log.exception('Could not post a notice to the owner')
+
+    def _alert(self, text):
+        # Once per failure streak: the alert's own post is recorded too, and must not alert again while the disk is down.
+        if self._write_failing:
+            return
+        cdc.set_status('error', 'a transcript could not be written')
+        log.error('Cletus %s', text)
+        self._spawn(self._notify_owner(f'(My {text}. I am still answering; the record is filed.)'))
+
+    def _file_failure(self, thread_id, exc):
+        if self._write_failing:
+            return
+        if self._spawn(asyncio.to_thread(self.file_task, str(thread_id), type(exc).__name__)) is None:
+            threading.Thread(target=self.file_task, args=(str(thread_id), type(exc).__name__), daemon=True).start()
+
+    def record(self, thread_id, event):
+        '''Append one transcript record. Never raises: a disk failure alerts the owner and files it; the next record tries again.'''
+        if not self.recording:
+            return None
+        try:
+            status = cletus_transcripts.safe_append_event(str(thread_id), event, self._alert, self._file_failure)
+        except ValueError:
+            log.exception('Cletus transcript record was malformed')
+            return None
+        self._write_failing = status == cletus_transcripts.STATUS_FAILED
+        return status
+
+    async def on_discord_message(self, message, bot_user_id):
+        '''One Discord message: record his own replies, handle the removal commands, and route the rest to the handler.'''
+        channel = message.channel
+        parent = getattr(channel, 'parent_id', None)
+        author = message.author
+        content = message.content or ''
+        if author.bot:
+            if bot_user_id is not None and str(author.id) == str(bot_user_id) and self._in_place(channel.id, parent):
+                self.record(channel.id, {'direction': 'out', 'content': content, 'user': str(author.id), 'kind': 'reply'})
+            return
+        is_owner = str(author.id) == str(self.owner_user_id)
+        words = content.split()
+        if words and words[0] in (REMOVE_COMMAND, CONFIRM_COMMAND) and self._in_place(channel.id, parent):
+            if words[0] == REMOVE_COMMAND:
+                await self._request_removal(message, content)
+            elif is_owner:
+                await self._confirm_removal(message, words)
+            return
+        if is_owner or cletus_reply.is_addressed_to_cletus(message, bot_user_id):
+            if self.handle_event('message', channel.id, parent, message):
+                self.record(channel.id, {'direction': 'in', 'content': content, 'user': str(author.id), 'kind': 'message'})
+
+    async def _request_removal(self, message, content):
+        member = str(message.author.id)
+        self.record(message.channel.id, {'direction': 'in', 'content': content, 'user': member, 'kind': 'message'})
+        notice = cletus_transcripts.request_removal(str(message.channel.id), member)
+        # Nothing is removed until the owner confirms.
+        await self._notify_owner(f"{notice['text']} To confirm, send: {CONFIRM_COMMAND} {notice['request_id']}")
+
+    async def _confirm_removal(self, message, words):
+        request_id = words[1] if len(words) > 1 else ''
+        self.record(message.channel.id, {'direction': 'in', 'content': f'{CONFIRM_COMMAND} {request_id}',
+                                         'user': str(message.author.id), 'kind': 'approval'})
+        result = cletus_transcripts.confirm_removal(request_id)
+        if result['status'] == cletus_transcripts.STATUS_OK:
+            text = f"Removal {request_id} done: {result['archived_count']} line(s) archived and removed."
+        elif result['status'] == cletus_transcripts.STATUS_NOT_FOUND:
+            text = f'No pending removal with id {request_id}.'
+        else:
+            text = f"Removal {request_id} failed ({result.get('error', 'error')}); nothing was removed. Confirm again to retry."
+        await self._notify_owner(text)
 
     def handle_event(self, kind, channel_id, parent_id=None, payload=None):
         '''Route one event. Only the clankers channel and its threads are handled; the rest is ignored and counted.'''
@@ -58,6 +170,8 @@ class CletusGateway:
             await member.add_roles(role)
         else:
             await member.remove_roles(role)
+        self.record(self.place['channel_id'], {'direction': 'out', 'user': 'cletus', 'kind': 'tool_call',
+                                               'content': f"{'added' if add else 'removed'} the opt-in role for member {getattr(member, 'id', '?')}"})
 
     def on_disconnect(self):
         cdc.set_status('disconnected', 'reconnecting')
@@ -91,12 +205,7 @@ def build_discord_client(gateway):
                 await hook()
 
         async def on_message(self, message):
-            if message.author.bot:
-                return
-            channel = message.channel
-            is_owner = str(message.author.id) == gateway.owner_user_id
-            if is_owner or cletus_reply.is_addressed_to_cletus(message, self.user.id):
-                gateway.handle_event('message', channel.id, getattr(channel, 'parent_id', None), message)
+            await gateway.on_discord_message(message, getattr(self.user, 'id', None))
 
         async def on_member_join(self, member):
             await greet_new_member(gateway, member)
@@ -152,6 +261,11 @@ def start_discord_gateway(config_path=None, on_allowed_event=None):
                                                              book=config['book'])
     gateway = CletusGateway(config['channel_id'], config['opt_in_role_id'], handler, config['extra_channel_ids'])
     gateway.owner_user_id = config['owner_user_id']
+    try:
+        cletus_transcripts.set_transcript_dir(cdc.get_transcript_dir(config_path))
+        gateway.recording = True
+    except (cdc.ConfigError, KeyError) as exc:
+        log.error('Cletus transcripts are off: the transcript directory could not be read (%s)', type(exc).__name__)
     if config.get('start_channel_id'):  # without a start channel nobody is greeted
         gateway.greeter = cletus_greeting.Greeter(config['start_channel_id'], config.get('welcome_channel_id', ''), config.get('greeting_text', ''))
     ccp.PLACE['channel_id'] = config['channel_id']
@@ -164,6 +278,12 @@ def start_discord_gateway(config_path=None, on_allowed_event=None):
     if hasattr(handler, 'reply'):
         # io-ok: only stores the client object on the handler (the function make_handler returns); no model call, no reload
         handler.client = client  # the handler's !ping command passes it to handle_ping_one_member
+
+    async def _post_to_owner(text):
+        # A plain message in the owner's channel (the configured clankers channel).
+        channel = client.get_channel(int(config['channel_id'])) or await client.fetch_channel(int(config['channel_id']))
+        await channel.send(text)
+    gateway.notify_owner = _post_to_owner
 
     if config['opt_in_role_id']:
         _attach_role_button(client, gateway, config)
