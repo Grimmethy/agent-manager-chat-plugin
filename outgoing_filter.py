@@ -11,6 +11,7 @@ import re
 import sqlite3
 from dataclasses import dataclass, field
 
+import cletus_requests
 import tool_log
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -19,7 +20,8 @@ FINGERPRINT_INDEX = os.path.join(HERE, 'outgoing_fingerprints.sqlite')
 # no names. Same place as the other Cletus settings (cletus_discord_config.py); CLETUS_OUTGOING_DENYLIST overrides the path.
 DENYLIST_DEFAULT = '~/.config/cletus-discord/outgoing_denylist.json'
 DENYLIST_PATH = os.path.expanduser(os.environ.get('CLETUS_OUTGOING_DENYLIST') or DENYLIST_DEFAULT)
-LOG_PATH = os.path.join(HERE, 'outgoing_filter.log.jsonl')
+# The block log lives in the bot's state folder, never in the repo: a tracked file there blocks checkout sync.
+LOG_PATH = os.path.join(cletus_requests.state_dir(), 'outgoing_filter.log.jsonl')
 ATTRIBUTION_INDEX = os.path.join(HERE, 'outgoing_attribution.json')
 FALLBACK = 'I cannot share that.'
 # Sent in place of a reply when the real send raised: a fixed line, never the reply text.
@@ -168,10 +170,14 @@ def _log_block(text, verdict):
         'end': primary.end,
     }
     target = os.path.abspath(LOG_PATH)
-    os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
-    with open(target, 'a', encoding='utf-8') as f:
-        f.write(json.dumps(line) + '\n')
-    os.chmod(target, 0o600)
+    try:
+        os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
+        with open(target, 'a', encoding='utf-8') as f:
+            f.write(json.dumps(line) + '\n')
+        os.chmod(target, 0o600)
+    except OSError:
+        # An unwritable log never changes the verdict: the block stands and only this row is lost.
+        pass
 
 
 def _plain(text):
