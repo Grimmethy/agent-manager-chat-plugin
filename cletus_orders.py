@@ -17,6 +17,9 @@ PASS_INSTRUCTION = (
     'for nothing or when your answer already covers what was asked, and never say yourself that you passed it on: a line '
     'saying so is added for you.'
 )
+_ACTION_STEMS = r'fil(?:e|es|ed|ing)|build(?:s|ing)?|fix(?:es|ed|ing)?|chang(?:e|es|ed|ing)|sen[dt](?:s|ing)?|mark(?:s|ed|ing)?|look(?:s|ed|ing)?\s+up'
+ACTION_RE = re.compile(r'\b(?:' + _ACTION_STEMS + r')\b', re.I)
+PROMISE_RE = re.compile(r'\bI(?:[\x27\u2019]ll|\s+will|[\x27\u2019]m\s+going\s+to|\s+am\s+going\s+to)\b[^.!?\n]*?\b(?:' + _ACTION_STEMS + r')\b', re.I)
 PASSED = '(Passed to my handler. The handler chat is open.)'
 QUEUED = '(Passed to my handler. The handler chat is closed, so it is not picked up yet.)'
 NOT_PASSED = '(This was not recorded: I could not pass that on to my handler.)'
@@ -47,6 +50,14 @@ def split_pass(reply):
     '''Take the PASS line(s) out of a reply. Returns (reply without them, whether there was one).'''
     kept = [line for line in reply.split('\n') if not _is_pass(line)]
     return '\n'.join(kept).strip(), len(kept) != len(reply.split('\n'))
+
+
+def needs_pass(owner_text, reply):
+    '''True when an owner request, or a promise to act, is answered without a PASS line, so the handler must be told.'''
+    reply = str(reply or '')
+    if split_pass(reply)[1]:
+        return False
+    return bool(ACTION_RE.search(str(owner_text or '')) or PROMISE_RE.search(strip_pass_notes(reply)[0]))
 
 
 def is_owner(message, owner_id):
