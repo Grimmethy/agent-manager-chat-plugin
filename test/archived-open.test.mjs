@@ -41,3 +41,19 @@ test('a restore never deletes anything on the screen side', () => {
   const m = method('restoreChat');
   for (const banned of ['DELETE', "method: 'DELETE'", 'removeItem', 'unlink']) assert.ok(!m.includes(banned), banned);
 });
+
+test('a restore that worked closes the switcher, opens the chat once and refreshes twice', () => {
+  const m = method('restoreChat');
+  assert.equal(m.split('await this.refresh()').length - 1, 2, 'refresh runs before and after the open');
+  assert.ok(m.includes('this.setOpen(false)'), 'the switcher closes on success');
+  assert.equal(m.split('await this.onSelect(id)').length - 1, 1, 'the chat opens once');
+  assert.ok(m.indexOf('this.setOpen(false)') < m.indexOf('await this.onSelect(id)'));
+});
+
+test('a refused restore does not block a later one: each call decides from its own answer and opens its own id', () => {
+  const m = method('restoreChat');
+  const set = m.indexOf('this.archiveNote = restoreOutcome(status, body)');
+  const gate = m.indexOf('if (this.archiveNote.ok) {');
+  assert.ok(set > 0 && gate > set, 'this call sets the answer before the gate reads it');
+  assert.ok(m.indexOf('await this.onSelect(id)') > gate, 'the chat opened is the id of this call');
+});
