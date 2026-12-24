@@ -238,6 +238,8 @@ class _LocalModel:
         book = await asyncio.to_thread(self._characters, prompt['user'])
         system = f'{voice}\n\n{self._persona}\n\n{ccp.RULES}{known}{book}\n\n{cletus_voice.INSTRUCTION}\n\n{cletus_orders.PASS_INSTRUCTION}'
         shown = cletus_orders.strip_pass_notes(self._history)[0]  # or he writes them himself, with nothing behind them
+        if not cletus_echo.asks_again(prompt['user']):
+            shown = cletus_history.digest_own(shown)  # his earlier replies as topics only, unless the owner asks to hear them again
         earlier = f'\n\n{cletus_history.HEADING}\n\n{shown}\n\n{cletus_history.ENDING}' if self._history else ''
         self.attached = f'{report}\n{self._history}{book}'
         text = (f"{system}\n\nStatus report, read just now (use it only when the owner asks about the work):\n"
@@ -383,7 +385,14 @@ async def answer_member_message(message, owner_id, bot_user_id, generate, voice_
         log.exception('Cletus could not read the earlier messages for a member')
         note = NO_HISTORY_NOTE
         await asyncio.to_thread(cletus_history.file_gap)
-    earlier = f'\n\n{cletus_history.HEADING}\n\n{cletus_orders.strip_pass_notes(history)[0]}\n\n{MEMBER_HISTORY_END}' if history else ''
+    def member_earlier(member_text):
+        # His own earlier replies as topics only, unless the member's words ask to hear them again. The guard still gets the full history.
+        if not history:
+            return ''
+        shown = cletus_orders.strip_pass_notes(history)[0]
+        if not cletus_echo.asks_again(member_text):
+            shown = cletus_history.digest_own(shown)
+        return f'\n\n{cletus_history.HEADING}\n\n{shown}\n\n{MEMBER_HISTORY_END}'
 
     def member_generate(member_text):
         # Runs in the worker thread that answer_member runs in, so the model call blocks only that thread.
@@ -392,7 +401,7 @@ async def answer_member_message(message, owner_id, bot_user_id, generate, voice_
         if pools:
             known = cletus_pools.load(pools[0], pools[1], pools[2], member=True)[0]
         written = cletus_characters.load(member_text, history, book)[0] if book else ''
-        prompt = f'{voice}\n\n{persona}\n\n{ccp.RULES}\n\n{known}\n\n{written}{earlier}\n\n{MEMBER_INSTRUCTION}\n\nMember: {member_text}\n\nCletus:'
+        prompt = f'{voice}\n\n{persona}\n\n{ccp.RULES}\n\n{known}\n\n{written}{member_earlier(member_text)}\n\n{MEMBER_INSTRUCTION}\n\nMember: {member_text}\n\nCletus:'
         answer = cletus_echo.guard(generate, member_text, history)(prompt, num_predict=500)
         reply = cletus_voice.split_note((answer.get('response') or '').strip())[0]  # a note or a pass line is dropped, never acted on
         reply = cletus_orders.strip_pass_notes(cletus_orders.split_pass(reply)[0])[0]
