@@ -5,6 +5,7 @@
 
 export const NOTE_MS = 5000;
 export const NOTE_NOT_SAVED = 'Not saved -- the switch went back';
+export const NOTE_NOT_TOLD = 'Manager not told';
 
 export function linkUrl(chatId) {
   return `api/chat/${encodeURIComponent(chatId)}/manager-link`;
@@ -21,6 +22,7 @@ export class ManagerLink {
     this.saving = false;  // one PATCH at a time, for any chat
     this.note = '';
     this.noteTimer = null;
+    this.told = true;  // false while a summary is waiting for the manager
     const doc = slot.ownerDocument;
     this.button = doc.createElement('button');
     this.button.setAttribute('type', 'button');
@@ -40,6 +42,7 @@ export class ManagerLink {
     this.chatId = null;
     this.connected = false;
     this.readOk = false;
+    this.told = true;
     this.note = '';
     if (this.noteTimer) this.clearTimer(this.noteTimer);
     this.noteTimer = null;
@@ -55,6 +58,7 @@ export class ManagerLink {
       this.chatId = chatId;
       this.connected = false;
       this.readOk = false;
+      this.told = true;
       this.note = '';
     }
     this.draw();
@@ -70,6 +74,7 @@ export class ManagerLink {
     if (body) {
       this.readOk = true;
       this.connected = body.connected;
+      this.told = body.told !== false;
     }
     this.draw();
   }
@@ -84,13 +89,14 @@ export class ManagerLink {
     this.connected = want;
     this.draw();
     let ok = false;
+    let body = null;
     try {
       const res = await this.fetch(linkUrl(id), {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ connected: want }),
       });
-      const body = await res.json();
+      body = await res.json();
       ok = res.ok && body.ok === true;
     } catch (e) {
       ok = false;
@@ -102,6 +108,7 @@ export class ManagerLink {
       this.draw();
       return;
     }
+    if (ok) this.told = body.told !== false;
     if (!ok) {
       this.connected = was;
       this.note = NOTE_NOT_SAVED;
@@ -128,7 +135,8 @@ export class ManagerLink {
     b.textContent = !bound ? 'Talk to me'
       : !this.readOk ? 'Talk to me (unavailable)'
       : on ? 'Talks to the manager' : 'Owner only';
-    this.noteEl.textContent = this.note;
-    this.noteEl.hidden = !this.note;
+    const text = this.note || (this.told ? '' : NOTE_NOT_TOLD);
+    this.noteEl.textContent = text;
+    this.noteEl.hidden = !text;
   }
 }

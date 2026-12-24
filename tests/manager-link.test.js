@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { ManagerLink, NOTE_MS, NOTE_NOT_SAVED } from '../static/manager-link.js';
+import { ManagerLink, NOTE_MS, NOTE_NOT_SAVED, NOTE_NOT_TOLD } from '../static/manager-link.js';
 
 // Minimal fake DOM: only what ManagerLink touches.
 function fakeEl(tag) {
@@ -64,6 +64,21 @@ test('a failed PATCH puts the switch back and shows the note for 5 seconds', asy
   assert.equal(NOTE_MS, 5000);
   timers.pending[0].fn();
   assert.equal(ml.note, '');
+});
+
+test('a summary still waiting (told:false) shows "Manager not told" and no timer clears it', async () => {
+  const timers = fakeTimers();
+  const fetchImpl = fakeFetch(async (url, opts) => (
+    opts.method === 'PATCH'
+      ? jsonRes({ ok: true, connected: true, told: false })
+      : jsonRes({ ok: true, connected: false, told: true })
+  ));
+  const ml = new ManagerLink(fakeSlot(), { fetchImpl, setTimer: timers.setTimer, clearTimer: timers.clearTimer });
+  await ml.load('A');
+  await ml.toggle();
+  assert.equal(ml.noteEl.textContent, NOTE_NOT_TOLD);
+  assert.equal(ml.noteEl.hidden, false);
+  assert.equal(timers.pending.length, 0);
 });
 
 test('after clear() a tap sends no PATCH and the button is disabled', async () => {
