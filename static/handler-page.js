@@ -11,6 +11,31 @@
 
 const WRAP = 'overflow-wrap: anywhere';
 
+// Draws (or clears) the block in `host`. The open/closed state lives in `openMap` (session id -> boolean) and is
+// reapplied after every redraw. A bad payload clears the host instead of throwing.
+export function drawHandlerBlock(host, handlerPage, esc, sessionId, openMap) {
+  if (!host) return;
+  if (!handlerPage) { host.innerHTML = ''; return; }
+  let html;
+  try {
+    html = handlerPageHtml(handlerPage, esc);
+  } catch (e) {
+    host.innerHTML = '';
+    if (typeof console !== 'undefined') console.warn('handler page not drawn:', e && e.message);
+    return;
+  }
+  host.innerHTML = html;
+  const d = host.querySelector('details.handler-page');
+  if (d) d.open = openMap.get(sessionId) === true;
+}
+
+// Records a details toggle for the session. `toggle` does not bubble, so the caller listens with capture.
+export function noteHandlerToggle(openMap, sessionId, target) {
+  if (target && typeof target.matches === 'function' && target.matches('details.handler-page')) {
+    openMap.set(sessionId, target.open === true);
+  }
+}
+
 export function handlerPageHtml(handlerPage, esc) {
   if (typeof esc !== 'function') {
     throw new TypeError('handlerPageHtml: esc must be a function');

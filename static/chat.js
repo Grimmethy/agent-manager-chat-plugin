@@ -52,6 +52,9 @@ import { applyEffects, readReducedMotion, watchReducedMotion } from "./chat-effe
 // Questions this chat sent up the chain: what to say about each, and the stream that says when an answer arrived.
 import { questionRows, answerRow, replyRole, createQuestionWatcher } from "./question-view.js";
 import { ManagerLink } from "./manager-link.js";
+// The handler block above the transcript; open/closed state is kept per session id.
+import { drawHandlerBlock, noteHandlerToggle } from "./handler-page.js";
+const handlerOpenBySession = new Map();
 
 const questionWatcher = createQuestionWatcher(() => (typeof EventSource === 'undefined' ? null : new EventSource('api/chat/question-events')));
 
@@ -281,6 +284,7 @@ class ChatPane {
     <select class="chat-project-select" aria-label="Project this chat acts on"></select>
   </div>
   <div class="chat-body">
+    <div class="chat-handler-host"></div>
     <div class="chat-transcript-host"></div>
     <div class="chat-question-strip" role="status" hidden></div>
     <textarea class="chat-input" rows="3" placeholder="Talk to the chat... (Enter to send, Shift+Enter for a new line)"></textarea>
@@ -336,6 +340,8 @@ class ChatPane {
     this.projectSelect.addEventListener('change', () => this.changeProject(this.projectSelect.value));
     this.loadProjects();
     this.transcriptEl = q('.chat-transcript-host');
+    this.handlerEl = q('.chat-handler-host');
+    this.handlerEl.addEventListener('toggle', (e) => noteHandlerToggle(handlerOpenBySession, this.sessionId, e.target), true);
     this.input = q('.chat-input');
     this.sendBtn = q('.chat-send-btn');
 
@@ -407,6 +413,7 @@ class ChatPane {
     } else {
       this.loadManagerLink();
     }
+    this.drawHandlerPage(session);
     this.onSessionChange(session);
   }
 
@@ -755,6 +762,12 @@ class ChatPane {
     }
   }
 
+  // Inserts the handler block above the transcript when the loaded chat carries one, removes it otherwise.
+  drawHandlerPage(answer) {
+    if (!this.handlerEl) return;
+    drawHandlerBlock(this.handlerEl, answer && answer.handlerPage, escapeHtml, this.sessionId, handlerOpenBySession);
+  }
+
   async send() {
     if (this.isSending || this.answering) return;
     const message = this.input.value.trim();
@@ -879,6 +892,7 @@ class ChatPane {
       this.sendBtn.textContent = 'Send';
     }
     this.render();
+    this.drawHandlerPage(this.session);
     this.onSessionChange(this.session);
     this.refreshQuestions(); // the reply may have asked something, or an answer was waiting for this turn to end
   }
