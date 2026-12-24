@@ -23,7 +23,7 @@ ASK_OWNER = "ask the owner"
 REFUSED = "refused: chat is cut off from its manager"
 DIRECTIONS = ("ask", "incoming")
 
-__all__ = ["connected", "set_connected", "check", "ASK_OWNER", "REFUSED", "LINKS_DIRNAME", "DIRECTIONS"]
+__all__ = ["connected", "changed_at", "set_connected", "check", "links_dir", "pending_path", "ASK_OWNER", "REFUSED", "LINKS_DIRNAME", "DIRECTIONS"]
 
 
 def default_storage_dir() -> Path:
@@ -64,6 +64,41 @@ def connected(chat_id: str, storage_dir=None) -> bool:
         _warn(chat_id, f"no boolean 'connected' in {raw[:80]!r}")
         return True
     return value
+
+
+def _warn_time(chat_id: str, reason: str):
+    print(f"manager_link: changedAt for chat {chat_id} cannot be read ({reason}); no summary will be sent", file=sys.stderr)
+
+
+def changed_at(chat_id: str, storage_dir=None):
+    """When the flag was last saved ("%Y-%m-%dT%H:%M:%SZ"), or None when it cannot be read. Read-only."""
+    path = _path(chat_id, storage_dir)
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeDecodeError) as e:
+        _warn_time(chat_id, f"{type(e).__name__}: {e}")
+        return None
+    try:
+        value = json.loads(raw).get("changedAt")
+        time.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
+    except (ValueError, TypeError, AttributeError) as e:
+        _warn_time(chat_id, f"no valid 'changedAt': {e}")
+        return None
+    return value
+
+
+def links_dir(storage_dir=None) -> Path:
+    """The side folder for flag files, pending summaries and the summary ledger. The only place these live."""
+    base = Path(storage_dir) if storage_dir is not None else default_storage_dir()
+    return base / LINKS_DIRNAME
+
+
+def pending_path(chat_id: str, storage_dir=None) -> Path:
+    """Where a summary that could not be posted is kept until the next reconnect. Validates the chat id."""
+    _path(chat_id, storage_dir)  # refuses an unsafe id (ValueError)
+    return links_dir(storage_dir) / f"{chat_id}.pending.json"
 
 
 def set_connected(chat_id: str, on: bool, storage_dir=None) -> None:

@@ -1,12 +1,14 @@
 """Routes for a chat's link to its manager (manager_link.py holds the flag and the rules).
 
-GET/PATCH /api/chat/<id>/manager-link read and set the "talk to me" flag. POST /api/chat/<id>/from-manager puts manager text into the
+GET/PATCH /api/chat/<id>/manager-link read and set the "talk to me" flag, and report `told`: False while a summary is waiting for the
+manager. A cut-off to connected PATCH sends the summary (manager_summary.py). POST /api/chat/<id>/from-manager puts manager text into the
 chat as a user turn (no model call), and answers 409 while the chat is cut off. Every route is request-driven; nothing is polled.
 """
 from flask import Blueprint, jsonify, request
 
 import chat_sessions
 import manager_link
+import manager_summary
 
 manager_link_bp = Blueprint("manager-link-bp", __name__)
 
@@ -24,9 +26,10 @@ def _error(message, code):
 def api_chat_manager_link_get(session_id):
     try:
         on = manager_link.connected(session_id, _storage())
+        told = manager_summary.told_for(session_id, _storage())
     except ValueError:
         return _error("Invalid chat id", 400)
-    return jsonify({"ok": True, "connected": on})
+    return jsonify({"ok": True, "connected": on, "told": told})
 
 
 @manager_link_bp.route("/api/chat/<session_id>/manager-link", methods=["PATCH"])
@@ -35,13 +38,22 @@ def api_chat_manager_link_set(session_id):
     value = data.get("connected") if isinstance(data, dict) else None
     if not isinstance(value, bool):
         return _error("Body must be {\"connected\": true or false}", 400)
+    storage = _storage()
     try:
-        manager_link.set_connected(session_id, value, _storage())
+        was = manager_link.connected(session_id, storage)
+        # Read before set_connected, which overwrites changedAt (the cut-off time the summary is taken from).
+        since = manager_link.changed_at(session_id, storage)
+        if value != was:  # a repeat cut-off or reconnect writes nothing, so the cut-off time is kept
+            manager_link.set_connected(session_id, value, storage)
+        if value and not was:
+            told = manager_summary.on_reconnect(session_id, since, chat_sessions.get_session(storage, session_id), storage)
+        else:
+            told = manager_summary.told_for(session_id, storage)
     except ValueError:
         return _error("Invalid chat id", 400)
     except OSError as e:
         return _error(f"Could not save the flag: {e}", 500)
-    return jsonify({"ok": True, "connected": value})
+    return jsonify({"ok": True, "connected": value, "told": told})
 
 
 @manager_link_bp.route("/api/chat/<session_id>/from-manager", methods=["POST"])
