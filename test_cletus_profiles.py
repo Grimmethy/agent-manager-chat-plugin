@@ -105,7 +105,7 @@ class ProfileTests(unittest.TestCase):
     def test_shipped_profiles_load(self):
         profiles, refused = cp.load_profiles(PROFILES)
         self.assertEqual(refused, [])
-        self.assertEqual(sorted(profiles), ['accountant', 'builder', 'ceo', 'community-manager', 'conversational', 'creative', 'customer-service', 'developer', 'marketing', 'operator', 'property-forager', 'security', 'shopkeeper'])
+        self.assertEqual(sorted(profiles), ['accountant', 'builder', 'ceo', 'cletus-handler', 'community-manager', 'conversational', 'creative', 'customer-service', 'developer', 'marketing', 'operator', 'property-forager', 'security', 'shopkeeper'])
 
     def test_builder_offered_github_tools(self):
         offer = cp.session_offer('builder', PROFILES)
@@ -312,7 +312,7 @@ class SecurityTests(unittest.TestCase):
         for name, expected in (('property-forager', PROPERTY_FORAGER), ('builder', BUILDER)):
             with open(os.path.join(PROFILES, name + '.json'), encoding='utf-8') as f:
                 self.assertEqual(json.load(f), expected, name)
-        self.assertEqual(sorted(cp.load_profiles(PROFILES)[0]), ['accountant', 'builder', 'ceo', 'community-manager', 'conversational', 'creative', 'customer-service', 'developer', 'marketing', 'operator', 'property-forager', 'security', 'shopkeeper'])
+        self.assertEqual(sorted(cp.load_profiles(PROFILES)[0]), ['accountant', 'builder', 'ceo', 'cletus-handler', 'community-manager', 'conversational', 'creative', 'customer-service', 'developer', 'marketing', 'operator', 'property-forager', 'security', 'shopkeeper'])
 
     def test_the_security_offer_has_no_tools_and_the_security_profile_is_not_wired_into_discord(self):
         self.assertEqual(cp.session_offer('security', PROFILES)['tools'], [])
