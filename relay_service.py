@@ -15,12 +15,15 @@ Built against an injected browser client (stub for tests, real for production).
 """
 
 import asyncio
+import logging
 from datetime import datetime, timezone
 
 import browser_client
 import approval_flow as _approval_flow_module
 import stop_mechanism
 import cletus_transcripts
+
+_log = logging.getLogger(__name__)
 
 
 class RelayService:
@@ -54,6 +57,18 @@ class RelayService:
     def approval_flow(self, value):
         self._approval_flow = value
 
+    def _alert(self, text):
+        """Log a transcript write failure. Never raises."""
+        _log.warning("%s", text)
+
+    def _file_failure(self, thread_id, exc):
+        """Log one transcript write failure with its thread id and exception text only."""
+        _log.error("transcript write failed for thread %s: %s", thread_id, exc)
+
+    def _append_transcript(self, thread_id, event):
+        """Append an event without letting a disk error crash the relay. Returns the status."""
+        return cletus_transcripts.safe_append_event(thread_id, event, self._alert, self._file_failure)
+
     async def start_conversation(self, brief):
         """Start a conversation with owner approval of the brief.
 
@@ -79,7 +94,7 @@ class RelayService:
             return None
 
         # Append brief to transcript
-        cletus_transcripts.append_event(
+        self._append_transcript(
             self.transcript_thread_id,
             {
                 "direction": "out",
@@ -142,14 +157,14 @@ class RelayService:
         }
 
         # Append both to transcript
-        cletus_transcripts.append_event(self.transcript_thread_id, cletus_event)
-        cletus_transcripts.append_event(self.transcript_thread_id, araya_event)
+        self._append_transcript(self.transcript_thread_id, cletus_event)
+        self._append_transcript(self.transcript_thread_id, araya_event)
 
         self._transcript_events.extend([cletus_event, araya_event])
 
         # Check for stop signal
         if self.stop_signal.is_stopped():
-            cletus_transcripts.append_event(
+            self._append_transcript(
                 self.transcript_thread_id,
                 {
                     "direction": "out",
