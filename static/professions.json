@@ -12,7 +12,8 @@
     {"id": "customer-service", "label": "Customer Service", "colour": "#19C6E0", "name": "cyan"},
     {"id": "shopkeeper", "label": "Shopkeeper", "colour": "#CDB38B", "name": "sand"},
     {"id": "accountant", "label": "Accountant", "colour": "#7A7A2A", "name": "olive"},
-    {"id": "conversational", "label": "Conversational", "colour": "#FFFFFF", "name": "white"}
+    {"id": "conversational", "label": "Conversational", "colour": "#FFFFFF", "name": "white"},
+    {"id": "cletus-handler", "label": "Cletus handler", "colour": "#4B1E4A", "name": "plum"}
   ],
   "reserved": [
     {"id": "critical", "label": "Critical", "colour": "#F28C28", "name": "orange"},
