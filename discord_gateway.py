@@ -115,7 +115,7 @@ def describe_failure(exc):
     '''A status line for a connection that stopped. Built from the exception type, never from its text.'''
     name = type(exc).__name__
     known = {'LoginFailure': 'Discord rejected the token',
-             'PrivilegedIntentsRequired': 'Message Content Intent is off in the Discord developer portal'}
+             'PrivilegedIntentsRequired': 'Discord refused a privileged intent: turn on both Server Members Intent and Message Content Intent in the Discord developer portal'}
     return known.get(name, f'connection stopped ({name})')
 
 
