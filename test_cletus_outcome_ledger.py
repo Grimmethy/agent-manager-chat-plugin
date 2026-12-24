@@ -1,0 +1,87 @@
+import json
+import logging
+import os
+import tempfile
+import unittest
+from unittest import mock
+
+import cletus_discord_config as cdc
+import cletus_outcome_ledger as ledger
+
+LOG_NAME = 'cletus_outcome_ledger'
+SENTINEL = 'SENTINEL-MEMBER-TEXT-7f3a'
+
+
+class OutcomeLedgerTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = self._tmp.name
+        self.token_file = os.path.join(self.root, 'token.env')
+        with open(self.token_file, 'w', encoding='utf-8') as f:
+            f.write('DISCORD_BOT_TOKEN=abc123\n')
+        self.ledger_path = os.path.join(self.root, 'ledger.jsonl')
+        self.config = self._write_config('config.toml', f'outcome_ledger_path = "{self.ledger_path}"\n')
+        env = mock.patch.dict(os.environ, {'CLETUS_DISCORD_CONFIG': self.config})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def _write_config(self, name, extra_lines=''):
+        path = os.path.join(self.root, name)
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(
+                '[discord]\n'
+                'channel_id = "111"\n'
+                'owner_user_id = "222"\n'
+                f'token_file = "{self.token_file}"\n'
+                + extra_lines
+            )
+        return path
+
+    def _lines(self):
+        with open(self.ledger_path, encoding='utf-8') as f:
+            return f.read().splitlines()
+
+    def test_two_calls_append_two_lines_and_earlier_line_is_unchanged(self):
+        ledger.record_outcome('m1', 'did', 'frozen')
+        first = self._lines()
+        ledger.record_outcome('m2', 'answered', 'reworded')
+        lines = self._lines()
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(lines[0], first[0])
+        self.assertEqual(json.loads(lines[1])['message_id'], 'm2')
+
+    def test_every_record_has_exactly_four_keys_and_no_message_text(self):
+        message_text = SENTINEL  # the member's text stays in the caller; record_outcome never receives it
+        ledger.record_outcome('m1', 'filed', 'filing_failed')
+        ledger.record_outcome('m2', 'declined', 'privacy_blocked')
+        with open(self.ledger_path, encoding='utf-8') as f:
+            content = f.read()
+        self.assertNotIn(message_text, content)
+        for line in self._lines():
+            record = json.loads(line)
+            self.assertEqual(set(record), {'message_id', 'timestamp', 'outcome', 'reason'})
+
+    def test_path_comes_from_config_key(self):
+        state = os.path.join(self.root, 'state')
+        os.makedirs(state)
+        default_cfg = self._write_config('default.toml', f'state_dir = "{state}"\n')
+        self.assertEqual(cdc.load(default_cfg)['outcome_ledger_path'], os.path.join(state, 'outcome-ledger.jsonl'))
+        with mock.patch.dict(os.environ, {'CLETUS_DISCORD_CONFIG': default_cfg}):
+            ledger.record_outcome('m1', 'did', 'frozen')
+        self.assertTrue(os.path.isfile(os.path.join(state, 'outcome-ledger.jsonl')))
+        self.assertFalse(os.path.exists(self.ledger_path))
+
+    def test_write_failure_logs_error_sets_status_and_does_not_raise(self):
+        bad = self._write_config('bad.toml', f'outcome_ledger_path = "{self.root}"\n')
+        with mock.patch.dict(os.environ, {'CLETUS_DISCORD_CONFIG': bad}):
+            with mock.patch.object(cdc, 'set_status') as set_status:
+                with self.assertLogs(LOG_NAME, level=logging.ERROR) as logs:
+                    ledger.record_outcome('m1', 'did', 'frozen')
+        self.assertTrue(any('m1' in line for line in logs.output))
+        set_status.assert_called_once()
+        self.assertEqual(set_status.call_args[0][0], 'error')
+
+
+if __name__ == '__main__':
+    unittest.main()
