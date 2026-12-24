@@ -332,7 +332,7 @@ class _ChannelPoster:
     async def release_reply(self, draft):
         sent = None
         allowed = draft.get('allowed', '')
-        text = draft['text'] + (f'\n\n{self.note}' if self.note else '')
+        text = outgoing_filter.strip_model_mentions(draft['text']) + (f'\n\n{self.note}' if self.note else '')
         for start in range(0, len(text), MESSAGE_LIMIT):
             part = text[start:start + MESSAGE_LIMIT]
             # One ping: the first part is the reply, the rest follow it.
