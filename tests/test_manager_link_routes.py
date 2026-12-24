@@ -35,6 +35,7 @@ class ManagerLinkRoutesTest(unittest.TestCase):
     def test_get_defaults_to_connected(self):
         r = self.client.get(self._url("manager-link"))
         self.assertEqual(r.status_code, 200)
+        self.assertIn("ok", r.get_json())
         self.assertIs(r.get_json()["connected"], True)
 
     def test_patch_false_then_get_false_then_true(self):
