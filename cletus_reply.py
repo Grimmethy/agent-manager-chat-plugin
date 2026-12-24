@@ -116,6 +116,15 @@ def _name_matches(server, query):
             if m.name.lower() == query_lower or (m.display_name and m.display_name.lower() == query_lower)]
 
 
+async def _notify_owner_ping_not_sent(channel, owner, reason):
+    '''Tell the owner a ping was not posted. Names only the reason, never the ping text.'''
+    import discord  # local import, as in handle_ping_one_member
+    await outgoing_filter.guard_and_send_async(
+        functools.partial(channel.send, allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=[owner])),
+        f"{owner.mention} The ping was not sent: {reason}.", _log_guard_unavailable,
+    )
+
+
 async def handle_ping_one_member(client, channel, owner, query, text=''):
     '''Ping exactly one member the owner named. Never @everyone, @here or a role.
     Returns None when the ping was posted, or the refusal ('not_found' or 'ambiguous') after asking the owner which one.'''
@@ -133,10 +142,22 @@ async def handle_ping_one_member(client, channel, owner, query, text=''):
             f"{owner.mention} {ask}", _log_guard_unavailable,
         )
         return error
+    ping_text = f"Pinging {member.mention}" + (f': {text}' if text else '')
+    try:
+        verdict = outgoing_filter.check(ping_text)
+    except Exception as exc:
+        log.error('handle_ping_one_member: privacy check raised %s; ping not sent', type(exc).__name__)
+        await _notify_owner_ping_not_sent(channel, owner, 'the privacy check failed')
+        return 'check_failed'
+    if verdict.blocked:
+        categories = ', '.join(sorted(str(c) for c in verdict.categories)) or 'unspecified'
+        log.info('handle_ping_one_member: result=blocked categories=%s', categories)
+        await _notify_owner_ping_not_sent(channel, owner, f'blocked by the privacy filter ({categories})')
+        return 'blocked'
     log.info('handle_ping_one_member: result=found')
     await outgoing_filter.guard_and_send_async(
         functools.partial(channel.send, allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=[member])),
-        f"Pinging {member.mention}" + (f': {text}' if text else ''), _log_guard_unavailable,
+        ping_text, _log_guard_unavailable,
     )
     return None
 
