@@ -256,5 +256,33 @@ class AnswerMemberTests(unittest.TestCase):
             self.assertIsNone(cm.answer_member('hi', lambda text: 'Howdy.', lambda text: True, broken))
 
 
+class HeldReplyTests(unittest.TestCase):
+    '''held_notice on Cletus's own draft: a secret or a rule breach is held and frozen, a clean draft goes on unchanged.'''
+
+    def setUp(self):
+        patch = mock.patch.object(cletus_reply.cletus_freeze, 'freeze')
+        self.freeze = patch.start()
+        self.addCleanup(patch.stop)
+
+    @staticmethod
+    def _verdict(categories):
+        return lambda text, allowed='': types.SimpleNamespace(blocked=False, categories=categories)
+
+    def test_a_secret_in_the_draft_is_held_and_frozen(self):
+        with mock.patch.object(cletus_reply.outgoing_filter, 'check', self._verdict(['secret'])):
+            self.assertEqual(cletus_reply.held_notice('draft with a synthetic secret', 1), cletus_reply.HELD_NOTICE)
+        self.freeze.assert_called_once_with(cletus_reply.LEAK_FREEZE_REASON, 1)
+
+    def test_a_rule_breach_in_the_draft_is_held_and_frozen(self):
+        with mock.patch.object(cletus_reply.outgoing_filter, 'check', self._verdict(['email'])):
+            self.assertEqual(cletus_reply.held_notice('draft with a synthetic address', 2), cletus_reply.HELD_NOTICE)
+        self.freeze.assert_called_once_with(cletus_reply.RULE_FREEZE_REASON, 2)
+
+    def test_a_clean_draft_goes_on_unchanged(self):
+        with mock.patch.object(cletus_reply.outgoing_filter, 'check', self._verdict([])):
+            self.assertIsNone(cletus_reply.held_notice('Howdy.', 3))
+        self.freeze.assert_not_called()
+
+
 if __name__ == '__main__':
     unittest.main()
