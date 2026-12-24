@@ -4,7 +4,16 @@ import {
   applyPreset, closePane, serialize, deserialize, firstOpenPane, layoutForWidth,
   stripVisibleCount, clampStripIndex, stepStrip, stripLabel, stripButtons, indexFromScroll, shouldHandleArrowKey, placeChatInStrip, chatTabs,
   DEFAULT_TEMPLATES, saveTemplate, applyTemplate, serializeTemplates, deserializeTemplates,
+  dockviewPlan,
 } from '../static/multi-chat.js';
+
+test('dockviewPlan: an empty list with no pending slot falls back to the flexbox strip', () => {
+  assert.equal(dockviewPlan([], null), 'fallback');
+  assert.equal(dockviewPlan(null, null), 'fallback');
+  assert.equal(dockviewPlan([{ id: 'x' }], null), 'dockview');
+  assert.equal(dockviewPlan([], 0), 'dockview');
+  assert.equal(dockviewPlan([], -1), 'fallback');
+});
 
 test('save (serialize): two open panes round-trip to JSON with preset and both session ids', () => {
   const state = { preset: '2col', panes: ['sess-a', 'sess-b'] };
