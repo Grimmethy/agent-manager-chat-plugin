@@ -1,0 +1,33 @@
+.rq-panel, .rq-panel * {
+  box-sizing: border-box;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.rq-summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  cursor: pointer;
+}
+
+.rq-list {
+  margin: 0;
+  padding: 0;
+}
+
+.rq-row {
+  min-height: 44px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 8px 12px;
+  list-style: none;
+}
+
+.rq-retry {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 16px;
+}
