@@ -1,4 +1,6 @@
 '''Long messages: Discord's message.txt is read as the message's text. Run with: python -m unittest test_cletus_long_message'''
+import asyncio
+import datetime
 import types
 import unittest
 from unittest import mock
@@ -6,6 +8,7 @@ from unittest import mock
 import test_000_sandbox_home  # noqa: F401 -- first: a temporary HOME
 import cletus_freeze_gate
 import cletus_reply as cr
+import cletus_history as ch
 import cletus_requests as rq
 from test_cletus_snapshot import SnapshotBase, attached, sent
 
@@ -86,6 +89,56 @@ class MemberLongTextTests(SnapshotBase):
             out = self.run_one(sent('', author=333, files=[attached('x' * 50)]))
         self.assertEqual(out, '')
         self.assertEqual(self.calls, [])
+
+
+class HistoryReadTests(unittest.TestCase):
+    '''Reading the earlier messages: a message.txt shows its text, an unreadable one is left out, a notes.txt is left out, own text wins.'''
+
+    def earlier(self, n, author, content='', files=()):
+        return types.SimpleNamespace(id=n, content=content, attachments=list(files),
+                                     jump_url=f'https://discord.test/channels/1/2/{n}',
+                                     created_at=datetime.datetime(2026, 12, 14, 10, n),
+                                     author=types.SimpleNamespace(id=author, display_name='Pat', bot=False))
+
+    def text_file(self, text, name='message.txt', broken=False):
+        async def read():
+            if broken:
+                raise PermissionError('gone')
+            return text.encode('utf-8')
+        return types.SimpleNamespace(filename=name, content_type='text/plain; charset=utf-8', size=len(text), read=read)
+
+    def read(self, earlier):
+        async def history(limit=None, before=None):
+            for message in reversed(earlier):  # Discord yields the newest first
+                yield message
+        channel = types.SimpleNamespace(id=1, guild=types.SimpleNamespace(me=types.SimpleNamespace(id=999)), history=history)
+        now = self.earlier(50, 222, 'what did I say?')
+        now.channel = channel
+        return asyncio.run(ch.read(now, 222, 10000))
+
+    def test_read_shows_earlier_message_txt(self):
+        text = self.read([self.earlier(1, 222, '', [self.text_file('the ore market plan')])])
+        self.assertIn('the ore market plan', text)
+
+    def test_unreadable_message_txt_omitted(self):
+        earlier = [self.earlier(1, 222, '', [self.text_file('lost words', broken=True)]),
+                   self.earlier(2, 333, 'plain neighbor line')]
+        with self.assertLogs(level='WARNING'):
+            text = self.read(earlier)
+        self.assertNotIn('https://discord.test/channels/1/2/1', text)
+        self.assertIn('plain neighbor line', text)
+
+    def test_notes_txt_omitted(self):
+        earlier = [self.earlier(1, 222, '', [self.text_file('secret notes', name='notes.txt')]),
+                   self.earlier(2, 333, 'neighbor words')]
+        text = self.read(earlier)
+        self.assertNotIn('secret notes', text)
+        self.assertIn('neighbor words', text)
+
+    def test_message_with_own_text_and_message_txt(self):
+        text = self.read([self.earlier(1, 222, 'own words here', [self.text_file('file words')])])
+        self.assertIn('own words here', text)
+        self.assertNotIn('file words', text)
 
 
 if __name__ == '__main__':
