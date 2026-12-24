@@ -352,7 +352,11 @@ def api_chat_get(session_id):
     session = get_session(CHAT_STORAGE_DIR, session_id)
     if not session or session.get("status") != "active":
         abort(404)
-    return jsonify(session)
+    from cletus_handler_page import handler_page, is_handler_chat
+    answer = dict(session)  # a copy: the stored session is never changed by this GET
+    if is_handler_chat(session):
+        answer["handlerPage"] = handler_page()
+    return jsonify(answer)
 
 
 @chat_bp.route("/api/chat/<session_id>/close", methods=["POST"])
