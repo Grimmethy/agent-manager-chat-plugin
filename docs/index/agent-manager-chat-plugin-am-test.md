@@ -15,6 +15,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 
 - `test/cletus-conversation.test.js` -- It contains Node.js tests for conversation state transitions, stop word detection, privacy blocking, and history immutability.
 - `test/cletus-handler.test.js` -- The file contains JavaScript tests for a Cletus handler module, covering conversation lifecycle, privacy checks, and reply generation.
+- `test/cletus-status-line.test.js` -- JavaScript tests verifying the renderCletusStatus function handles waiting, blocked, idle, active, stopped, and null states correctly.
 - `test/cletus-summary.test.js` -- It contains six Node.js tests for a daily summary function that lists waiting and blocked threads.
 
 ## edits

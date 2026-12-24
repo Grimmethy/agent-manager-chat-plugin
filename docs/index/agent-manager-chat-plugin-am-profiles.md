@@ -18,6 +18,11 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `profiles/ceo.json` -- A JSON object defining a ceo profile with persona, tools, sharing, approval, skill, provider, model, cloud, edits, permissions, whitelist, and starting pages.
 - `profiles/ceo.persona.txt` -- A persona defining a CEO assistant that advises on priorities while reserving final decisions and sensitive data handling for the owner.
 
+## cletus
+
+- `profiles/cletus-handler.json` -- A JSON profile defining the cletus-handler persona, tools, sources, sharing, approval, provider, and access permissions.
+- `profiles/cletus-handler.persona.txt` -- A text file describing the Cletus handler's duties, decisions, restrictions, and escalation rules to the CEO.
+
 ## community
 
 - `profiles/community-manager.json` -- It defines a community manager profile with public sharing, read-only folder access, and draft permissions.
