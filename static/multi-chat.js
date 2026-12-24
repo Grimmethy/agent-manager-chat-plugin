@@ -722,6 +722,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 
     // --- Dockview path; returns false to let the caller fall back ----------
     function tryRenderDockview(open) {
+      // An empty list draws nothing: return false so render() falls back to the flex path (New chat control).
+      if (!open.length) return false;
       if (typeof window.DockviewGrid !== 'function') return false;
       const hostEl = document.createElement('div');
       hostEl.style.width = '100%';
@@ -811,7 +813,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 
       // One row of panes: Dockview when available, otherwise the flexbox strip.
       const mountedOpen = open.filter((o) => !o.placeholder);
-      if (tryRenderDockview(mountedOpen) && mountedOpen.length === open.length) return;
+      // Dockview only when every slot (including a null + slot) is a mounted pane; otherwise the flex path draws the New chat control.
+      const dockOk = mountedOpen.length > 0 && tryRenderDockview(mountedOpen);
+      if (dockOk && mountedOpen.length === open.length && open.length === state.panes.length) return;
       disposeDockGrid();
       if (host.firstChild) host.removeChild(host.firstChild); // remove the abandoned dockview container
 
