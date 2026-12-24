@@ -110,5 +110,24 @@ class OwnNoteTests(unittest.TestCase):
             self.assertEqual(co.strip_pass_notes(f'I do not know.\n\n{note}'), ('I do not know.', True))
         self.assertEqual(co.strip_pass_notes('My handler (the terminal) has it.'), ('My handler (the terminal) has it.', False))
 
+class AckTextTests(unittest.TestCase):
+    def test_ahead_text_is_pinned_exactly(self):
+        self.assertEqual(co.ACK_AHEAD_TEXT, '(There are {} jobs ahead of you.)')
+
+    def test_ahead_text_formats_the_job_count_into_the_sentence(self):
+        self.assertEqual(co.ACK_AHEAD_TEXT.format(3), '(There are 3 jobs ahead of you.)')
+
+    def test_ahead_text_has_exactly_one_placeholder(self):
+        self.assertEqual(co.ACK_AHEAD_TEXT.count('{}'), 1)
+
+    def test_failed_text_is_pinned_exactly(self):
+        self.assertEqual(co.ACK_FAILED_TEXT, '(I could not get an answer.)')
+
+    def test_both_texts_are_parenthesised_and_distinct(self):
+        for text in (co.ACK_AHEAD_TEXT, co.ACK_FAILED_TEXT):
+            self.assertTrue(text.startswith('(') and text.endswith(')'))
+        self.assertNotEqual(co.ACK_AHEAD_TEXT, co.ACK_FAILED_TEXT)
+
+
 if __name__ == '__main__':
     unittest.main()
