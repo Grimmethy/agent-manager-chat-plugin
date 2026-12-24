@@ -151,6 +151,82 @@ test('the marker truncates instead of widening the band', () => {
   assert.match(CSS, /\.chat-fx-marker \{[^}]*max-width: 40%[^}]*text-overflow: ellipsis/);
 });
 
+test('EFFECT_CLASSES is exactly the six class names the CSS styles', () => {
+  assert.deepEqual(EFFECT_CLASSES, ['fx-shake', 'fx-critical', 'fx-critical-pulse', 'fx-critical-static', 'fx-needs-marker', 'fx-disconnected']);
+});
+
+test('motionAllowed allows motion only for the boolean false, not other falsy values', () => {
+  for (const v of [0, '', NaN, 'false', {}]) assert.equal(motionAllowed(v), false, String(v));
+});
+
+test('effectsFor returns the full result for every state and setting combination', () => {
+  const rows = [
+    [{}, false, [], null],
+    [{}, true, [], null],
+    [{}, null, [], null],
+    [{ critical: 'own' }, false, ['fx-critical'], null],
+    [{ critical: 'own' }, true, ['fx-critical'], null],
+    [{ critical: 'own' }, null, ['fx-critical'], null],
+    [{ critical: 'other' }, false, ['fx-critical-pulse'], null],
+    [{ critical: 'other' }, true, ['fx-critical-static'], 'critical'],
+    [{ critical: 'other' }, null, ['fx-critical-static'], 'critical'],
+    [{ needsOwner: true, opened: false }, false, ['fx-shake'], null],
+    [{ needsOwner: true, opened: false }, true, ['fx-needs-marker'], 'needs you'],
+    [{ needsOwner: true, opened: false }, null, ['fx-needs-marker'], 'needs you'],
+    [{ needsOwner: true, opened: true }, false, [], null],
+    [{ needsOwner: true, opened: true }, true, [], null],
+    [{ critical: 'own', needsOwner: true, opened: false }, false, ['fx-critical', 'fx-shake'], null],
+    [{ critical: 'own', needsOwner: true, opened: false }, true, ['fx-critical', 'fx-needs-marker'], 'needs you'],
+    [{ disconnected: true, critical: 'own', needsOwner: true, opened: false }, false, ['fx-disconnected'], 'disconnected'],
+    [{ disconnected: true, critical: 'other' }, true, ['fx-disconnected'], 'disconnected'],
+    [{ disconnected: true }, null, ['fx-disconnected'], 'disconnected'],
+  ];
+  for (const [state, reduced, classes, marker] of rows) {
+    const word = state.disconnected ? 'disconnected' : '';
+    assert.deepEqual(effectsFor(state, reduced), { classes, marker, word, motion: reduced === false }, JSON.stringify([state, reduced]));
+  }
+});
+
+test('applyEffects removes every old effect class, adds the new one and writes the marker value exactly', () => {
+  const set = new Set(['keep', 'fx-shake', 'fx-critical-pulse']);
+  const el = { classList: { add: (c) => set.add(c), remove: (c) => set.delete(c), has: (c) => set.has(c) }, dataset: {} };
+  applyEffects(el, effectsFor({ critical: 'own' }, false));
+  assert.deepEqual([...set].sort(), ['fx-critical', 'keep']);
+  assert.equal(el.dataset.fxMarker, '');
+  applyEffects(el, effectsFor({ critical: 'other' }, true));
+  assert.deepEqual([...set].sort(), ['fx-critical-static', 'keep']);
+  assert.equal(el.dataset.fxMarker, 'critical');
+  assert.equal(el.classList.has('fx-critical'), false);
+});
+
+test('watchReducedMotion adds one change listener and its stop function removes that same listener', () => {
+  const added = [];
+  const removed = [];
+  const query = { matches: false, addEventListener: (t, h) => added.push([t, h]), removeEventListener: (t, h) => removed.push([t, h]) };
+  const seen = [];
+  const stop = watchReducedMotion({ matchMedia: () => query }, (v) => seen.push(v));
+  assert.equal(added.length, 1);
+  assert.equal(added[0][0], 'change');
+  query.matches = true;
+  added[0][1]();
+  assert.deepEqual(seen, [false, true]);
+  assert.equal(removed.length, 0);
+  stop();
+  assert.equal(removed.length, 1);
+  assert.equal(removed[0][0], 'change');
+  assert.equal(removed[0][1], added[0][1]);
+});
+
+test('each reserved id in professions.json has the same colour as its --fx token in the CSS', () => {
+  for (const id of ['critical', 'disconnected']) {
+    const entry = PALETTE.reserved.find((r) => r.id === id);
+    assert.ok(entry, id);
+    const m = CSS.match(new RegExp('--fx-' + id + ':\\s*(#[0-9a-fA-F]{3,8})'));
+    assert.ok(m, 'token --fx-' + id);
+    assert.equal(m[1].toUpperCase(), entry.colour.toUpperCase(), id);
+  }
+});
+
 test('the module uses no timer and no polling', () => {
   for (const banned of ['setInterval', 'setTimeout', 'requestAnimationFrame']) assert.ok(!JS.includes(banned), banned);
 });
