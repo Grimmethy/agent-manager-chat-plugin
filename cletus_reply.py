@@ -422,7 +422,17 @@ async def _acknowledge_if_slow(answer, message, window):
     '''Wait up to `window` seconds for `answer`. If it is still not ready and no lane is free, post one short line: how many jobs
     are ahead, or that he is on it. The acknowledgement's message id is kept on the request. Returns once `answer` is done.
     Errors are logged and never raised: a failed lane check counts as busy, and a failed post leaves the answer to post itself.'''
-    await asyncio.wait({answer}, timeout=window)
+    ack_id = None
+    # One one-shot deadline; the job finishing (the answer task ending) cancels it. Nothing repeats.
+    loop = asyncio.get_running_loop()
+    expired = loop.create_future()
+    timer = loop.call_later(window, lambda: expired.done() or expired.set_result(None))
+    answer.add_done_callback(lambda _task: timer.cancel())
+    try:
+        await asyncio.wait({answer, expired}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        timer.cancel()
+        expired.cancel()
     if not answer.done():
         try:
             free = await asyncio.to_thread(cletus_status.lane_free)
@@ -440,13 +450,40 @@ async def _acknowledge_if_slow(answer, message, window):
             except Exception:
                 log.exception('Cletus could not post the acknowledgement')
     await asyncio.wait({answer})
+    return ack_id
+
+
+async def _fail_ack(message, ack_id):
+    '''No answer arrived by the end of the job: edit the stored acknowledgement to ACK_FAILED_TEXT. If the edit fails, log it and
+    mark the request record failed. Never raises.'''
+    try:
+        stored = await message.channel.fetch_message(int(ack_id))
+        await stored.edit(content=cletus_orders.ACK_FAILED_TEXT)
+        return True
+    except Exception:
+        log.exception('Cletus could not edit the acknowledgement to say the answer failed (message_id=%s)', message.id)
+        cdc.set_status('error', 'an acknowledgement could not be edited to say the answer failed')
+        try:
+            await asyncio.to_thread(cletus_requests.mark_failed, str(message.id))
+        except Exception:
+            log.exception('Cletus could not mark the request failed (message_id=%s)', message.id)
+        return False
 
 
 async def _reply_with_ack(message, window, handle, *args):
-    '''Run one owner answer as a task, with the acknowledgement wait of _acknowledge_if_slow. The answer is never cancelled.'''
+    '''Run one owner answer as a task, with the acknowledgement wait of _acknowledge_if_slow. The answer is never cancelled.
+    When the job ends with no answer and an acknowledgement was posted, the acknowledgement is edited to say it failed.'''
     answer = asyncio.ensure_future(handle(*args))
-    await _acknowledge_if_slow(answer, message, window)
-    return await answer
+    ack_id = await _acknowledge_if_slow(answer, message, window)
+    try:
+        result = await answer
+    except Exception:
+        if ack_id is not None:
+            await _fail_ack(message, ack_id)
+        raise
+    if result is None and ack_id is not None:
+        await _fail_ack(message, ack_id)
+    return result
 
 
 def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status.report, history_chars=None, voice_file='', pools_dir='', channel_pools=None,
