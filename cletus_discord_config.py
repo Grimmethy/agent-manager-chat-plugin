@@ -11,6 +11,7 @@ import tomllib
 
 CONFIG_PATH = '~/.config/cletus-discord/config.toml'
 DEFAULT_TOKEN_KEY = 'DISCORD_BOT_TOKEN'
+DEFAULT_STATE_DIR = '~/.local/state/cletus-discord'
 REQUIRED = ('channel_id', 'owner_user_id', 'token_file')
 ACK_WINDOW_DEFAULT = 10
 
@@ -57,8 +58,13 @@ def ack_window_seconds(path=None):
         return ACK_WINDOW_DEFAULT
 
 
+def get_transcript_dir(path=None):
+    '''Directory where Cletus keeps its transcripts: transcript_dir in [discord], default <state_dir>/transcripts.'''
+    return load(path)['transcript_dir']
+
+
 def load(path=None):
-    '''Return channel_id, owner_user_id, token, opt_in_role_id, voice_file, history_chars, extra_channel_ids, pools_dir, channel_pools, book and the greeting settings (welcome_channel_id, start_channel_id, greeting_text; all empty when unset). Raises ConfigError naming what is wrong.'''
+    '''Return channel_id, owner_user_id, token, opt_in_role_id, voice_file, history_chars, extra_channel_ids, pools_dir, channel_pools, book, transcript_dir, and the greeting settings (welcome_channel_id, start_channel_id, greeting_text; all empty when unset). transcript_dir is the transcript_dir key in [discord], or <state_dir>/transcripts, where state_dir defaults to ~/.local/state/cletus-discord. Raises ConfigError naming what is wrong.'''
     p = os.path.expanduser(path or os.environ.get('CLETUS_DISCORD_CONFIG') or CONFIG_PATH)
     if not os.path.isfile(p):
         raise ConfigError(f'config file is missing: {p}')
@@ -103,7 +109,10 @@ def load(path=None):
     else:
         ack_window = ack
     token = _read_token(os.path.expanduser(str(section['token_file'])), str(section.get('token_key') or DEFAULT_TOKEN_KEY))
+    state_dir = os.path.expanduser(str(section.get('state_dir') or DEFAULT_STATE_DIR))
+    transcript_dir = os.path.expanduser(str(section.get('transcript_dir') or os.path.join(state_dir, 'transcripts')))
     return {**ids, 'token': token, 'voice_file': os.path.expanduser(str(section.get('voice_file') or '')),
+            'transcript_dir': transcript_dir,
             'history_chars': int(history) if history else None,
             'extra_channel_ids': [str(c).strip() for c in extra],
             'pools_dir': os.path.expanduser(str(section.get('pools_dir') or '')), 'channel_pools': dict(pools),
