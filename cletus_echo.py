@@ -21,6 +21,9 @@ REPEAT_MIN_CHARS = 80  # "Yes, will do." may rightly be said twice
 REPEAT_RATIO = 0.9  # the same post with a few words added or changed
 POSTED_AGAIN = 'Your draft is one of your earlier replies again. Do not post it. Answer the newest message and say only what is new.'
 REPEAT_NOTICE = '(I only had one of my earlier replies again, not an answer to this message, so I did not post it. Please try again.)'
+MIN_LINE_CHARS = 40  # shorter lines ("Yes.", "Thanks!") are common to any reply
+LINE_RATIO = 0.9  # a line of the same words with a few changed
+REPEAT_BLOCK_LINES = 4  # a run of this many long lines that each nearly match an earlier post counts as a repost
 
 _MENTION = re.compile(r'<@[!&]?\d+>')
 _CONTROL = re.compile(r'^\W*(?:PASS|VOICE NOTE):', re.I)
@@ -64,6 +67,35 @@ def repeats(reply, history, said):
     return False
 
 
+def _long_lines(text):
+    '''The lines the block check compares: not blank, not quoted, not a heading or a note, and not short.'''
+    text = cletus_orders.strip_pass_notes(text)[0]
+    lines = []
+    for line in text.split('\n'):
+        line = line.strip()
+        if len(line) >= MIN_LINE_CHARS and not line.startswith(('>', '#')) and not _NOT_ITS_WORDS.match(line):
+            lines.append(' '.join(line.lower().split()))
+    return lines
+
+
+def block_repeats(reply, history, said):
+    '''True when at least REPEAT_BLOCK_LINES long lines of `reply` in a row each nearly match a line of one of Cletus\'s own posts
+    in `history`, and `said` did not ask for it again. Catches a repeated block under a new opening.'''
+    if asks_again(said):
+        return False
+    draft = _long_lines(reply)
+    if len(draft) < REPEAT_BLOCK_LINES:
+        return False
+    for post in cletus_history.own_posts(history):
+        earlier = _long_lines(post)
+        run = 0
+        for line in draft:
+            run = run + 1 if any(difflib.SequenceMatcher(None, line, old, autojunk=False).ratio() >= LINE_RATIO for old in earlier) else 0
+            if run >= REPEAT_BLOCK_LINES:
+                return True
+    return False
+
+
 def _says_something(reply):
     return any(line.strip() and not _CONTROL.match(line.strip()) for line in reply.split('\n'))
 
@@ -81,7 +113,7 @@ def guard(generate, said, history=''):
             answer = generate(ask, **kwargs)
             reply = (answer.get('response') or '').strip()
             cut = strip_echo(reply, said)
-            again = repeats(cut, history, said)
+            again = repeats(cut, history, said) or block_repeats(cut, history, said)
             if again:
                 log.warning('Cletus drafted an earlier reply again')
                 why, notice = POSTED_AGAIN, REPEAT_NOTICE

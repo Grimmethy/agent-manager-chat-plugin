@@ -120,5 +120,53 @@ class WiringTests(unittest.TestCase):
         self.assertEqual(self.sent_to('5', f'cletus, {SAID}'), ['All quiet.'])
 
 
+BODY = [
+    'The member has not agreed to the role split yet, and that is the open question for now.',
+    'I can see two roles in the notes, the reviewer and the planner, and they overlap in one place.',
+    'Before we move on, do you want the planner to keep the queue or hand it to the reviewer?',
+    'Until that is decided I will not change the lanes, because the lanes depend on the answer.',
+    'Why has the member not agreed yet, given that the split was posted two days ago at all?',
+]
+OTHER_BODY = [
+    'The reviewer lane has a backlog of three drafts that nobody has opened since Monday at all.',
+    'Each draft waits on a single person, so the lane stalls whenever that person is away from it.',
+    'I would split the backlog by topic and give each topic a named owner before the next release.',
+    'That keeps the lanes busy without changing who answers the owner, which is the part to protect.',
+    'Tell me which topic you want first and I will write the handoff note for that one lane.',
+]
+EARLIER = 'Here is where things stand, with the split in view.\n' + '\n'.join(BODY)
+PAIR = 'You are right, this breaks down into a whole lot of different roles.\n' + '\n'.join(BODY)
+ASKED = 'why has the member not agreed yet?'
+HEADING_EARLIER = '## Queue plan\n' + '\n'.join(BODY)
+HEADING_NEW = '## Queue plan\n' + '\n'.join(OTHER_BODY)
+
+
+def own(*words):
+    return '\n\n'.join(f'[2026-12-23 22:51 UTC] you (Cletus) (https://discord.test/c/1/{n}):\n{text}' for n, text in enumerate(words, 1))
+
+
+class BlockTests(unittest.TestCase):
+    def guarded(self, reply, said, history):
+        return echo.guard(model(reply), said, history)('X\n\nCletus:', num_predict=5)['response']
+
+    def test_a_pair_shaped_like_the_real_one_is_caught(self):
+        self.assertTrue(echo.block_repeats(PAIR, own(EARLIER), ASKED))
+        self.assertEqual(self.guarded(PAIR, ASKED, own(EARLIER)), echo.REPEAT_NOTICE)
+
+    def test_two_posts_on_one_topic_sharing_only_a_heading_are_not_caught(self):
+        self.assertFalse(echo.block_repeats(HEADING_NEW, own(HEADING_EARLIER), ASKED))
+        self.assertEqual(self.guarded(HEADING_NEW, ASKED, own(HEADING_EARLIER)), HEADING_NEW)
+
+    def test_a_quoted_block_is_not_caught(self):
+        quoted = '\n'.join('> ' + line for line in BODY)
+        self.assertFalse(echo.block_repeats(quoted, own(EARLIER), ASKED))
+        self.assertEqual(self.guarded(quoted, ASKED, own(EARLIER)), quoted)
+
+    def test_a_repeat_that_draft_is_not_caught(self):
+        for said in ('repeat that', 'say that again'):
+            self.assertFalse(echo.block_repeats(PAIR, own(EARLIER), said), said)
+            self.assertEqual(self.guarded(PAIR, said, own(EARLIER)), PAIR, said)
+
+
 if __name__ == '__main__':
     unittest.main()
