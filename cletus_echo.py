@@ -47,10 +47,15 @@ def _words(text):
     return ' '.join(' '.join(line for line in text.split('\n') if not _NOT_ITS_WORDS.match(line.strip())).lower().split())
 
 
+def asks_again(said):
+    '''True when `said` asks Cletus to say an earlier reply again.'''
+    return _ASKS_AGAIN.search(said or '') is not None
+
+
 def repeats(reply, history, said):
     '''True when `reply` is nearly one of Cletus\'s own posts in `history` and `said` did not ask for it again.'''
     draft = _words(reply)
-    if len(draft) < REPEAT_MIN_CHARS or _ASKS_AGAIN.search(said or ''):
+    if len(draft) < REPEAT_MIN_CHARS or asks_again(said):
         return False
     for post in cletus_history.own_posts(history):
         same = difflib.SequenceMatcher(None, _words(post), draft, autojunk=False)

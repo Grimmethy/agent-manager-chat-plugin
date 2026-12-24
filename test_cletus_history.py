@@ -126,5 +126,93 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(channel.sent, ['You said you have five.\n\n' + cr.NO_HISTORY_NOTE])
 
 
+HEADER = '[2026-12-14 10:05 UTC] you (Cletus) (https://discord.test/c/1/5):'
+PLAN = ('Here is the plan. First I read the log and then I write the report for the owner, '
+        'and I check each step against the list we made before.')
+OWNER_BLOCK = '[2026-12-14 10:01 UTC] owner (https://discord.test/c/1/1):\nI have five terminals.\nWhat about the rest?'
+HANDLED_BLOCK = ('[2026-12-14 10:02 UTC] you (Cletus), checked result from your handler (https://discord.test/c/1/2):\n'
+                 'The report was sent. Did it arrive?')
+MEMBER_BLOCK = '[2026-12-14 10:03 UTC] member Pat (https://discord.test/c/1/3):\nWhy did you say that? Tell me.'
+
+
+class DigestTests(unittest.TestCase):
+    def test_a_post_with_two_questions_becomes_one_line_that_names_both(self):
+        text = HEADER + '\nThe terminal is ready. Did you open it? Should I close it?'
+        self.assertEqual(ch.digest_own(text), HEADER + '\ntopic: The terminal is ready; questions already asked: '
+                         'Did you open it? Should I close it? (already said, do not repeat)')
+
+    def test_a_topic_ending_in_a_full_stop_gives_no_double_stop(self):
+        for words in ('We will fix the reader. Thanks.', 'We will fix the reader.'):
+            digest = ch.digest_own(HEADER + '\n' + words)
+            self.assertNotIn('..', digest)
+            self.assertEqual(digest, HEADER + '\ntopic: We will fix the reader (already said, do not repeat)')
+
+    def test_owner_member_and_handler_checked_blocks_are_unchanged(self):
+        history = '\n\n'.join([OWNER_BLOCK, HANDLED_BLOCK, MEMBER_BLOCK])
+        self.assertEqual(ch.digest_own(history), history)
+
+    def test_own_posts_are_digested_between_other_blocks_and_the_others_stay_whole(self):
+        history = '\n\n'.join([OWNER_BLOCK, HEADER + '\n' + PLAN, MEMBER_BLOCK])
+        self.assertEqual(ch.digest_own(history), '\n\n'.join(
+            [OWNER_BLOCK, HEADER + '\ntopic: Here is the plan (already said, do not repeat)', MEMBER_BLOCK]))
+
+    def test_an_empty_history_gives_an_empty_digest(self):
+        self.assertEqual(ch.digest_own(''), '')
+
+    def prompt_for(self, earlier, words='what did I say about the plan?'):
+        prompts = []
+
+        def generate(prompt, num_predict=0):
+            prompts.append(prompt)
+            return {'response': 'Noted.'}
+        with mock.patch.object(of, 'check', return_value=types.SimpleNamespace(blocked=False)):
+            asyncio.run(cr.make_handler(str(OWNER), generate, lambda: 'Busy lanes: 0').reply(now(Channel(earlier), words)))
+        return prompts[0]
+
+    def test_the_prompt_holds_the_digest_and_not_the_full_earlier_post(self):
+        prompt = self.prompt_for([said(5, ME, PLAN)])
+        self.assertIn('topic: Here is the plan (already said, do not repeat)', prompt)
+        self.assertNotIn('First I read the log', prompt)
+
+    def test_a_message_asking_to_say_it_again_gets_the_full_earlier_post(self):
+        prompt = self.prompt_for([said(5, ME, PLAN)], 'say that again')
+        self.assertIn('First I read the log', prompt)
+
+    def test_a_draft_repeating_the_full_earlier_post_is_still_refused(self):
+        history = HEADER + '\n' + PLAN
+        result = cr.cletus_echo.guard(lambda prompt, **kw: {'response': PLAN}, 'what did I say about the plan?', history)(
+            'prompt', num_predict=500)
+        self.assertEqual(result['response'], cr.cletus_echo.REPEAT_NOTICE)
+
+    def test_the_member_prompt_holds_the_digest(self):
+        prompts = []
+
+        def generate(prompt, num_predict=0):
+            prompts.append(prompt)
+            return {'response': 'Sure.'}
+
+        async def no_files(message):
+            return []
+
+        class Poster:
+            def __init__(self, *args):
+                pass
+
+            async def release_reply(self, draft):
+                return None
+
+        def answer(text, member_generate, privacy_ok, file_task):
+            return member_generate(text)
+        member = said(30, MEMBER, 'Cletus, what did you say about the plan?')
+        member.channel = Channel([said(5, ME, PLAN)])
+        with mock.patch.object(of, 'check', return_value=types.SimpleNamespace(blocked=False)), \
+                mock.patch.object(cr.cletus_snapshot, 'attachments', no_files), \
+                mock.patch.object(cr.cletus_member, 'answer_member', answer), \
+                mock.patch.object(cr, '_ChannelPoster', Poster):
+            asyncio.run(cr.answer_member_message(member, OWNER, ME, generate, history_chars=10000))
+        self.assertIn('topic: Here is the plan (already said, do not repeat)', prompts[0])
+        self.assertNotIn('First I read the log', prompts[0])
+
+
 if __name__ == '__main__':
     unittest.main()
