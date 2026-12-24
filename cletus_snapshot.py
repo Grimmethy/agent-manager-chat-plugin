@@ -44,19 +44,21 @@ def _is_text_file(attachment):
     return kind.startswith('text/') or kind.startswith('application/json') or name.endswith(_TEXT_ENDINGS)
 
 
-async def _attachment(attachment):
+async def _attachment(attachment, *, strict=False):
     '''(name, text, complete). When the text cannot be had, the text says why and complete is False.'''
     name = str(getattr(attachment, 'filename', 'attachment'))
     if not _is_text_file(attachment):
         return name, '[not saved: not a text file]', True
-    if (getattr(attachment, 'size', 0) or 0) > ATTACHMENT_BYTES:
+    if not strict and (getattr(attachment, 'size', 0) or 0) > ATTACHMENT_BYTES:
         return name, '[not saved: too large]', False
     try:
         text = (await attachment.read()).decode('utf-8', errors='replace')
     except Exception:
+        if strict:
+            raise
         log.exception('Cletus could not read an attachment')
         return name, '[not saved: it could not be read]', False
-    if len(text) > ATTACHMENT_CHARS:
+    if not strict and len(text) > ATTACHMENT_CHARS:
         return name, text[:ATTACHMENT_CHARS] + '\n[cut here: the rest is not saved]', False
     return name, text, True
 
@@ -64,6 +66,23 @@ async def _attachment(attachment):
 async def attachments(message):
     '''The message's attachments as (name, text, complete).'''
     return [await _attachment(a) for a in (getattr(message, 'attachments', None) or [])]
+
+
+async def message_text(message):
+    '''The message's text: its stripped content, or else the text of the message.txt Discord made of long text. Empty when
+    there is neither. Nothing is capped or timed out. A file that cannot be read is logged by message id and error class only.'''
+    content = (getattr(message, 'content', '') or '').strip()
+    if content:
+        return content
+    for attachment in getattr(message, 'attachments', None) or []:
+        if getattr(attachment, 'filename', None) == LONG_TEXT_NAME:
+            try:
+                _name, text, _complete = await _attachment(attachment, strict=True)
+            except Exception as exc:
+                log.warning('Cletus could not read message text for message %s: %s', getattr(message, 'id', '?'), type(exc).__name__)
+                return ''
+            return text
+    return ''
 
 
 def _fenced(text):
