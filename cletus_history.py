@@ -107,7 +107,8 @@ def _handled():
 
 
 async def _content(message):
-    return (message.content or '').strip()
+    import cletus_snapshot  # lazy: cletus_snapshot imports this module at load time
+    return await cletus_snapshot.message_text(message)
 
 
 def _block(earlier, owner_id, own_id, handled, words):
