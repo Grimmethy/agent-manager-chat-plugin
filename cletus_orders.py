@@ -17,14 +17,14 @@ PASS_INSTRUCTION = (
     'for nothing or when your answer already covers what was asked, and never say yourself that you passed it on: a line '
     'saying so is added for you.'
 )
-PASSED = '(Passed to my handler.)'
-QUEUED = '(Queued for my handler. No handler is waiting right now, so it is not picked up yet.)'
-NOT_PASSED = '(I could not pass that on to my handler.)'
+PASSED = '(Passed to my handler. The handler chat is open.)'
+QUEUED = '(Passed to my handler. The handler chat is closed, so it is not picked up yet.)'
+NOT_PASSED = '(This was not recorded: I could not pass that on to my handler.)'
 ACK_AHEAD_TEXT = '(There are {} jobs ahead of you.)'
 ACK_FAILED_TEXT = '(I could not get an answer.)'
 
 
-_PASS_NOTE = re.compile(r'[ \t]*\(\s*(?:passed to my handler|queued for my handler|i could not pass that on)[^)]*\)', re.I)
+_PASS_NOTE = re.compile(r'[ \t]*\(\s*(?:passed to my handler|queued for my handler|i could not pass that on|this was not recorded)[^)]*\)', re.I)
 
 
 def strip_pass_notes(text):
