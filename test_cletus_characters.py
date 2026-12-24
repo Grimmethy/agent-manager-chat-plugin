@@ -62,6 +62,37 @@ class BookTests(unittest.TestCase):
         self.assertEqual(cb.load('Hooble', '', SETTINGS, get=down), ('', True))
 
 
+class StartTests(unittest.TestCase):
+    SETTINGS_START = dict(SETTINGS, start_url='http://start')
+
+    def test_cletus_characters_starts_book_when_down(self):
+        calls = {'n': 0}
+
+        def flaky(url):
+            if url.endswith('/api/characters'):
+                calls['n'] += 1
+                if calls['n'] == 1:
+                    raise OSError('refused')
+            return get(url)
+
+        started = []
+        text, missing = cb.load('Hooble', '', self.SETTINGS_START, get=flaky, start=started.append)
+        self.assertEqual(started, ['http://start'])
+        self.assertFalse(missing)
+        self.assertIn('Hooble blind spot', text)
+
+    def test_cletus_characters_start_failure_keeps_missing_note(self):
+        def down(url):
+            raise OSError('refused')
+
+        def start_refused(url):
+            raise OSError('start refused')
+
+        result = cb.load('Hooble', '', self.SETTINGS_START, get=down, start=start_refused)
+        self.assertEqual(result, ('', True))
+        self.assertEqual(cb.MISSING_NOTE, "(I couldn't open our character book just now.)")
+
+
 class PrivateTests(unittest.TestCase):
     TEXT = ('Likes tea.\n\nInternal reference (never public): SOURCE.\n\n---\n**Private notes (never public)**\n\n*Meta.* SECRET ONE\n\n'
             '*Open thread.* SECRET TWO\n\n**Character (session)**\n\nRides a snail.\n\n*Meta (private).* SECRET THREE\n\n'
