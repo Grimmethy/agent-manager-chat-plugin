@@ -51,6 +51,7 @@ import { paneState, needKey, connectedFromStatus, statusFromError } from "./pane
 import { applyEffects, readReducedMotion, watchReducedMotion } from "./chat-effects.js";
 // Questions this chat sent up the chain: what to say about each, and the stream that says when an answer arrived.
 import { questionRows, answerRow, replyRole, createQuestionWatcher } from "./question-view.js";
+import { ManagerLink } from "./manager-link.js";
 
 const questionWatcher = createQuestionWatcher(() => (typeof EventSource === 'undefined' ? null : new EventSource('api/chat/question-events')));
 
@@ -242,6 +243,7 @@ class ChatPane {
     // reprompted mid-stream and its real answer ended up buried under the next turn's.
     this.isSending = false;
     this.build();
+    this.managerLink = new ManagerLink(this.root.querySelector('.chat-manager-link-slot'));
   }
 
   build() {
@@ -255,6 +257,7 @@ class ChatPane {
       <button type="button" class="secondary chat-swap-btn" hidden>Swap</button>
       <div class="chat-swap-menu" hidden></div>
     </span>
+    <span class="chat-manager-link-slot"></span>
     <button type="button" class="secondary chat-reserve-btn" style="display:none" title="Hold the local model exclusively for this conversation until you turn it back off">Reserve</button>
     <button type="button" class="secondary chat-context-log-btn" title="View this session's context log -- a compacted, durable record built from CONTEXT-LOG: blocks at the end of each response, cross-referenced to any task discussed">Log</button>
   </div>
@@ -400,8 +403,19 @@ class ChatPane {
       this.setAnswering(false);
       this.renderQuestions('');
       if (this.sessionId) this.refreshQuestions(true);
+      this.loadManagerLink();
+    } else {
+      this.loadManagerLink();
     }
     this.onSessionChange(session);
+  }
+
+  // Reads this chat's Talk-to-me flag, or clears the toggle when there is no chat.
+  // Called from setSession only; a same-chat call reads again only after a failed first read.
+  loadManagerLink() {
+    if (!this.managerLink) return;
+    if (this.sessionId) this.managerLink.load(this.sessionId);
+    else this.managerLink.clear();
   }
 
   // What this chat asked up the chain. opened: the chat was just opened here, so the server also retries an answer that did not get in.
