@@ -168,5 +168,49 @@ class BlockTests(unittest.TestCase):
             self.assertEqual(self.guarded(PAIR, said, own(EARLIER)), PAIR, said)
 
 
+def status(*n):
+    return '\n'.join([
+        f'- AuthorForge: {n[0]} tasks waiting, {n[1]} building and {n[2]} merged since this morning',
+        f'- Cletus replies: {n[3]} posts went out today and none were dropped on the channel',
+        f'- Owner questions: {n[4]} are still open and waiting for a plain yes or no answer',
+        f'- Reviewer lane: {n[5]} drafts are waiting and the lane is moving again since noon',
+        f'- Planner: the next plan waits on {n[6]} choice from the owner before anything starts',
+    ])
+
+
+ITEMS = [
+    'The reviewer lane is waiting on the owner to pick one of the two plans for the week.',
+    'The planner has the draft ready and only needs the owner to confirm the order of the work.',
+    'Nothing is blocked on the reviewer, so the lane can start the next task as soon as it is chosen.',
+    'The owner can answer with a plain yes or no and the work moves on without another round.',
+    'Once the order is fixed the handoff note goes to each lane so that nobody waits for it.',
+]
+
+
+def listed(first):
+    return '\n'.join(f'{n}. {item}' for n, item in enumerate(ITEMS, first))
+
+
+class NumberTests(unittest.TestCase):
+    def guarded(self, reply, said, history):
+        return echo.guard(model(reply), said, history)('X\n\nCletus:', num_predict=5)['response']
+
+    def test_a_status_with_new_numbers_is_not_a_repeat(self):
+        draft = status(1, 3, 5, 7, 9, 11, 13)
+        self.assertEqual(self.guarded(draft, 'how many now?', own(status(0, 1, 2, 3, 4, 5, 6))), draft)
+
+    def test_the_same_status_with_the_same_numbers_is_still_refused(self):
+        self.assertEqual(self.guarded(status(0, 1, 2, 3, 4, 5, 6), 'how many now?', own(status(0, 1, 2, 3, 4, 5, 6))), echo.REPEAT_NOTICE)
+
+    def test_a_renumbered_list_with_the_same_words_is_still_refused(self):
+        self.assertEqual(self.guarded(listed(2), 'what is on the list?', own(listed(1))), echo.REPEAT_NOTICE)
+
+    def test_numbers_are_read_as_whole_tokens(self):
+        self.assertEqual(echo.numbers('2026-12-24 00:40'), ['2026-12-24', '00:40'])
+        self.assertEqual(echo.numbers('1,200 tasks, 3.5 hours'), ['1,200', '3.5'])
+        self.assertEqual(echo.numbers('1. first\n2) second'), [])
+        self.assertEqual(echo.numbers('Done on 1.'), ['1'])
+
+
 if __name__ == '__main__':
     unittest.main()
