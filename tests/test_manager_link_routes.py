@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -81,6 +82,19 @@ class ManagerLinkRoutesTest(unittest.TestCase):
         self.assertIn(self.client.get(f"/api/chat/{bad}/manager-link").status_code, (400, 404))
         self.assertIn(self.client.patch(f"/api/chat/{bad}/manager-link", json={"connected": True}).status_code, (400, 404))
         self.assertIn(self.client.post(f"/api/chat/{bad}/from-manager", json={"text": "x"}).status_code, (400, 404))
+
+    def test_reconnect_sends_summary_once_with_fake_post(self):
+        self.client.patch(self._url("manager-link"), json={"connected": False})
+        chat_sessions.inject_user_message(self.dir, self.sid, "q?")
+        with mock.patch("manager_summary.post", return_value=True) as fake_post:
+            r = self.client.patch(self._url("manager-link"), json={"connected": True})
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(fake_post.call_count, 1)
+            payload = fake_post.call_args[0][0]
+            self.assertEqual(payload["chatId"], self.sid)
+            self.assertIn("Owner: q?", payload["lines"])
+            self.client.patch(self._url("manager-link"), json={"connected": True})
+            self.assertEqual(fake_post.call_count, 1)
 
 
 if __name__ == "__main__":
