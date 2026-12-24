@@ -297,3 +297,16 @@ notify_owner(reason) once. If send() raises, the fixed SEND_FAILED_NOTICE is sen
         except Exception:
             notify_owner('send failed twice (%s)' % type(e).__name__)
             return None
+
+
+import re as _re
+
+_MODEL_MENTION = _re.compile(r'<@[!&]?\d+>|@everyone\b|@here\b')
+
+
+def strip_model_mentions(text):
+    '''Remove the mention tokens a model wrote (<@id>, <@!id>, <@&id>, @everyone, @here). Text with none is returned unchanged;
+    otherwise the spaces the removal leaves are collapsed and leading spaces dropped. The send itself makes the one mention it makes.'''
+    if not text or not _MODEL_MENTION.search(text):
+        return text
+    return _re.sub(r' {2,}', ' ', _MODEL_MENTION.sub('', text)).lstrip(' ')
