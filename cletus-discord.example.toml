@@ -7,6 +7,7 @@ token_key = "DISCORD_BOT_TOKEN"
 opt_in_role_id = ""      # optional: without it no opt-in role button is posted
 voice_file = ""          # optional: his voice file; unset, voice.md beside this config
 history_chars = ""       # optional: how much of the earlier conversation he reads; unset, what fits the model
+# the bot needs View Channel, Read Message History and Send Messages in each extra channel (private channels: give its role these in each one)
 extra_channel_ids = []   # optional: more channels he listens in (a forum channel covers its posts)
 pools_dir = ""           # optional: folder of context pools; unset, pools beside this config. "core" is always read
 start_channel_id = ""    # optional: the channel a new member is pointed to (for example the public guide channel); unset, nobody is greeted
