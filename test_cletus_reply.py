@@ -347,5 +347,92 @@ class AckStoreTests(unittest.TestCase):
         self.assertEqual(json.loads(lines[2]), {'id': '6'})
 
 
+def sequence_model(*texts):
+    '''A fake model that answers with the given texts in turn (the last one again after them).'''
+    calls = []
+
+    def generate(prompt, num_predict=0):
+        calls.append(prompt)
+        return {'response': texts[min(len(calls), len(texts)) - 1]}
+    generate.calls = calls
+    return generate
+
+
+class LabelTests(unittest.TestCase):
+    '''The copied "topic:" label is dropped from a reply on the owner and member paths; one more model call when nothing is left.'''
+
+    def setUp(self):
+        allow = mock.patch.object(outgoing_filter, 'check', return_value=types.SimpleNamespace(blocked=False))
+        allow.start()
+        self.addCleanup(allow.stop)
+        cdc.set_status('connected')
+
+    def owner_reply(self, generate):
+        model = cr._LocalModel(generate, lambda: 'Busy lanes: 0')
+        return asyncio.run(model.generate({'user': 'what is it?'}))
+
+    def member_reply(self, generate):
+        sent = []
+
+        async def fake_answer(message, part, allowed='', notify=None):
+            sent.append(part)
+            return types.SimpleNamespace(id=1)
+
+        def fake_member_answer(text, member_generate, privacy_ok, file_task):
+            return member_generate(text)
+        with mock.patch.object(cr, '_answer', fake_answer), mock.patch.object(cr.cletus_member, 'answer_member', fake_member_answer):
+            asyncio.run(cr.answer_member_message(message(Channel(), author='333', text='cletus hello'), OWNER, '999', generate))
+        return sent
+
+    def test_owner_label_is_dropped_and_the_reply_is_posted(self):
+        gen = sequence_model('topic: A phone game. Let us start small.')
+        self.assertEqual(self.owner_reply(gen), {'text': 'A phone game. Let us start small.'})
+        self.assertEqual(len(gen.calls), 1)
+
+    def test_member_label_is_dropped_and_the_reply_is_posted(self):
+        gen = sequence_model('topic: A phone game. Let us start small.')
+        self.assertEqual(self.member_reply(gen), ['A phone game. Let us start small.'])
+        self.assertEqual(len(gen.calls), 1)
+
+    def test_an_unlabelled_owner_reply_is_unchanged_with_one_call(self):
+        gen = sequence_model('A phone game. Let us start small.')
+        self.assertEqual(self.owner_reply(gen), {'text': 'A phone game. Let us start small.'})
+        self.assertEqual(len(gen.calls), 1)
+
+    def test_an_unlabelled_member_reply_is_unchanged_with_one_call(self):
+        gen = sequence_model('A phone game. Let us start small.')
+        self.assertEqual(self.member_reply(gen), ['A phone game. Let us start small.'])
+        self.assertEqual(len(gen.calls), 1)
+
+    def test_a_label_only_owner_reply_gets_one_more_call(self):
+        gen = sequence_model('topic:', 'A phone game.')
+        self.assertEqual(self.owner_reply(gen), {'text': 'A phone game.'})
+        self.assertEqual(len(gen.calls), 2)
+        self.assertIn(cr.NO_LABEL_SENTENCE, gen.calls[1])
+
+    def test_a_label_only_member_reply_gets_one_more_call(self):
+        gen = sequence_model('topic:', 'A phone game.')
+        self.assertEqual(self.member_reply(gen), ['A phone game.'])
+        self.assertEqual(len(gen.calls), 2)
+        self.assertIn(cr.NO_LABEL_SENTENCE, gen.calls[1])
+
+    def test_two_empty_owner_replies_raise_the_empty_reply_error(self):
+        gen = sequence_model('topic:', 'topic:')
+        with self.assertRaisesRegex(RuntimeError, 'empty reply'):
+            self.owner_reply(gen)
+        self.assertEqual(len(gen.calls), 2)
+
+    def test_two_empty_member_replies_raise_the_empty_reply_error(self):
+        gen = sequence_model('topic:', 'topic:')
+        with self.assertRaisesRegex(RuntimeError, 'empty reply'):
+            self.member_reply(gen)
+        self.assertEqual(len(gen.calls), 2)
+
+    def test_a_pass_line_after_a_labelled_first_line_still_works(self):
+        gen = sequence_model('topic: A phone game.\nPASS: ask the owner about the budget')
+        self.assertEqual(self.member_reply(gen), ['A phone game.'])
+        self.assertEqual(len(gen.calls), 1)
+
+
 if __name__ == '__main__':
     unittest.main()
