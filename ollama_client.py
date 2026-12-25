@@ -38,7 +38,11 @@ def pinned_num_ctx() -> int:
 
 
 def generate(prompt: str, think: bool = False, temperature: float = 0.4, num_predict: int = 900) -> dict:
-    """POSTs to Ollama's /api/generate. Returns {"response": str, "thinking": str}."""
+    """POSTs to Ollama's /api/generate. Returns {"response": str, "thinking": str, "done_reason": str | None}.
+
+    done_reason is Ollama's value as sent ('stop' or 'length'), or None when the field is absent.
+    'length' means the reply was cut off at num_predict.
+    """
     # Read per-call so callers that mutate os.environ (e.g. tests, multi-tenant
     # workers) see the current value without re-importing the module.
     base_url = os.environ.get("OLLAMA_URL", "http://localhost:11434")
@@ -62,4 +66,8 @@ def generate(prompt: str, think: bool = False, temperature: float = 0.4, num_pre
     )
     with urllib.request.urlopen(req, timeout=240) as resp:
         data = json.loads(resp.read().decode("utf-8"))
-    return {"response": data.get("response", ""), "thinking": data.get("thinking", "")}
+    return {
+        "response": data.get("response", ""),
+        "thinking": data.get("thinking", ""),
+        "done_reason": data.get("done_reason"),
+    }
