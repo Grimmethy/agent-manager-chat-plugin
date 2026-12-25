@@ -62,11 +62,19 @@ test('stop-by-member: a stop word from the member moves state to stopped', () =>
 test('stop-by-owner: one word from the owner moves state to stopped', () => {
   const conv = createConversation('t1', 'alice', NOW);
   const started = onOwnerStart(conv, NOW);
-  const stopped = onOwnerStop(started, 'end');
+  const stopped = onOwnerStop(started, 'end', LATER);
   assert.strictEqual(stopped.state, STATES.stopped);
   assert.strictEqual(stopped.history.length, 1);
   assert.strictEqual(stopped.history[0].from, 'owner');
   assert.strictEqual(stopped.history[0].text, 'end');
+});
+
+test('stop-by-owner: the stop entry is stamped with the injected clock, not wall-clock time', () => {
+  const conv = onOwnerStart(createConversation('t1', 'alice', NOW), NOW);
+  const stopped = onOwnerStop(conv, 'end', LATER);
+  const last = stopped.history[stopped.history.length - 1];
+  assert.strictEqual(last.from, 'owner');
+  assert.strictEqual(last.at, LATER);
 });
 
 test('silence: conversation stays active after a normal member reply (no transition to waiting from this module)', () => {
@@ -110,14 +118,14 @@ test('history is a fresh array on every transition (no shared references)', () =
 
 test('stopped is terminal: member reply after stop keeps state stopped', () => {
   const conv = createConversation('t1', 'alice', NOW);
-  const stopped = onOwnerStop(conv, 'end');
+  const stopped = onOwnerStop(conv, 'end', LATER);
   const replied = onMemberReply(stopped, 'wait no stop', LATER, true);
   assert.strictEqual(replied.state, STATES.stopped);
 });
 
 test('stopped is terminal: onPrivacyBlock after stop keeps state stopped', () => {
   const conv = createConversation('t1', 'alice', NOW);
-  const stopped = onOwnerStop(conv, 'end');
+  const stopped = onOwnerStop(conv, 'end', LATER);
   const blocked = onPrivacyBlock(stopped, LATER);
   assert.strictEqual(blocked.state, STATES.stopped);
 });
