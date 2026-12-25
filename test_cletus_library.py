@@ -17,7 +17,7 @@ pages = {'cletus': ['ff/plan', 'ff/private', 'ff/wf-bravo-longname', 'ff/worldfo
 if 'package-load' in a:
     print(json.dumps({'ok': True, 'pages': [{'slug': s, 'title': 'T ' + s, 'readable': True} for s in pages] + [{'slug': 'ff/gone', 'readable': False}]}))
 else:
-    slug = a[a.index('package-open') + 1]
+    slug = a[a.index('package-open' if 'package-open' in a else 'resolve') + 1]
     print(json.dumps({'ok': True, 'text': 'TEXT OF ' + slug + ' ' + 'x' * 50}))
 '''
 
@@ -116,6 +116,55 @@ class Library(unittest.TestCase):
         os.remove(os.path.join(self.tmp, 'cletus-open.package'))
         self.ask(['Baa.'], member=True)
         self.assertEqual(self.prompts[0], 'Q\n\nCletus:')
+
+
+    def search_config(self, registry_text):
+        registry = self.write('registry.tsv', registry_text)
+        return self.write('search.toml', f'command="{self.fake}"\nregistry="{registry}"\npackages="{self.tmp}"\nroots=["ff=x"]\n')
+
+    def test_search_then_read_then_answer_makes_three_calls(self):
+        config = self.search_config('S\tff/search-hit\tpage\n')
+        self.assertEqual(self.ask(['SEARCH: hit', 'READ: ff/search-hit', 'Found it.'], config=config), 'Found it.')
+        self.assertEqual(len(self.prompts), 3)
+        self.assertIn('TEXT OF ff/search-hit', self.prompts[2])
+
+    def test_a_slug_neither_listed_nor_found_is_not_opened(self):
+        config = self.search_config('S\tff/search-hit\tpage\n')
+        self.ask(['SEARCH: hit', 'READ: ff/gone', 'Neither.'], config=config)
+        self.assertEqual(len(self.prompts), 3)
+        self.assertNotIn('TEXT OF ff/gone', ''.join(self.prompts))
+        self.assertIn('[ff/gone] is not on your list.', self.prompts[2])
+
+    def test_a_members_search_line_runs_no_search_and_is_not_posted(self):
+        config = self.search_config('S\tff/search-hit\tpage\n')
+        self.assertEqual(self.ask(['SEARCH: hit\nBaa.'], member=True, config=config), 'Baa.')
+        self.assertEqual(len(self.prompts), 1)
+
+    def test_a_second_search_in_one_turn_is_not_run_or_posted(self):
+        config = self.search_config('S\tff/search-hit\tpage\n')
+        self.assertEqual(self.ask(['SEARCH: hit', 'SEARCH: other\nFine.'], config=config), 'Fine.')
+        self.assertEqual(len(self.prompts), 2)
+
+    def test_a_reply_of_only_search_lines_gets_one_more_try_never_an_empty_reply(self):
+        config = self.search_config('S\tff/search-hit\tpage\n')
+        self.assertEqual(self.ask(['SEARCH: hit', 'SEARCH: other', 'Fine.'], config=config), 'Fine.')
+        self.assertEqual(len(self.prompts), 3)
+        self.assertIn(lib.NO_SEARCH, self.prompts[2])
+        self.assertEqual(self.ask(['SEARCH: hit', 'Baa.'], member=True, config=config), 'Baa.')
+
+    def test_a_search_that_finds_nothing_is_said_with_its_words(self):
+        config = self.search_config('S\tff/search-hit\tpage\n')
+        reply = self.ask(['SEARCH: zebra', 'No page for zebra. Shall I pass it to the handler?'], config=config)
+        self.assertEqual(reply, 'No page for zebra. Shall I pass it to the handler?')
+        self.assertIn('zebra', self.prompts[1])
+        self.assertIn('found no page', self.prompts[1])
+
+    def test_a_search_that_cannot_be_read_is_said(self):
+        config = self.write('broken-search.toml', f'command="{self.fake}"\nregistry="{self.tmp}/no-such-registry"\npackages="{self.tmp}"\nroots=["ff=x"]\n')
+        with self.assertLogs('cletus_library', level='ERROR'):
+            self.ask(['SEARCH: hit', 'Answering from what I have.'], config=config)
+        self.assertEqual(len(self.prompts), 2)
+        self.assertIn('could not be run', self.prompts[1])
 
 
 if __name__ == '__main__':
