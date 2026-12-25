@@ -202,6 +202,21 @@ def _reply_text(answer):
     return kept
 
 
+NO_LABEL_SENTENCE = 'Answer in your own words, without the topic label.'
+
+
+def _clean_answer(answer):
+    '''(cleaned, raw): the reply text of a model answer with the copied "topic:" label dropped. Raw is the text before cleaning.'''
+    raw = _reply_text(answer)
+    return cletus_history.clean_reply(raw), raw
+
+
+def _with_sentence(prompt, sentence):
+    '''The prompt with one sentence added just before its final "Cletus:" cue.'''
+    head, sep, _tail = prompt.rpartition('Cletus:')
+    return f'{head}{sentence}\n\nCletus:' if sep else f'{prompt}\n\n{sentence}'
+
+
 class _LocalModel:
     '''The model_client the Community profile expects. Local only: its second-chance cloud model is refused.'''
 
@@ -287,7 +302,12 @@ class _LocalModel:
             except Exception:
                 log.exception('Cletus model call failed')
                 raise
-            reply = _reply_text(answer)
+            reply, raw = _clean_answer(answer)
+            if not reply and raw:
+                # Only the copied label was written: ask once more, with one added sentence.
+                log.warning('Cletus reply was only the topic label; asking once more')
+                answer = await asyncio.to_thread(cletus_echo.guard(self._generate, prompt['user'], self._history), _with_sentence(text + nudge, NO_LABEL_SENTENCE), num_predict=REPLY_TOKENS)
+                reply, raw = _clean_answer(answer)
             if not reply:
                 log.error('Cletus model call returned no text')
                 raise RuntimeError('empty reply')
@@ -441,8 +461,11 @@ async def answer_member_message(message, owner_id, bot_user_id, generate, voice_
             known = cletus_pools.load(pools[0], pools[1], pools[2], member=True)[0]
         written = cletus_characters.load(member_text, history, book)[0] if book else ''
         prompt = f'{voice}\n\n{persona}\n\n{ccp.RULES}\n\n{known}\n\n{written}{member_earlier(member_text)}\n\n{MEMBER_INSTRUCTION}\n\nMember: {member_text}\n\nCletus:'
-        answer = cletus_echo.guard(generate, member_text, history)(prompt, num_predict=REPLY_TOKENS)
-        reply = cletus_voice.split_note(_reply_text(answer))[0]  # a note or a pass line is dropped, never acted on
+        reply, raw = _clean_answer(cletus_echo.guard(generate, member_text, history)(prompt, num_predict=REPLY_TOKENS))
+        if not reply and raw:
+            # Only the copied label was written: ask once more, with one added sentence.
+            reply, raw = _clean_answer(cletus_echo.guard(generate, member_text, history)(_with_sentence(prompt, NO_LABEL_SENTENCE), num_predict=REPLY_TOKENS))
+        reply = cletus_voice.split_note(reply)[0]  # a note or a pass line is dropped, never acted on
         reply = cletus_orders.strip_pass_notes(cletus_orders.split_pass(reply)[0])[0]
         if not reply:
             raise RuntimeError('empty reply')
