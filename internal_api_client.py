@@ -55,9 +55,19 @@ def _request(method: str, url: str, **kwargs) -> requests.Response:
         raise InternalApiError(f"{method.upper()} {url} failed: {e}") from e
 
 
+def _json_body(r):
+    """Parse a 2xx response's JSON body. r.json() runs outside _request's try block, so a
+    non-JSON body is converted here -- otherwise it would escape as a raw decode error
+    instead of InternalApiError."""
+    try:
+        return r.json()
+    except (ValueError, requests.RequestException) as e:
+        raise InternalApiError(f"non-JSON response from {r.url}: {e}") from e
+
+
 def get_roots() -> list:
     r = _request("GET", f"{CORE_DASHBOARD_URL}/api/internal/chat/roots", headers=_headers(), timeout=10)
-    return r.json().get("roots", [])
+    return _json_body(r).get("roots", [])
 
 
 def run_command(argv: list, repo: str, proposal_id: str, confirmed_at: str, session_id: str = None) -> dict:
@@ -68,12 +78,12 @@ def run_command(argv: list, repo: str, proposal_id: str, confirmed_at: str, sess
         json={"argv": argv, "repo": repo, "proposalId": proposal_id, "confirmedAt": confirmed_at, "sessionId": session_id},
         timeout=960,  # core caps a command at 900 s
     )
-    return r.json()
+    return _json_body(r)
 
 
 def preempt() -> list:
     r = _request("POST", f"{CORE_DASHBOARD_URL}/api/internal/chat/preempt", headers=_headers(), timeout=20)
-    return r.json().get("preempted", [])
+    return _json_body(r).get("preempted", [])
 
 
 RESERVE_TIMEOUT_S = 300  # the default: a CLAIM genuinely blocks on the core side behind a busy worker lane
@@ -100,7 +110,7 @@ def reserve(reservation_id: str, model: str = None, on: bool = True, timeout: fl
     # of an already-reserved session) passes a short `timeout`.
     r = _request("POST", f"{CORE_DASHBOARD_URL}/api/internal/chat/reserve", headers=_headers(),
                    json=body, timeout=timeout)
-    return r.json()
+    return _json_body(r)
 
 
 def stream_local_turn(*, messages: list = None, prompt: str = None, max_turns: int = 5,
