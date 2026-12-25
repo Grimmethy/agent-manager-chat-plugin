@@ -4,6 +4,7 @@ import os
 import tempfile
 import unittest
 
+import test_000_sandbox_home  # noqa: F401  (must run before any Cletus import)
 import cletus_handoff_claim as chc
 import cletus_reply as cr
 import cletus_requests as rq

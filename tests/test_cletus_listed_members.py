@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
+import test_000_sandbox_home  # noqa: F401  (must run before any Cletus import)
 import cletus_listed
 
 BOT = '999'
