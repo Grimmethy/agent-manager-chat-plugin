@@ -40,6 +40,33 @@ test('isStopWord returns false for non-matching text', () => {
   assert.strictEqual(isStopWord(''), false);
 });
 
+test('isStopWord matches a stop word followed by punctuation or more words', () => {
+  assert.strictEqual(isStopWord('End!'), true);
+  assert.strictEqual(isStopWord('stop please'), true);
+});
+
+test('isStopWord does not match a stop word that is only a prefix of the first word', () => {
+  assert.strictEqual(isStopWord('Ended up having a great day'), false);
+  assert.strictEqual(isStopWord('endorse'), false);
+  assert.strictEqual(isStopWord('halting'), false);
+  assert.strictEqual(isStopWord('stops'), false);
+  assert.strictEqual(isStopWord('stopping'), false);
+  assert.strictEqual(isStopWord('ending'), false);
+});
+
+test('isStopWord returns false for non-string, empty, and whitespace-only input', () => {
+  assert.strictEqual(isStopWord(null), false);
+  assert.strictEqual(isStopWord(undefined), false);
+  assert.strictEqual(isStopWord(42), false);
+  assert.strictEqual(isStopWord('   '), false);
+});
+
+test('onMemberReply keeps the conversation active after a prefix-only reply', () => {
+  const started = onOwnerStart(createConversation('t1', 'alice', NOW), NOW);
+  const replied = onMemberReply(started, 'Ended up having a great day', LATER, true);
+  assert.strictEqual(replied.state, STATES.active);
+});
+
 test('createConversation returns idle with empty history', () => {
   const conv = createConversation('t1', 'alice', NOW);
   assert.strictEqual(conv.threadId, 't1');
