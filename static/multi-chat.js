@@ -278,6 +278,17 @@ export function deserializeTemplates(json) {
   return out;
 }
 
+// Decides how one row of panes is drawn. 'dockview' when there is at least one
+// mounted open pane, or a usable pending new-chat slot (pendingNewAt index >= 0);
+// otherwise 'fallback' to the flexbox strip. Pure: never mutates its arguments.
+// Callers pass the already-filtered list of mounted panes (no placeholders).
+export function dockviewPlan(open, pending) {
+  const list = Array.isArray(open) ? open : [];
+  if (list.length > 0) return 'dockview';
+  if (Number.isInteger(pending) && pending >= 0) return 'dockview';
+  return 'fallback';
+}
+
 // ============================================================================
 // Browser-only adapter. Node imports of this module stop at the guard above.
 // ============================================================================
