@@ -212,8 +212,9 @@ class AnswerMemberTests(unittest.TestCase):
 
     def test_private_content_returns_none_and_nothing_runs_after_the_check(self):
         generate, file_task = mock.Mock(return_value='x'), mock.Mock()
-        with self.assertLogs('cletus_reply', level='ERROR'):
+        with self.assertLogs('cletus_reply', level='ERROR') as logs:
             self.assertIsNone(cm.answer_member('my bank pin', generate, lambda text: False, file_task))
+        self.assertFalse(any('my bank pin' in line for line in logs.output))
         generate.assert_not_called()
         file_task.assert_not_called()
 
@@ -221,8 +222,9 @@ class AnswerMemberTests(unittest.TestCase):
         def broken(text):
             raise RuntimeError('check down')
         generate, file_task = mock.Mock(return_value='x'), mock.Mock()
-        with self.assertLogs('cletus_reply', level='ERROR'):
+        with self.assertLogs('cletus_reply', level='ERROR') as logs:
             self.assertIsNone(cm.answer_member('hi', generate, broken, file_task))
+        self.assertFalse(any('hi' in line and 'Member reply' not in line for line in logs.output))
         generate.assert_not_called()
         file_task.assert_not_called()
 
