@@ -52,6 +52,8 @@ import { applyEffects, readReducedMotion, watchReducedMotion } from "./chat-effe
 // Questions this chat sent up the chain: what to say about each, and the stream that says when an answer arrived.
 import { questionRows, answerRow, replyRole, createQuestionWatcher } from "./question-view.js";
 import { ManagerLink } from "./manager-link.js";
+// The idle bound on the reply stream: a silent connection is aborted so the send cannot hang forever.
+import { createIdleGuard, STREAM_STALL_MESSAGE } from "./stream-idle.js";
 // The handler block above the transcript; open/closed state is kept per session id.
 import { drawHandlerBlock, noteHandlerToggle, resolveHandlerPage } from "./handler-page.js";
 const handlerOpenBySession = new Map();
@@ -799,6 +801,9 @@ class ChatPane {
     runStore.started(session.id);
     this.render();
     this.onSessionChange(session); // lets the switcher show this chat as busy
+    // Idle bound on the reply: aborts the request if nothing arrives for the window (static/stream-idle.js).
+    const controller = new AbortController();
+    const idle = createIdleGuard(controller);
     try {
       // Accept: text/event-stream is REQUIRED here, not cosmetic -- the host dashboard's
       // generic plugin proxy (routes/plugin_proxy.py) only takes its true streaming
@@ -830,9 +835,10 @@ class ChatPane {
         if (!bits.length) return '';
         return `⚡ ${bits.join(' · ')}\n\n`;
       }
+      idle.touch(); // the window covers the wait for headers as well as the stream
       const resp = await fetch(`api/chat/${encodeURIComponent(session.id)}/message`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'text/event-stream' },
-        body: JSON.stringify({ message }),
+        body: JSON.stringify({ message }), signal: controller.signal,
       });
       this.noteConnection(resp.status);
       if (!resp.ok || !resp.body) {
@@ -847,6 +853,7 @@ class ChatPane {
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
+        idle.touch(); // a chunk arrived: re-arm the idle window
         buf += decoder.decode(value, { stream: true });
         const frames = buf.split('\n\n');
         buf = frames.pop();
@@ -880,6 +887,8 @@ class ChatPane {
       if (!finalSession) throw new Error('the reply stopped before the turn finished (the chat service may have restarted)');
       this.setSession(finalSession);
     } catch (e) {
+      // The idle window ended the request: say so plainly instead of showing a raw AbortError.
+      if (idle.fired) e = new Error(STREAM_STALL_MESSAGE);
       // Refused because an answer's turn holds the chat: nothing was stored, so the message goes back in the box.
       if (e.message.includes('already running') && !this.input.value) this.input.value = message;
       showToast('Chat message failed: ' + e.message);
@@ -899,6 +908,7 @@ class ChatPane {
         assistantEntry.error = true;
       }
     } finally {
+      idle.stop(); // no idle timer outlives the request, on any exit
       runStore.finished(session.id);
       this.isSending = false;
       this.input.disabled = false;
