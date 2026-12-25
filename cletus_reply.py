@@ -170,6 +170,53 @@ async def handle_ping_command(message, owner_id, client=None):
     return True
 
 
+REPLY_TOKENS = 900  # the most tokens one Cletus reply may take, owner or member
+
+
+def _cut_point(reply):
+    '''The index just past the last whole sentence or the last newline of `reply`; 0 when there is neither.
+    A dot counts only when a space or the end follows it, so cletus_reply.py and 2.0 are not sentence ends;
+    the number that starts a list line (2.) is not one either.'''
+    cut = 0
+    for i, ch in enumerate(reply):
+        if ch == '\n':
+            cut = max(cut, i)
+        elif ch in '.!?' and (i + 1 == len(reply) or reply[i + 1].isspace()):
+            if ch == '.' and reply[reply.rfind('\n', 0, i) + 1:i].strip(' *_').isdigit():
+                continue  # the number of a list line, not the end of a sentence
+            cut = max(cut, i + 1)
+    return cut
+
+
+def _reply_text(answer):
+    '''The reply text of a model answer. A reply the model stopped at the token limit is cut back to its last whole sentence or list line.'''
+    reply = (answer.get('response') or '').strip()
+    if answer.get('done_reason') != 'length':
+        return reply
+    if reply.startswith((cletus_echo.NOTICE, cletus_echo.REPEAT_NOTICE)):
+        return reply  # the echo guard's own notice, not the model's answer
+    kept = reply[:_cut_point(reply)].rstrip()
+    if not kept or kept == reply:
+        return reply  # no whole sentence to keep, or nothing cut
+    log.warning('Cletus reply reached the length limit; dropped %d characters after its last whole sentence', len(reply) - len(kept))
+    return kept
+
+
+NO_LABEL_SENTENCE = 'Answer in your own words, without the topic label.'
+
+
+def _clean_answer(answer):
+    '''(cleaned, raw): the reply text of a model answer with the copied "topic:" label dropped. Raw is the text before cleaning.'''
+    raw = _reply_text(answer)
+    return cletus_history.clean_reply(raw), raw
+
+
+def _with_sentence(prompt, sentence):
+    '''The prompt with one sentence added just before its final "Cletus:" cue.'''
+    head, sep, _tail = prompt.rpartition('Cletus:')
+    return f'{head}{sentence}\n\nCletus:' if sep else f'{prompt}\n\n{sentence}'
+
+
 class _LocalModel:
     '''The model_client the Community profile expects. Local only: its second-chance cloud model is refused.'''
 
@@ -227,7 +274,7 @@ class _LocalModel:
                                    'that it is running and that url under [characters] in his settings is right.')
         return f'\n\n{text}' if text else ''
 
-    async def generate(self, prompt, max_tokens=500, model=None):
+    async def generate(self, prompt, max_tokens=REPLY_TOKENS, model=None):
         if model:
             raise RuntimeError('Discord replies stay on the local model')
         report = await asyncio.to_thread(self._status)
@@ -251,11 +298,16 @@ class _LocalModel:
         nudge = ''
         for _attempt in range(2):
             try:
-                answer = await asyncio.to_thread(cletus_echo.guard(self._generate, prompt['user'], self._history), text + nudge, num_predict=max_tokens)
+                answer = await asyncio.to_thread(cletus_echo.guard(self._generate, prompt['user'], self._history), text + nudge, num_predict=REPLY_TOKENS)  # max_tokens is accepted for the callers but the reply budget is always REPLY_TOKENS
             except Exception:
                 log.exception('Cletus model call failed')
                 raise
-            reply = (answer.get('response') or '').strip()
+            reply, raw = _clean_answer(answer)
+            if not reply and raw:
+                # Only the copied label was written: ask once more, with one added sentence.
+                log.warning('Cletus reply was only the topic label; asking once more')
+                answer = await asyncio.to_thread(cletus_echo.guard(self._generate, prompt['user'], self._history), _with_sentence(text + nudge, NO_LABEL_SENTENCE), num_predict=REPLY_TOKENS)
+                reply, raw = _clean_answer(answer)
             if not reply:
                 log.error('Cletus model call returned no text')
                 raise RuntimeError('empty reply')
@@ -409,8 +461,11 @@ async def answer_member_message(message, owner_id, bot_user_id, generate, voice_
             known = cletus_pools.load(pools[0], pools[1], pools[2], member=True)[0]
         written = cletus_characters.load(member_text, history, book)[0] if book else ''
         prompt = f'{voice}\n\n{persona}\n\n{ccp.RULES}\n\n{known}\n\n{written}{member_earlier(member_text)}\n\n{MEMBER_INSTRUCTION}\n\nMember: {member_text}\n\nCletus:'
-        answer = cletus_echo.guard(generate, member_text, history)(prompt, num_predict=500)
-        reply = cletus_voice.split_note((answer.get('response') or '').strip())[0]  # a note or a pass line is dropped, never acted on
+        reply, raw = _clean_answer(cletus_echo.guard(generate, member_text, history)(prompt, num_predict=REPLY_TOKENS))
+        if not reply and raw:
+            # Only the copied label was written: ask once more, with one added sentence.
+            reply, raw = _clean_answer(cletus_echo.guard(generate, member_text, history)(_with_sentence(prompt, NO_LABEL_SENTENCE), num_predict=REPLY_TOKENS))
+        reply = cletus_voice.split_note(reply)[0]  # a note or a pass line is dropped, never acted on
         reply = cletus_orders.strip_pass_notes(cletus_orders.split_pass(reply)[0])[0]
         if not reply:
             raise RuntimeError('empty reply')

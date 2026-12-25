@@ -132,5 +132,38 @@ class OllamaClientArbiterHeader(unittest.TestCase):
             httpd.shutdown()
 
 
+class OllamaClientDoneReason(unittest.TestCase):
+    """generate() returns Ollama's done_reason as sent, or None when absent."""
+
+    def _generate(self, answer):
+        def fake_urlopen(req, timeout=None):
+            return _Resp(json.dumps(answer).encode("utf-8"))
+
+        with mock.patch.dict(os.environ, {"LOCAL_MODEL": "m"}, clear=True), mock.patch("urllib.request.urlopen", fake_urlopen):
+            return ollama_client.generate("hi")
+
+    def test_length_is_returned_as_sent(self):
+        result = self._generate({"response": "Or we can grill it now if you want to", "done_reason": "length"})
+        self.assertEqual(result["done_reason"], "length")
+        self.assertEqual(result["response"], "Or we can grill it now if you want to")
+
+    def test_stop_is_returned_as_sent(self):
+        result = self._generate({"response": "done.", "done_reason": "stop"})
+        self.assertEqual(result["done_reason"], "stop")
+
+    def test_absent_field_gives_none(self):
+        result = self._generate({"response": "ok"})
+        self.assertIsNone(result["done_reason"])
+
+    def test_thinking_unchanged_alongside_done_reason(self):
+        result = self._generate({"response": "a", "thinking": "t", "done_reason": "length"})
+        self.assertEqual(result["thinking"], "t")
+        self.assertEqual(result["response"], "a")
+
+    def test_missing_thinking_still_empty_string(self):
+        result = self._generate({"response": "a", "done_reason": "stop"})
+        self.assertEqual(result["thinking"], "")
+
+
 if __name__ == "__main__":
     unittest.main()

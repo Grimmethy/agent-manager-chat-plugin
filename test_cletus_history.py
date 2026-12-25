@@ -126,6 +126,7 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(channel.sent, ['You said you have five.\n\n' + cr.NO_HISTORY_NOTE])
 
 
+LABEL = 'Earlier replies by Cletus, for reference only, not a format to copy:'
 HEADER = '[2026-12-14 10:05 UTC] you (Cletus) (https://discord.test/c/1/5):'
 PLAN = ('Here is the plan. First I read the log and then I write the report for the owner, '
         'and I check each step against the list we made before.')
@@ -138,14 +139,14 @@ MEMBER_BLOCK = '[2026-12-14 10:03 UTC] member Pat (https://discord.test/c/1/3):\
 class DigestTests(unittest.TestCase):
     def test_a_post_with_two_questions_becomes_one_line_that_names_both(self):
         text = HEADER + '\nThe terminal is ready. Did you open it? Should I close it?'
-        self.assertEqual(ch.digest_own(text), HEADER + '\ntopic: The terminal is ready; questions already asked: '
-                         'Did you open it? Should I close it? (already said, do not repeat)')
+        self.assertEqual(ch.digest_own(text), LABEL + '\n- topic: The terminal is ready; questions already asked: '
+                         'Did you open it? Should I close it?')
 
     def test_a_topic_ending_in_a_full_stop_gives_no_double_stop(self):
         for words in ('We will fix the reader. Thanks.', 'We will fix the reader.'):
             digest = ch.digest_own(HEADER + '\n' + words)
             self.assertNotIn('..', digest)
-            self.assertEqual(digest, HEADER + '\ntopic: We will fix the reader (already said, do not repeat)')
+            self.assertEqual(digest, LABEL + '\n- topic: We will fix the reader')
 
     def test_owner_member_and_handler_checked_blocks_are_unchanged(self):
         history = '\n\n'.join([OWNER_BLOCK, HANDLED_BLOCK, MEMBER_BLOCK])
@@ -153,8 +154,8 @@ class DigestTests(unittest.TestCase):
 
     def test_own_posts_are_digested_between_other_blocks_and_the_others_stay_whole(self):
         history = '\n\n'.join([OWNER_BLOCK, HEADER + '\n' + PLAN, MEMBER_BLOCK])
-        self.assertEqual(ch.digest_own(history), '\n\n'.join(
-            [OWNER_BLOCK, HEADER + '\ntopic: Here is the plan (already said, do not repeat)', MEMBER_BLOCK]))
+        self.assertEqual(ch.digest_own(history), LABEL + '\n- topic: Here is the plan\n\n' + '\n\n'.join(
+            [OWNER_BLOCK, MEMBER_BLOCK]))
 
     def test_an_empty_history_gives_an_empty_digest(self):
         self.assertEqual(ch.digest_own(''), '')
@@ -171,7 +172,8 @@ class DigestTests(unittest.TestCase):
 
     def test_the_prompt_holds_the_digest_and_not_the_full_earlier_post(self):
         prompt = self.prompt_for([said(5, ME, PLAN)])
-        self.assertIn('topic: Here is the plan (already said, do not repeat)', prompt)
+        self.assertIn('topic: Here is the plan', prompt)
+        self.assertIn(LABEL, prompt)
         self.assertNotIn('First I read the log', prompt)
 
     def test_a_message_asking_to_say_it_again_gets_the_full_earlier_post(self):
@@ -210,8 +212,56 @@ class DigestTests(unittest.TestCase):
                 mock.patch.object(cr.cletus_member, 'answer_member', answer), \
                 mock.patch.object(cr, '_ChannelPoster', Poster):
             asyncio.run(cr.answer_member_message(member, OWNER, ME, generate, history_chars=10000))
-        self.assertIn('topic: Here is the plan (already said, do not repeat)', prompts[0])
+        self.assertIn('topic: Here is the plan', prompts[0])
+        self.assertIn(LABEL, prompts[0])
         self.assertNotIn('First I read the log', prompts[0])
+
+
+class ReferenceAndCleanTest(unittest.TestCase):
+    def test_a_stored_post_with_a_label_gives_no_doubled_topic_and_no_closing_note(self):
+        digest = ch._digest_words('**Topic:** The plan is ready. Did you open it?')
+        self.assertEqual(digest, 'topic: The plan is ready; questions already asked: Did you open it?')
+        self.assertNotIn('topic: topic:', digest)
+        self.assertNotIn('already said', digest)
+
+    def test_an_own_post_with_the_note_is_listed_in_the_reference_block_only(self):
+        history = HEADER + '\ntopic: The plan is ready. (already said, do not repeat)\n\nThe plan is ready.'
+        self.assertEqual(ch.digest_own(history), LABEL + '\n- topic: The plan is ready')
+
+    def test_reference_bullets_are_oldest_first_and_checked_blocks_stay_in_place(self):
+        second = '[2026-12-14 10:06 UTC] you (Cletus) (https://discord.test/c/1/6):'
+        history = '\n\n'.join([HANDLED_BLOCK, HEADER + '\n' + PLAN, second + '\nSecond reply is sent. Done.'])
+        self.assertEqual(ch.digest_own(history),
+                         LABEL + '\n- topic: Here is the plan\n- topic: Second reply is sent\n\n' + HANDLED_BLOCK)
+
+    def test_no_own_reply_gives_no_reference_block_and_no_label(self):
+        self.assertEqual(ch.digest_own(HANDLED_BLOCK), HANDLED_BLOCK)
+
+    def test_a_bold_or_mixed_case_label_is_dropped(self):
+        self.assertEqual(ch.clean_reply('**Topic:** The plan is ready.'), 'The plan is ready.')
+        self.assertEqual(ch.clean_reply('TOPIC: The plan is ready.'), 'The plan is ready.')
+
+    def test_the_first_questions_label_becomes_a_line_break_only_when_a_label_was_dropped(self):
+        self.assertEqual(ch.clean_reply('topic: Plan; questions already asked: Why? Who?'), 'Plan\nWhy? Who?')
+        self.assertEqual(ch.clean_reply('Plan; questions already asked: Why?'), 'Plan; questions already asked: Why?')
+
+    def test_a_stored_post_in_the_copied_form_keeps_topic_and_questions_apart(self):
+        self.assertEqual(ch._digest_words('topic: Plan; questions already asked: Why? Who?'), 'topic: Plan; questions already asked: Why? Who?')
+        self.assertEqual(ch._digest_words('The farm\n\nHow big is it?'), 'topic: The farm; questions already asked: How big is it?')
+
+    def test_a_label_copied_with_its_bullet_is_dropped_and_an_ordinary_list_is_not(self):
+        self.assertEqual(ch.clean_reply('- topic: The plan is ready.'), 'The plan is ready.')
+        self.assertEqual(ch.clean_reply('- one\n- two'), '- one\n- two')
+
+    def test_a_label_in_the_middle_of_a_text_is_left_alone(self):
+        self.assertEqual(ch.clean_reply('The topic: is open'), 'The topic: is open')
+
+    def test_a_label_only_text_gives_an_empty_string(self):
+        self.assertEqual(ch.clean_reply('topic: '), '')
+        self.assertEqual(ch.clean_reply('**topic:**'), '')
+
+    def test_text_without_a_leading_label_is_unchanged(self):
+        self.assertEqual(ch.clean_reply('Plain reply.\n\nMore.'), 'Plain reply.\n\nMore.')
 
 
 class StripTopicNoteTest(unittest.TestCase):
