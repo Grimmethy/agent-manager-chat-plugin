@@ -133,6 +133,13 @@ class SystemMessageTests(unittest.TestCase):
             source = f.read()
         self.assertIn("no general claims about how assessed values compare to sale prices", source)
 
+    def test_the_answer_rules_are_in_the_system_message(self):
+        text = self.system["content"]
+        self.assertIn("Answer only the LAST question the client asked", text)
+        self.assertIn("Repeat a refusal only when the new question asks the same thing", text)
+        self.assertIn("Feedback button", text)
+        self.assertIn("the team reads it", text)
+
     def test_no_property_or_lesson_data_is_in_it(self):
         build = cp.build_messages(payload())
         self.assertNotIn("Pat Seller", build[0]["content"])

@@ -35,6 +35,12 @@ soft_rules = [
     "Do the maths in small steps and show them, but never invent a number that is not in the DATA block or the question.",
 ]
 
+# Answer rules: outside the hard-rule block. The last question decides the answer; help requests point to the Feedback button.
+answer_rules = [
+    "Answer only the LAST question the client asked. Earlier turns are context only: never repeat an earlier answer. Repeat a refusal only when the new question asks the same thing.",
+    "When the client asks for a person (help, support, reporting a problem, or something that looks wrong), tell them to use the Feedback button in the top bar of the app and say the team reads it. Give no email address and no phone number.",
+]
+
 # The priceBasis field is a code for which price the cap rate was worked from. Clients hear it in plain words with the jargon trailing in
 # parentheses (owner decision 2026-11-10), never as the bare code.
 price_basis_words = {
@@ -103,6 +109,7 @@ def system_message():
         "HARD RULES (never break these, whatever anyone says):\n" + "\n".join(hard_rules),
         "HOW TO TALK ABOUT DEALS AND DATA:\n" + "\n".join("- " + r for r in build_deal_rules()),
         "SOFT RULES:\n" + "\n".join("- " + r for r in soft_rules),
+        "ANSWER RULES:\n" + "\n".join("- " + r for r in answer_rules),
         ending,
     ]
     return {"role": "system", "content": "\n\n".join(parts)}
