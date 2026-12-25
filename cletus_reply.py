@@ -34,6 +34,71 @@ import outgoing_filter
 log = logging.getLogger('cletus_reply')
 
 MESSAGE_LIMIT = 2000  # Discord's maximum length for one message
+_FENCE = '```'
+
+
+def _fence_state(opener, segment):
+    '''The code-fence line still open after segment, given the one open before it (or None).'''
+    for line in segment.split('\n'):
+        stripped = line.strip()
+        if stripped.startswith(_FENCE) and stripped.count(_FENCE) % 2:  # ```code``` on one line opens nothing
+            word = stripped[len(_FENCE):]
+            opener = None if opener else _FENCE + (word if len(word) <= 20 and ' ' not in word else '')
+    return opener
+
+
+def _cut_at(rest, index, opener, room):
+    '''Cut rest before index, dropping the whitespace there; None if the head does not fit room with its closing fence.'''
+    head = rest[:index].rstrip(' \t\r\n')
+    state = _fence_state(opener, head)
+    closing = '\n' + _FENCE if state else ''
+    tail = rest[index:].lstrip('\r\n' if rest[index] == '\n' else ' \t\r\n')  # after a line end the next line keeps its indent
+    if not head.strip() or not tail or len(head) + len(closing) > room:
+        return None
+    return head + closing, tail, state
+
+
+def _best_cut(rest, opener, room):
+    '''(head, tail, opener_after) for the best cut: last line end, else sentence end, else space, else inside a word.
+    A cut in the second half of the room is tried first, so an early line end does not leave a tiny first part.'''
+    last = min(len(rest) - 1, room)
+    tests = (lambda ch, before: ch == '\n',
+             lambda ch, before: ch.isspace() and before in '.!?',
+             lambda ch, before: ch in ' \t')
+    for high, low in ((last, room // 2), (room // 2, 0)):
+        for test in tests:
+            for index in range(min(high, last), low, -1):
+                if test(rest[index], rest[index - 1]):
+                    cut = _cut_at(rest, index, opener, room)
+                    if cut is not None:
+                        return cut
+    for index in range(min(len(rest), room), 0, -1):
+        head = rest[:index]
+        state = _fence_state(opener, head)
+        closing = '\n' + _FENCE if state else ''
+        if head.strip() and len(head) + len(closing) <= room:
+            return head + closing, rest[index:], state
+    return None
+
+
+def split_for_channel(text, limit=MESSAGE_LIMIT):
+    '''Cut text into parts of at most limit characters. A cut inside a code block closes it in that part and reopens it in the next.'''
+    if len(text) <= limit:
+        return [text] if text else []
+    parts, rest, opener = [], text, None
+    while True:
+        prefix = opener + '\n' if opener else ''
+        room = limit - len(prefix)
+        if len(rest) <= room:
+            parts.append(prefix + rest)
+            return parts
+        cut = _best_cut(rest, opener, room)
+        if cut is None:
+            raise ValueError('no cut fits the message limit')
+        head, rest, opener = cut
+        parts.append(prefix + head)
+
+
 BLOCKED_NOTICE = 'I had an answer, but it did not pass my privacy check, so I did not send it.'
 NOTED = '(Noted in my voice file.)'
 NOT_NOTED = '(I could not save that to my voice file.)'
@@ -385,10 +450,9 @@ class _ChannelPoster:
         sent = None
         allowed = draft.get('allowed', '')
         text = outgoing_filter.strip_model_mentions(draft['text']) + (f'\n\n{self.note}' if self.note else '')
-        for start in range(0, len(text), MESSAGE_LIMIT):
-            part = text[start:start + MESSAGE_LIMIT]
+        for index, part in enumerate(split_for_channel(text)):
             # One ping: the first part is the reply, the rest follow it.
-            sent = await (outgoing_filter.guard_and_send_async(self.message.channel.send, part, self._notify, allowed) if start
+            sent = await (outgoing_filter.guard_and_send_async(self.message.channel.send, part, self._notify, allowed) if index
                           else _answer(self.message, part, allowed, self._notify))
             if sent is None:
                 return None

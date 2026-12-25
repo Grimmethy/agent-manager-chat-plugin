@@ -4,6 +4,7 @@ import cletus_voice
 import asyncio
 import os
 import tempfile
+import random
 import types
 import unittest
 from unittest import mock
@@ -43,6 +44,72 @@ class Channel:
             raise ConnectionError('send refused')
         self.sent.append(text)
         return types.SimpleNamespace(id=len(self.sent))
+
+
+class SplitForChannelTests(unittest.TestCase):
+
+    def test_short_text_is_one_unchanged_part(self):
+        text = 'a' * 2000
+        self.assertEqual(cr.split_for_channel(text), [text])
+
+    def test_cuts_at_last_line_end_first(self):
+        self.assertEqual(cr.split_for_channel('one line here\n' + 'x' * 1990), ['one line here', 'x' * 1990])
+
+    def test_cuts_at_sentence_end_when_no_line_end(self):
+        parts = cr.split_for_channel('b c ' * 300 + 'end. ' + 'd e ' * 400)
+        self.assertTrue(parts[0].endswith(' end.'))
+        self.assertTrue(all(len(p) <= 2000 for p in parts))
+
+    def test_an_early_line_end_does_not_leave_a_tiny_first_part(self):
+        text = 'Title\n' + 'word ' * 600
+        parts = cr.split_for_channel(text)
+        self.assertGreater(len(parts[0]), 1900)
+        self.assertEqual(' '.join(parts).split(), text.split())
+
+    def test_a_cut_in_code_keeps_the_indent_of_the_next_line(self):
+        parts = cr.split_for_channel('```python\n' + '    print(1)\n' * 300 + '```')
+        self.assertTrue(parts[1].startswith('```python\n    print(1)'))
+
+    def test_odd_fences_never_lose_the_reply(self):
+        for text in ('```' + 'a' * 5000, '```one``` ' + 'b c ' * 900, 'x' * 1998 + '```' + 'y' * 50, '```' * 900, '```\n' + 'q' * 4500 + '\n```'):
+            parts = cr.split_for_channel(text)
+            self.assertTrue(parts and all(p.strip() and len(p) <= 2000 for p in parts), text[:12])
+
+    def test_random_texts_keep_their_words(self):
+        rng = random.Random(7)
+        for _ in range(150):
+            text = ''.join(rng.choice(['word', 'x' * rng.randint(1, 900), ' ', '. ', '\n', '\n\n', '  - item', '! ']) for _ in range(rng.randint(1, 90))).strip()
+            parts = cr.split_for_channel(text)
+            self.assertTrue(all(p.strip() and len(p) <= 2000 for p in parts))
+            self.assertEqual(''.join(''.join(parts).split()), ''.join(text.split()))
+
+    def test_cuts_at_space_when_no_line_or_sentence_end(self):
+        text = 'word ' * 500
+        parts = cr.split_for_channel(text)
+        self.assertTrue(parts[0].endswith('word'))
+        self.assertTrue(all(len(p) <= 2000 for p in parts))
+        self.assertEqual(' '.join(parts).split(), text.split())
+
+    def test_unbroken_string_is_cut_at_limit(self):
+        self.assertEqual([len(p) for p in cr.split_for_channel('z' * 2005)], [2000, 5])
+
+    def test_joined_parts_keep_every_word_in_order(self):
+        text = ' '.join('w%d' % i for i in range(1000))
+        parts = cr.split_for_channel(text)
+        self.assertTrue(all(len(p) <= 2000 for p in parts))
+        self.assertEqual(' '.join(parts).split(), text.split())
+
+    def test_code_block_cut_is_closed_and_reopened(self):
+        text = 'intro\n```python\n' + 'print(1)\n' * 300 + '```\nafter'
+        parts = cr.split_for_channel(text)
+        self.assertTrue(parts[0].endswith('\n```'))
+        self.assertTrue(parts[1].startswith('```python\n'))
+        self.assertTrue(all(len(p) <= 2000 for p in parts))
+
+    def test_release_reply_posts_parts_in_order(self):
+        channel = Channel()
+        asyncio.run(cr._ChannelPoster(message(channel)).release_reply({'text': 'z' * 2005}))
+        self.assertEqual([len(p) for p in channel.sent], [2000, 5])
 
 
 def message(channel, author=OWNER, text='hello there', bot=False):
