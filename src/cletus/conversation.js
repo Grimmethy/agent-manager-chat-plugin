@@ -14,7 +14,8 @@ const STOP_WORDS = Object.freeze(['stop', 'end', 'quit', 'cancel', 'halt']);
 function isStopWord(text) {
   if (typeof text !== 'string') return false;
   const trimmed = text.trim().toLowerCase();
-  return STOP_WORDS.some((word) => trimmed.startsWith(word));
+  const lead = trimmed.match(/^[a-z]+/);
+  return lead !== null && STOP_WORDS.includes(lead[0]);
 }
 
 function createConversation(threadId, memberName, nowIso) {

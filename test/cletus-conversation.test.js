@@ -40,6 +40,25 @@ test('isStopWord returns false for non-matching text', () => {
   assert.strictEqual(isStopWord(''), false);
 });
 
+test('isStopWord matches only a whole leading word, not a word that merely starts with a stop word', () => {
+  assert.strictEqual(isStopWord('Enduring the day was tough'), false);
+  assert.strictEqual(isStopWord('Ending my shift now'), false);
+  assert.strictEqual(isStopWord('stopping for lunch'), false);
+  assert.strictEqual(isStopWord('/stop'), false);
+});
+
+test('isStopWord matches a stop word followed by punctuation or more words', () => {
+  assert.strictEqual(isStopWord('End.'), true);
+  assert.strictEqual(isStopWord('QUIT!'), true);
+  assert.strictEqual(isStopWord('stop now please'), true);
+});
+
+test('isStopWord returns false for non-string input', () => {
+  assert.strictEqual(isStopWord(undefined), false);
+  assert.strictEqual(isStopWord(null), false);
+  assert.strictEqual(isStopWord(42), false);
+});
+
 test('createConversation returns idle with empty history', () => {
   const conv = createConversation('t1', 'alice', NOW);
   assert.strictEqual(conv.threadId, 't1');
@@ -134,4 +153,11 @@ test('idle -> active on member reply when owner has not started yet', () => {
   const conv = createConversation('t1', 'alice', NOW);
   const active = onMemberReply(conv, 'hey', LATER, true);
   assert.strictEqual(active.state, STATES.active);
+});
+
+test('onMemberReply on an active conversation keeps state active for "Ending my shift now"', () => {
+  const conv = createConversation('t1', 'alice', NOW);
+  const started = onOwnerStart(conv, NOW);
+  const replied = onMemberReply(started, 'Ending my shift now', LATER, true);
+  assert.strictEqual(replied.state, STATES.active);
 });
