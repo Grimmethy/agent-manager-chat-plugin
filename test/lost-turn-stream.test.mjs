@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { createIdleGuard, STREAM_STALL_MESSAGE } from '../static/stream-idle.js';
 
 const src = readFileSync(new URL('../static/chat.js', import.meta.url), 'utf8');
 const start = src.indexOf('  async send() {');
@@ -17,6 +18,9 @@ async function runSend(frames) {
   let pending = frames.map((f) => new TextEncoder().encode(`data: ${JSON.stringify(f)}\n\n`));
   const context = {
     TextDecoder,
+    AbortController,
+    createIdleGuard,
+    STREAM_STALL_MESSAGE,
     encodeURIComponent,
     runStore: { started() {}, finished() {}, sawStopped() {} },
     showToast: (text) => toasts.push(text),
