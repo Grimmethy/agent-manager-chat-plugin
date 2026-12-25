@@ -1,0 +1,64 @@
+'''on_ready and on_resumed must not report connected while a configured extra channel is unreadable. No network: a fake client.'''
+import asyncio
+import types
+import unittest
+
+import cletus_discord_config as cdc
+import discord_gateway as dg
+
+
+class Forbidden(Exception):
+    '''Stands in for discord.Forbidden (a 403). Only the class name is used.'''
+
+
+class FakeClient:
+    def __init__(self, unreadable=()):
+        self.unreadable = {str(c) for c in unreadable}
+
+    def get_channel(self, channel_id):
+        return None
+
+    async def fetch_channel(self, channel_id):
+        if str(channel_id) in self.unreadable:
+            raise Forbidden('403 Forbidden')
+        return object()
+
+
+def gateway_with(channel_ids):
+    return types.SimpleNamespace(place={'channel_ids': list(channel_ids)})
+
+
+class ReadyStatusTest(unittest.TestCase):
+    def test_unreadable_channel_is_degraded_and_named(self):
+        client = FakeClient(unreadable=['222'])
+        asyncio.run(dg.refresh_connected_status(client, gateway_with(['111', '222'])))
+        status = cdc.get_status()
+        self.assertNotEqual(status['state'], 'connected')
+        self.assertEqual(status['state'], 'degraded')
+        self.assertIn('222', status['detail'])
+        self.assertIn('Forbidden', status['detail'])
+
+    def test_all_readable_is_connected(self):
+        client = FakeClient()
+        asyncio.run(dg.refresh_connected_status(client, gateway_with(['111', '222'])))
+        self.assertEqual(cdc.get_status()['state'], 'connected')
+
+    def test_resume_with_unreadable_channel_is_not_connected(self):
+        client = FakeClient(unreadable=['333'])
+        gw = dg.CletusGateway('111', '999', None, ['333'])
+        asyncio.run(dg.refresh_connected_status(client, gw))
+        gw.on_resumed()
+        status = cdc.get_status()
+        self.assertNotEqual(status['state'], 'connected')
+        self.assertIn('333', status['detail'])
+
+    def test_resume_with_all_readable_is_connected(self):
+        client = FakeClient()
+        gw = dg.CletusGateway('111', '999', None, ['333'])
+        asyncio.run(dg.refresh_connected_status(client, gw))
+        gw.on_resumed()
+        self.assertEqual(cdc.get_status()['state'], 'connected')
+
+
+if __name__ == '__main__':
+    unittest.main()
