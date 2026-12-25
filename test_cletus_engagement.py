@@ -209,6 +209,24 @@ class FormatIdeaForIntakeTests(NoNetworkTestCase):
         entry = ce.format_idea_for_intake("Bob", "Idea", "thread-2", project="proj-1")
         self.assertEqual(entry["project"], "proj-1")
 
+    def setUp(self):
+        super().setUp()
+        ce._SHARED_BRAIN_DUMP_INTAKE.intake_queue.clear()
+
+    def test_default_calls_share_one_queue(self):
+        ce.format_idea_for_intake("Alice", "First", "thread-1")
+        ce.format_idea_for_intake("Bob", "Second", "thread-2")
+        queue = ce._SHARED_BRAIN_DUMP_INTAKE.intake_queue
+        self.assertEqual(len(queue), 2)
+        self.assertEqual([e["content"] for e in queue], ["First", "Second"])
+
+    def test_explicit_intake_does_not_touch_shared_queue(self):
+        own_queue = []
+        ce.format_idea_for_intake("Carol", "Mine", "thread-3", intake=ce.BrainDumpIntake(own_queue))
+        self.assertEqual(len(own_queue), 1)
+        self.assertEqual(own_queue[0]["person"], "Carol")
+        self.assertEqual(len(ce._SHARED_BRAIN_DUMP_INTAKE.intake_queue), 0)
+
 
 class RecordEngagementEventTests(NoNetworkTestCase):
     def test_record_engagement_event_convenience_function(self):
