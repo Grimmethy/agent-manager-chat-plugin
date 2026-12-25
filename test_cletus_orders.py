@@ -119,6 +119,72 @@ class OwnNoteTests(unittest.TestCase):
             self.assertEqual(co.strip_pass_notes(f'I do not know.\n\n{note}'), ('I do not know.', True))
         self.assertEqual(co.strip_pass_notes('My handler (the terminal) has it.'), ('My handler (the terminal) has it.', False))
 
+def fake_model(text):
+    def generate(prompt, num_predict=0):
+        return {'response': text}
+    return generate
+
+
+async def no_files(message):
+    return []
+
+
+class ReplyListTests(unittest.TestCase):
+    '''An owner request, or a promise to act, that the reply answers with no PASS line is put on the handler's list.'''
+
+    def setUp(self):
+        cletus_freeze_test_support.unfrozen_module()
+        cletus_guard_test_support.hermetic_guard_module()  # the real filter runs, on temporary settings
+        self.add = self.start('cletus_requests.add')
+        self.start('cletus_freeze.freeze')
+        self.start('cletus_voice.load', new=lambda path='': (cletus_voice.DEFAULT_VOICE, False))
+        self.start('cletus_voice.add_note')
+        self.start('cletus_snapshot.attachments', new=no_files)
+
+    def start(self, target, **kwargs):
+        patcher = mock.patch(target, **kwargs)
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    def run_reply(self, text, reply_text):
+        channel = Channel()
+        msg = message(text, channel=channel)
+        asyncio.run(cr.make_handler(OWNER, fake_model(reply_text), lambda: 'Busy lanes: 0', bot_user_id='999').reply(msg))
+        return channel.sent
+
+    def test_request_filed_with_no_pass_line_is_listed_once(self):
+        sent = self.run_reply('Is there anything you need from me before filing the tasks? If not, go for it',
+                              "Nope, we're good. I'll file the three items as tasks now")
+        self.assertEqual(self.add.call_count, 1)
+        self.assertEqual(self.add.call_args[0][3], 'Is there anything you need from me before filing the tasks? If not, go for it')
+        self.assertEqual(len(sent), 1)
+
+    def test_placeholder_promise_with_no_pass_line_is_listed_once(self):
+        self.run_reply("It looks like you didn't send that to the handler. Try again please",
+                       "Sorry about that. I'll send it to the handler now.")
+        self.assertEqual(self.add.call_count, 1)
+
+    def test_request_with_a_pass_line_is_listed_once_in_total(self):
+        self.run_reply("It still didn't get picked up. You actively need to send this to the handler",
+                       "You're right. I need to actively send this.\nPASS: send this request to the handler.")
+        self.assertEqual(self.add.call_count, 1)
+
+    def test_plain_chat_is_not_listed(self):
+        for text in ('Nice day', 'hello there'):
+            with self.subTest(text=text):
+                self.add.reset_mock()
+                self.run_reply(text, "I'll think about it")
+                self.add.assert_not_called()
+
+    def test_a_failing_add_still_sends_the_reply_and_logs_the_message_id(self):
+        self.add.side_effect = RuntimeError('list unwritable')
+        with self.assertLogs('cletus_reply', level='ERROR') as logs:
+            sent = self.run_reply('Is there anything you need from me before filing the tasks? If not, go for it',
+                                  "Nope, we're good. I'll file the three items as tasks now")
+        self.assertEqual(len(sent), 1)
+        self.assertTrue(any('message 1' in line for line in logs.output))
+
+
 class AckTextTests(unittest.TestCase):
     def test_ahead_text_is_pinned_exactly(self):
         self.assertEqual(co.ACK_AHEAD_TEXT, '(There are {} jobs ahead of you.)')
