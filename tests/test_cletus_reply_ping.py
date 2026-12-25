@@ -99,5 +99,54 @@ class HandlePingOneMemberTests(unittest.TestCase):
                 self.assertNotIn('@here', content)
 
 
+FAKE_ID = '9' * 18  # a fake id built at runtime
+
+
+class _SendChannel:
+    def __init__(self):
+        self.sent = []
+
+    async def send(self, content, **kwargs):
+        self.sent.append(content)
+
+
+class _ReplyMessage:
+    def __init__(self):
+        self.channel = _SendChannel()
+
+    def to_reference(self, fail_if_not_exists=False):
+        return None
+
+
+def _send_model_reply(reply):
+    '''Send a model reply through the real sender (_ChannelPoster.release_reply); return what the channel received.'''
+    message = _ReplyMessage()
+    with mock.patch.dict(sys.modules, {'discord': FAKE_DISCORD}), \
+            mock.patch.object(outgoing_filter, '_terms', return_value=[]), \
+            mock.patch.object(outgoing_filter, '_private_spans', return_value=[]), \
+            mock.patch.object(outgoing_filter, 'private_topic_hit', return_value=False):
+        asyncio.run(cletus_reply._ChannelPoster(message).release_reply({'text': reply}))
+    return message.channel.sent
+
+
+class ModelReplyMentionTests(unittest.TestCase):
+
+    def test_model_written_user_mention_is_not_sent(self):
+        sent = _send_model_reply('<@' + FAKE_ID + '> I don\'t know what "it" refers to')
+        self.assertEqual(len(sent), 1)
+        self.assertNotIn('<@' + FAKE_ID + '>', sent[0])
+        self.assertIn('I don\'t know what "it" refers to', sent[0])
+
+    def test_everyone_and_here_are_not_sent(self):
+        sent = _send_model_reply('Ask @everyone or @here about it')
+        self.assertEqual(len(sent), 1)
+        self.assertNotIn('@everyone', sent[0])
+        self.assertNotIn('@here', sent[0])
+
+    def test_reply_without_mention_is_sent_unchanged(self):
+        text = 'Plain reply, no mention.'
+        self.assertEqual(_send_model_reply(text), [text])
+
+
 if __name__ == '__main__':
     unittest.main()

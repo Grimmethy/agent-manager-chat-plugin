@@ -33,6 +33,16 @@ _ASKS_AGAIN = re.compile(r'\b(?:repeat|resend|(?:say|post|send) (?:that|it) agai
 _NOT_ITS_WORDS = re.compile(r'>|https?://\S+$|\(.*\)$|\W*(?:PASS|VOICE NOTE):', re.I)
 
 
+_LIST_MARK = re.compile(r'(?m)^[ \t]*\d+[.)][ \t]+')
+_NUMBER = re.compile(r'\d+(?:[.,:/-]\d+)*')
+
+
+def numbers(text):
+    '''The numbers of `text` in order. A list marker at the start of a line is not a number; a date, a time or 1,200 stays whole.'''
+    text = cletus_orders.strip_pass_notes(text)[0]
+    return _NUMBER.findall(_LIST_MARK.sub('', text))
+
+
 def strip_echo(reply, said):
     '''`reply` without a copy of `said` at its start. A copy ends at punctuation or at the end of a line.'''
     words = _MENTION.sub(' ', said or '').split()
@@ -60,7 +70,10 @@ def repeats(reply, history, said):
     draft = _words(reply)
     if len(draft) < REPEAT_MIN_CHARS or asks_again(said):
         return False
+    nums = numbers(reply)
     for post in cletus_history.own_posts(history):
+        if numbers(post) != nums:
+            continue
         same = difflib.SequenceMatcher(None, _words(post), draft, autojunk=False)
         if same.real_quick_ratio() >= REPEAT_RATIO and same.quick_ratio() >= REPEAT_RATIO and same.ratio() >= REPEAT_RATIO:
             return True
@@ -90,7 +103,7 @@ def block_repeats(reply, history, said):
         earlier = _long_lines(post)
         run = 0
         for line in draft:
-            run = run + 1 if any(difflib.SequenceMatcher(None, line, old, autojunk=False).ratio() >= LINE_RATIO for old in earlier) else 0
+            run = run + 1 if any(numbers(line) == numbers(old) and difflib.SequenceMatcher(None, line, old, autojunk=False).ratio() >= LINE_RATIO for old in earlier) else 0
             if run >= REPEAT_BLOCK_LINES:
                 return True
     return False

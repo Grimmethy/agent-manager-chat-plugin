@@ -110,6 +110,29 @@ class PoolTests(Base):
         for name in ('..', '../x', 'core/../..', ''):
             self.assertIsNone(cp.read_pool(name, self.root))
 
+    def test_a_dot_or_spaced_folder_name_is_refused(self):
+        self.write('.hid', 'HIDDEN')
+        self.write('my pool', 'SPACED')
+        self.assertIsNone(cp.read_pool('.hid', self.root))
+        self.assertIsNone(cp.read_pool('my pool', self.root))
+
+    def test_files_join_in_name_order_with_a_blank_line_between(self):
+        self.write('ordered', 'B TEXT', 'b.md')
+        self.write('ordered', 'A TEXT', 'a.md')
+        real_listdir = os.listdir
+
+        def unsorted(path):
+            names = real_listdir(path)
+            return sorted(names, reverse=True) if path.endswith('ordered') else names
+        with mock.patch.object(os, 'listdir', unsorted):
+            self.assertEqual(cp.read_pool('ordered', self.root), 'A TEXT\n\nB TEXT')
+
+    def test_an_empty_pool_reads_as_none_not_an_empty_string(self):
+        os.makedirs(os.path.join(self.root, 'empty'))
+        self.write('blank', '   \n')
+        self.assertIsNone(cp.read_pool('empty', self.root))
+        self.assertIsNone(cp.read_pool('blank', self.root))
+
 
 class AudienceTests(Base):
     def test_a_member_reads_the_built_in_core_and_the_open_pages_only(self):

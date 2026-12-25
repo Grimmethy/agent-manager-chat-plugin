@@ -224,6 +224,35 @@ class AckTests(unittest.TestCase):
                     self.assertEqual(cdc.ack_window_seconds(), expected)
 
 
+class AckWindowConfigTests(unittest.TestCase):
+    def test_the_default_constant_is_ten_seconds(self):
+        self.assertEqual(cdc.ACK_WINDOW_DEFAULT, 10)
+
+    def test_missing_settings_fall_back_to_the_default(self):
+        with mock.patch.dict(os.environ, {'CLETUS_DISCORD_CONFIG': '/nonexistent/cletus-config.toml'}):
+            self.assertEqual(cdc.ack_window_seconds(), cdc.ACK_WINDOW_DEFAULT)
+
+    def test_a_negative_window_is_rejected_and_falls_back(self):
+        self.assert_window_reads_as('-1', cdc.ACK_WINDOW_DEFAULT)
+
+    def test_zero_is_a_valid_window_meaning_at_once(self):
+        self.assert_window_reads_as('0', 0)
+
+    def test_a_boolean_window_is_rejected_and_falls_back(self):
+        self.assert_window_reads_as('true', cdc.ACK_WINDOW_DEFAULT)
+
+    def assert_window_reads_as(self, value, expected):
+        with tempfile.TemporaryDirectory() as folder:
+            token = os.path.join(folder, 'token.env')
+            with open(token, 'w', encoding='utf-8') as f:
+                f.write('DISCORD_BOT_TOKEN=abc\n')
+            config = os.path.join(folder, 'config.toml')
+            with open(config, 'w', encoding='utf-8') as f:
+                f.write(f'[discord]\nchannel_id = "111"\nowner_user_id = "222"\ntoken_file = "{token}"\nack_window_seconds = {value}\n')
+            with mock.patch.dict(os.environ, {'CLETUS_DISCORD_CONFIG': config}):
+                self.assertEqual(cdc.ack_window_seconds(), expected)
+
+
 class AckStoreTests(unittest.TestCase):
     def test_set_ack_records_the_id_and_keeps_other_lines(self):
         import cletus_requests as rq

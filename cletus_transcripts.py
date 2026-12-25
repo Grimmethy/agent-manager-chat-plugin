@@ -8,9 +8,12 @@ Nothing here runs on a timer. Events are appended as they happen.
 
 The state directory is configurable for tests: tests pass state_dir= to set_transcript_dir().
 """
+import glob
 import json
 import os
+import re
 import threading
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -68,6 +71,123 @@ def append_event(thread_id, event, date=None):
     with _lock:
         with open(path, "a", encoding="utf-8") as f:
             f.write(json.dumps(event, ensure_ascii=False) + "\n")
+
+
+STATUS_OK = "ok"
+STATUS_FAILED = "failed"
+STATUS_NOT_FOUND = "not_found"
+ARCHIVE_SUBDIR = "archive"
+
+_pending_removals = {}
+
+
+def safe_append_event(thread_id, event, alert, file_failure):
+    """append_event that never raises on disk failure.
+
+    Returns STATUS_OK or STATUS_FAILED. On OSError, calls alert(text) and
+    file_failure(thread_id, error); callback errors are contained. No retry timer:
+    the next call simply tries the write again. ValueError (bad event) propagates.
+    """
+    try:
+        append_event(thread_id, event)
+        return STATUS_OK
+    except OSError as exc:
+        text = f"transcript write failed for thread {thread_id}: {type(exc).__name__}"
+        for cb, args in ((alert, (text,)), (file_failure, (thread_id, exc))):
+            if cb is None:
+                continue
+            try:
+                cb(*args)
+            except Exception:
+                pass
+        return STATUS_FAILED
+
+
+def request_removal(thread_id, member):
+    """Store a pending per-member removal and return a notice for the owner."""
+    request_id = uuid.uuid4().hex
+    with _lock:
+        _pending_removals[request_id] = {
+            "thread_id": thread_id,
+            "member": member,
+            "created": datetime.now(timezone.utc).isoformat(),
+        }
+    return {
+        "request_id": request_id,
+        "thread_id": thread_id,
+        "member": member,
+        "text": (
+            f"Removal requested for member {member} in thread {thread_id}. "
+            f"Confirming archives that member's lines, then removes them from the "
+            f"active transcript. Request id: {request_id}"
+        ),
+    }
+
+
+def confirm_removal(request_id):
+    """Archive the member's lines under <root>/transcripts/archive/, then remove them
+    from the active file. Returns a status dict."""
+    with _lock:
+        req = _pending_removals.pop(request_id, None)
+        if req is None:
+            return {"status": STATUS_NOT_FOUND}
+        thread_id, member = req["thread_id"], req["member"]
+        safe_member = re.sub(r"[^A-Za-z0-9_-]", "_", str(member))
+        base = _state_dir / TRANSCRIPTS_SUBDIR
+        archived = kept = skipped = 0
+        archive_paths = []
+        try:
+            pattern = f"*/*/*/{glob.escape(str(thread_id))}.jsonl"
+            for active in sorted(base.glob(pattern)):
+                if active.parent.parts[-3] == ARCHIVE_SUBDIR:
+                    continue
+                with open(active, "r", encoding="utf-8") as f:
+                    lines = f.read().splitlines(keepends=True)
+                match, keep = [], []
+                for line in lines:
+                    try:
+                        obj = json.loads(line)
+                    except ValueError:
+                        if line.strip():
+                            skipped += 1
+                        keep.append(line)
+                        continue
+                    if isinstance(obj, dict) and "user" in obj and obj["user"] == member:
+                        match.append(line)
+                    else:
+                        keep.append(line)
+                if not match:
+                    kept += len(keep)
+                    continue
+                y, m, d = active.parent.parts[-3:]
+                adir = base / ARCHIVE_SUBDIR / y / m / d
+                adir.mkdir(parents=True, exist_ok=True)
+                apath = adir / f"{thread_id}.{safe_member}.{request_id}.jsonl"
+                with open(apath, "a", encoding="utf-8") as af:
+                    for line in match:
+                        af.write(line if line.endswith("\n") else line + "\n")
+                    af.flush()
+                    os.fsync(af.fileno())
+                tmp = active.with_name(active.name + ".tmp")
+                with open(tmp, "w", encoding="utf-8") as tf:
+                    tf.writelines(keep)
+                    tf.flush()
+                    os.fsync(tf.fileno())
+                os.replace(tmp, active)
+                archived += len(match)
+                kept += len(keep)
+                archive_paths.append(str(apath))
+        except OSError as exc:
+            _pending_removals[request_id] = req
+            return {"status": STATUS_FAILED, "error": type(exc).__name__,
+                    "archived_count": archived}
+    return {
+        "status": STATUS_OK,
+        "archived_count": archived,
+        "kept_count": kept,
+        "skipped_unparseable": skipped,
+        "archive_path": archive_paths[0] if len(archive_paths) == 1 else archive_paths,
+    }
 
 
 def read_transcript(thread_id, date=None):

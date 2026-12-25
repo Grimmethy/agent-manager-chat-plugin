@@ -88,6 +88,29 @@ class OutgoingFilterTest(unittest.TestCase):
         self.assertIn('span_sha256', entry)
         self.assertNotIn(raw, self.log.read_text())
 
+    def test_block_row_goes_to_state_folder_and_repo_folder_is_unchanged(self):
+        before = sorted(p.name for p in Path(of.HERE).iterdir())
+        with tempfile.TemporaryDirectory() as state:
+            log = Path(state) / 'outgoing_filter.log.jsonl'
+            with mock.patch.object(of, 'LOG_PATH', str(log)):
+                verdict = of.check(PRIVATE)
+            self.assertTrue(verdict.blocked)
+            rows = log.read_text().splitlines()
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(json.loads(rows[0])['category'], 'private_code')
+        self.assertEqual(sorted(p.name for p in Path(of.HERE).iterdir()), before)
+
+    def test_unwritable_log_folder_returns_same_verdict(self):
+        writable = of.check(PRIVATE)
+        with tempfile.TemporaryDirectory() as d:
+            blocker = Path(d) / 'a_file'
+            blocker.write_text('x')
+            with mock.patch.object(of, 'LOG_PATH', str(blocker / 'log.jsonl')):
+                verdict = of.check(PRIVATE)
+        self.assertEqual(verdict.blocked, writable.blocked)
+        self.assertEqual(verdict.categories, writable.categories)
+        self.assertEqual(verdict.spans, writable.spans)
+
 
 class LocalClientListTest(unittest.TestCase):
     '''The client-name list lives in a local file outside the repo; the tracked file is a template with no names.'''

@@ -5,10 +5,10 @@ import { fileURLToPath } from 'node:url';
 import { MIN_DISTANCE, isHex, distance, textColourOn, validatePalette, previewRows, renderPreview } from '../static/profession-palette.js';
 
 const DATA = JSON.parse(readFileSync(fileURLToPath(new URL('../static/professions.json', import.meta.url)), 'utf8'));
-const IDS = ['ceo', 'developer', 'security', 'operator', 'community-manager', 'creative', 'marketing', 'customer-service', 'shopkeeper', 'accountant', 'conversational'];
+const IDS = ['ceo', 'developer', 'security', 'operator', 'community-manager', 'creative', 'marketing', 'customer-service', 'shopkeeper', 'accountant', 'conversational', 'cletus-handler'];
 const clone = () => JSON.parse(JSON.stringify(DATA));
 
-test('the shipped list has the eleven professions in order, each with a label and a hex colour', () => {
+test('the shipped list has the twelve professions in order, each with a label and a hex colour', () => {
   assert.deepEqual(DATA.professions.map((p) => p.id), IDS);
   for (const p of DATA.professions) {
     assert.ok(p.label.trim(), p.id);
@@ -82,7 +82,7 @@ test('text colour is black on light swatches and white on dark ones', () => {
 
 test('previewRows: one row per profession with its name and colour', () => {
   const rows = previewRows(DATA);
-  assert.equal(rows.length, 11);
+  assert.equal(rows.length, 12);
   assert.equal(rows[0].label, 'CEO');
   assert.equal(rows[0].colour, '#D8C45C');
   assert.equal(rows[0].note, '');
@@ -109,7 +109,7 @@ test('renderPreview: one list of swatches, name in each, then the reserved line'
   const root = doc.createElement('div');
   renderPreview(root, DATA, doc);
   const [list, reserved] = root.children;
-  assert.equal(list.children.length, 11);
+  assert.equal(list.children.length, 12);
   assert.equal(list.children[0].style.background, '#D8C45C');
   assert.equal(list.children[0].children[0].textContent, 'CEO');
   assert.match(reserved.textContent, /Critical \(orange\), Edits on \(red\), Disconnected \(grey\)/);

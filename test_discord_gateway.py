@@ -157,6 +157,25 @@ class RoutingTests(NoNetworkTestCase):
         self.assertEqual(self.seen, ['message', 'message'])
 
 
+class PrivilegedIntentWordingTests(NoNetworkTestCase):
+    class PrivilegedIntentsRequired(Exception):
+        pass
+
+    def test_privileged_refusal_names_both_intents(self):
+        text = dg.describe_failure(self.PrivilegedIntentsRequired(0))
+        self.assertIn('Server Members', text)
+        self.assertIn('Message Content', text)
+        self.assertNotIn('Message Content Intent is off', text)
+
+    def test_non_privileged_failure_keeps_its_text(self):
+        class LoginFailure(Exception):
+            pass
+        self.assertEqual(dg.describe_failure(LoginFailure('x')), 'Discord rejected the token')
+
+    def test_unknown_failure_keeps_its_text(self):
+        self.assertEqual(dg.describe_failure(ValueError('x')), 'connection stopped (ValueError)')
+
+
 class IntentTests(unittest.TestCase):
     def test_only_required_intents(self):
         self.assertEqual(dg.REQUIRED_INTENTS, ('guilds', 'guild_messages', 'guild_reactions', 'message_content', 'members'))

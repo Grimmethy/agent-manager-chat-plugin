@@ -5,10 +5,24 @@ no network.
 """
 import socket
 import unittest
+from datetime import datetime, timezone
 from unittest import mock
 
 import test_000_sandbox_home  # noqa: F401 -- first: a temporary HOME
 import cletus_role_button as rb
+
+
+def run_now(coro):
+    """Drive a coroutine to completion without an event loop.
+
+    asyncio.run() opens a socket pair internally, which the no-network guard
+    below rejects. The fake client never suspends, so one send(None) finishes it.
+    """
+    try:
+        coro.send(None)
+    except StopIteration as stop:
+        return stop.value
+    raise RuntimeError("coroutine suspended; the fake client must not await real I/O")
 
 
 class NoNetworkTestCase(unittest.TestCase):
@@ -64,6 +78,9 @@ class EngagementTrackerTests(NoNetworkTestCase):
         with self.assertRaises(ValueError):
             tracker.record("1", "9", "bogus")
 
+    def test_valid_event_types_are_exactly_sign_up_and_leave(self):
+        self.assertEqual(rb.EngagementTracker.VALID_EVENT_TYPES, ("role_sign_up", "role_leave"))
+
     def test_default_queue_is_empty_list(self):
         tracker = rb.EngagementTracker()
         tracker.record("1", "9", "role_sign_up")
@@ -75,6 +92,16 @@ class EngagementTrackerTests(NoNetworkTestCase):
         self.assertEqual(event["member_id"], "123")
         self.assertEqual(event["role_id"], "456")
 
+    def test_timestamp_is_utc_iso_format(self):
+        tracker = rb.EngagementTracker()
+        event = tracker.record("1", "9", "role_sign_up")
+        parsed = datetime.fromisoformat(event["timestamp"])
+        self.assertIsNotNone(parsed.tzinfo)
+        self.assertEqual(parsed.utcoffset().total_seconds(), 0)
+        self.assertAlmostEqual(
+            (datetime.now(timezone.utc) - parsed).total_seconds(), 0, delta=60
+        )
+
 
 class RoleButtonTests(NoNetworkTestCase):
     def setUp(self):
@@ -82,9 +109,11 @@ class RoleButtonTests(NoNetworkTestCase):
         self.tracker = rb.EngagementTracker()
         self.button = rb.RoleButton(self.client, "111", "9", engagement_tracker=self.tracker)
 
+    def test_message_id_starts_none(self):
+        self.assertIsNone(self.button.message_id)
+
     def test_post_message_sends_to_channel(self):
-        import asyncio
-        msg_id = asyncio.run(self.button.post_message())
+        msg_id = run_now(self.button.post_message())
         self.assertEqual(msg_id, "msg-1")
         self.assertEqual(len(self.client.sent_messages), 1)
         sent = self.client.sent_messages[0]
@@ -92,44 +121,96 @@ class RoleButtonTests(NoNetworkTestCase):
         self.assertIn("Opt-in ping role", sent["content"])
         self.assertIn("subscribe", sent["content"].lower())
 
+    def test_channel_id_is_stringified(self):
+        button = rb.RoleButton(self.client, 111, "9")
+        run_now(button.post_message())
+        self.assertEqual(button.channel_id, "111")
+        self.assertEqual(self.client.sent_messages[-1]["channel_id"], "111")
+
+    def test_role_id_is_stringified(self):
+        button = rb.RoleButton(self.client, "111", 9, engagement_tracker=self.tracker)
+        run_now(button.handle_click("1", has_role=False))
+        self.assertEqual(button.role_id, "9")
+        self.assertEqual(self.client.role_changes, [("1", "9", "add")])
+        self.assertEqual(self.tracker.events[0]["role_id"], "9")
+
     def test_posted_message_has_button_with_custom_id(self):
-        import asyncio
-        asyncio.run(self.button.post_message())
+        run_now(self.button.post_message())
         components = self.client.sent_messages[0]["components"]
         self.assertEqual(len(components), 1)
         button = components[0]["components"][0]
         self.assertEqual(button["custom_id"], rb.RoleButton.BUTTON_CUSTOM_ID)
         self.assertEqual(button["label"], rb.RoleButton.BUTTON_LABEL_ADD)
 
+    def test_post_message_uses_add_state_button_and_content(self):
+        run_now(self.button.post_message())
+        sent = self.client.sent_messages[0]
+        self.assertEqual(sent["components"], [self.button._make_button(False)])
+        self.assertEqual(sent["content"], self.button._make_content(False))
+
+    def test_make_button_add_state_shape(self):
+        spec = self.button._make_button(False)
+        self.assertEqual(spec["type"], 1)
+        inner = spec["components"][0]
+        self.assertEqual(inner["type"], 2)
+        self.assertEqual(inner["custom_id"], rb.RoleButton.BUTTON_CUSTOM_ID)
+        self.assertEqual(inner["label"], "Add Ping Role")
+        self.assertEqual(inner["style"], rb.RoleButton.BUTTON_STYLE_PRIMARY)
+        self.assertEqual(inner["style"], 1)
+
+    def test_make_button_remove_state_shape(self):
+        spec = self.button._make_button(True)
+        self.assertEqual(spec["type"], 1)
+        inner = spec["components"][0]
+        self.assertEqual(inner["type"], 2)
+        self.assertEqual(inner["custom_id"], rb.RoleButton.BUTTON_CUSTOM_ID)
+        self.assertEqual(inner["label"], "Remove Ping Role")
+        self.assertEqual(inner["style"], rb.RoleButton.BUTTON_STYLE_SECONDARY)
+        self.assertEqual(inner["style"], 2)
+
+    def test_make_content_subscribed_and_not_subscribed_text(self):
+        subscribed = self.button._make_content(True)
+        self.assertIn("You are currently subscribed", subscribed)
+        self.assertNotIn("not currently", subscribed)
+        unsubscribed = self.button._make_content(False)
+        self.assertIn("You are not currently subscribed", unsubscribed)
+
     def test_handle_click_adds_role_when_missing(self):
-        import asyncio
-        result = asyncio.run(self.button.handle_click("1", has_role=False))
+        result = run_now(self.button.handle_click("1", has_role=False))
         self.assertEqual(result["event_type"], "role_sign_up")
         self.assertEqual(self.client.role_changes, [("1", "9", "add")])
         self.assertEqual(len(self.tracker.events), 1)
         self.assertEqual(self.tracker.events[0]["event_type"], "role_sign_up")
 
     def test_handle_click_removes_role_when_present(self):
-        import asyncio
-        result = asyncio.run(self.button.handle_click("1", has_role=True))
+        result = run_now(self.button.handle_click("1", has_role=True))
         self.assertEqual(result["event_type"], "role_leave")
         self.assertEqual(self.client.role_changes, [("1", "9", "remove")])
         self.assertEqual(self.tracker.events[0]["event_type"], "role_leave")
 
+    def test_click_result_reports_toggled(self):
+        result = run_now(self.button.handle_click("1", has_role=False))
+        self.assertTrue(result["toggled"])
+        self.assertFalse(result["had_role"])
+
     def test_handle_click_updates_member_state(self):
-        import asyncio
-        result = asyncio.run(self.button.handle_click("1", has_role=False))
+        result = run_now(self.button.handle_click("1", has_role=False))
         self.assertFalse(result["had_role"])
         self.assertTrue(self.button.get_member_state("1"))
-        result = asyncio.run(self.button.handle_click("1", has_role=True))
+        result = run_now(self.button.handle_click("1", has_role=True))
         self.assertTrue(result["had_role"])
         self.assertFalse(self.button.get_member_state("1"))
 
+    def test_member_id_is_stringified_on_click(self):
+        run_now(self.button.handle_click(42, has_role=False))
+        self.assertEqual(self.client.role_changes, [("42", "9", "add")])
+        self.assertEqual(self.tracker.events[0]["member_id"], "42")
+        self.assertTrue(self.button.get_member_state("42"))
+
     def test_handle_click_no_other_roles_modified(self):
         """The button only touches the opt-in role."""
-        import asyncio
-        asyncio.run(self.button.handle_click("1", has_role=False))
-        asyncio.run(self.button.handle_click("1", has_role=True))
+        run_now(self.button.handle_click("1", has_role=False))
+        run_now(self.button.handle_click("1", has_role=True))
         for _, role_id, _ in self.client.role_changes:
             self.assertEqual(role_id, "9")
 
@@ -138,13 +219,12 @@ class RoleButtonTests(NoNetworkTestCase):
         self.assertEqual(self.button.button_label_for(True), rb.RoleButton.BUTTON_LABEL_REMOVE)
 
     def test_message_id_is_stored(self):
-        import asyncio
-        msg_id = asyncio.run(self.button.post_message())
+        msg_id = run_now(self.button.post_message())
         self.assertEqual(self.button.message_id, msg_id)
+        self.assertEqual(self.button.message_id, "msg-1")
 
     def test_engagement_event_on_sign_up(self):
-        import asyncio
-        asyncio.run(self.button.handle_click("1", has_role=False))
+        run_now(self.button.handle_click("1", has_role=False))
         event = self.tracker.events[0]
         self.assertEqual(event["event_type"], "role_sign_up")
         self.assertEqual(event["member_id"], "1")
@@ -152,8 +232,7 @@ class RoleButtonTests(NoNetworkTestCase):
         self.assertIn("timestamp", event)
 
     def test_engagement_event_on_leave(self):
-        import asyncio
-        asyncio.run(self.button.handle_click("1", has_role=True))
+        run_now(self.button.handle_click("1", has_role=True))
         event = self.tracker.events[0]
         self.assertEqual(event["event_type"], "role_leave")
         self.assertEqual(event["member_id"], "1")
@@ -170,34 +249,32 @@ class RoleButtonIntegrationTests(NoNetworkTestCase):
         self.button = rb.RoleButton(self.client, "111", "9", engagement_tracker=self.tracker)
 
     def test_full_flow_subscribe_then_unsubscribe(self):
-        import asyncio
         # Post the button
-        msg_id = asyncio.run(self.button.post_message())
+        msg_id = run_now(self.button.post_message())
         self.assertEqual(msg_id, "msg-1")
         self.assertEqual(self.client.sent_messages[0]["channel_id"], "111")
 
         # Member subscribes
-        result = asyncio.run(self.button.handle_click("user-1", has_role=False))
+        result = run_now(self.button.handle_click("user-1", has_role=False))
         self.assertEqual(result["event_type"], "role_sign_up")
         self.assertEqual(self.client.role_changes, [("user-1", "9", "add")])
         self.assertEqual(self.tracker.events[0]["event_type"], "role_sign_up")
         self.assertEqual(len(self.outreach_queue), 1)
 
         # Member unsubscribes
-        result = asyncio.run(self.button.handle_click("user-1", has_role=True))
+        result = run_now(self.button.handle_click("user-1", has_role=True))
         self.assertEqual(result["event_type"], "role_leave")
         self.assertEqual(self.client.role_changes[-1], ("user-1", "9", "remove"))
         self.assertEqual(self.tracker.events[1]["event_type"], "role_leave")
         self.assertEqual(len(self.outreach_queue), 2)
 
     def test_multiple_members_independent_state(self):
-        import asyncio
         # Post once
-        asyncio.run(self.button.post_message())
+        run_now(self.button.post_message())
 
         # Two members interact
-        asyncio.run(self.button.handle_click("user-1", has_role=False))
-        asyncio.run(self.button.handle_click("user-2", has_role=False))
+        run_now(self.button.handle_click("user-1", has_role=False))
+        run_now(self.button.handle_click("user-2", has_role=False))
 
         self.assertTrue(self.button.get_member_state("user-1"))
         self.assertTrue(self.button.get_member_state("user-2"))

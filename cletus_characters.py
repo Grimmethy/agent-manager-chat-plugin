@@ -24,6 +24,25 @@ def _get(url):
         return json.load(response)
 
 
+def _post_start(url):
+    '''Asks the dashboard to start CharacterForge. Empty POST body; no data is sent.'''
+    request = urllib.request.Request(url, data=b'', method='POST')
+    with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+        response.read()
+
+
+def _listing(get, base, settings, start):
+    '''The book listing. When the book is down and settings has start_url, the dashboard is asked to start CharacterForge
+    once, and the listing is read once more.'''
+    try:
+        return get(f'{base}/api/characters')
+    except OSError:
+        if not settings.get('start_url'):
+            raise
+    start(str(settings['start_url']))
+    return get(f'{base}/api/characters')
+
+
 def _allowed(entry, settings):
     project = entry.get('project') or ''
     return entry.get('slug') in settings.get('slugs', ()) or (bool(project) and project in settings.get('projects', ()))
@@ -86,12 +105,12 @@ def page(entry):
     return '\n'.join(lines)
 
 
-def load(message, history, settings, get=_get, room=None):
+def load(message, history, settings, get=_get, room=None, start=_post_start):
     '''(text for the prompt, True when the book could not be read). Pages that do not fit the model's context are named,
     not silently dropped.'''
     base = str(settings.get('url') or '').rstrip('/')
     try:
-        listed = get(f'{base}/api/characters')
+        listed = _listing(get, base, settings, start)
         listed = listed if isinstance(listed, list) else listed['characters']
         entries = [e for e in listed if _allowed(e, settings)]
         wanted = named(entries, message) or _last_named(entries, history)

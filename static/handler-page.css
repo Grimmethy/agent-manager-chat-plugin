@@ -1,0 +1,32 @@
+/* The handler block above the chat transcript (static/handler-page.js). */
+.chat-handler-host { max-width: 100%; min-width: 0; }
+.chat-handler-host:empty { display: none; }
+
+.handler-page {
+  max-width: 100%;
+  box-sizing: border-box;
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  border: 1px solid rgba(128, 128, 128, 0.4);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.handler-page summary { cursor: pointer; font-weight: 600; }
+.handler-page h4 { margin: 8px 0 4px; }
+.handler-page-text { white-space: pre-wrap; margin-top: 6px; }
+.handler-page-error { color: #e5534b; margin-top: 4px; }
+.handler-page-empty { margin: 4px 0; opacity: 0.7; }
+
+.handler-page-requests {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+.handler-page-requests th,
+.handler-page-requests td {
+  padding: 3px 6px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid rgba(128, 128, 128, 0.25);
+}

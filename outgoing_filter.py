@@ -11,6 +11,7 @@ import re
 import sqlite3
 from dataclasses import dataclass, field
 
+import cletus_requests
 import tool_log
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -19,7 +20,8 @@ FINGERPRINT_INDEX = os.path.join(HERE, 'outgoing_fingerprints.sqlite')
 # no names. Same place as the other Cletus settings (cletus_discord_config.py); CLETUS_OUTGOING_DENYLIST overrides the path.
 DENYLIST_DEFAULT = '~/.config/cletus-discord/outgoing_denylist.json'
 DENYLIST_PATH = os.path.expanduser(os.environ.get('CLETUS_OUTGOING_DENYLIST') or DENYLIST_DEFAULT)
-LOG_PATH = os.path.join(HERE, 'outgoing_filter.log.jsonl')
+# The block log lives in the bot's state folder, never in the repo: a tracked file there blocks checkout sync.
+LOG_PATH = os.path.join(cletus_requests.state_dir(), 'outgoing_filter.log.jsonl')
 ATTRIBUTION_INDEX = os.path.join(HERE, 'outgoing_attribution.json')
 FALLBACK = 'I cannot share that.'
 # Sent in place of a reply when the real send raised: a fixed line, never the reply text.
@@ -168,10 +170,14 @@ def _log_block(text, verdict):
         'end': primary.end,
     }
     target = os.path.abspath(LOG_PATH)
-    os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
-    with open(target, 'a', encoding='utf-8') as f:
-        f.write(json.dumps(line) + '\n')
-    os.chmod(target, 0o600)
+    try:
+        os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
+        with open(target, 'a', encoding='utf-8') as f:
+            f.write(json.dumps(line) + '\n')
+        os.chmod(target, 0o600)
+    except OSError:
+        # An unwritable log never changes the verdict: the block stands and only this row is lost.
+        pass
 
 
 def _plain(text):
@@ -291,3 +297,16 @@ notify_owner(reason) once. If send() raises, the fixed SEND_FAILED_NOTICE is sen
         except Exception:
             notify_owner('send failed twice (%s)' % type(e).__name__)
             return None
+
+
+import re as _re
+
+_MODEL_MENTION = _re.compile(r'<@[!&]?\d+>|@everyone\b|@here\b')
+
+
+def strip_model_mentions(text):
+    '''Remove the mention tokens a model wrote (<@id>, <@!id>, <@&id>, @everyone, @here). Text with none is returned unchanged;
+    otherwise the spaces the removal leaves are collapsed and leading spaces dropped. The send itself makes the one mention it makes.'''
+    if not text or not _MODEL_MENTION.search(text):
+        return text
+    return _re.sub(r' {2,}', ' ', _MODEL_MENTION.sub('', text)).lstrip(' ')

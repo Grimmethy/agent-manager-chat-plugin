@@ -51,6 +51,10 @@ import { paneState, needKey, connectedFromStatus, statusFromError } from "./pane
 import { applyEffects, readReducedMotion, watchReducedMotion } from "./chat-effects.js";
 // Questions this chat sent up the chain: what to say about each, and the stream that says when an answer arrived.
 import { questionRows, answerRow, replyRole, createQuestionWatcher } from "./question-view.js";
+import { ManagerLink } from "./manager-link.js";
+// The handler block above the transcript; open/closed state is kept per session id.
+import { drawHandlerBlock, noteHandlerToggle, resolveHandlerPage } from "./handler-page.js";
+const handlerOpenBySession = new Map();
 
 const questionWatcher = createQuestionWatcher(() => (typeof EventSource === 'undefined' ? null : new EventSource('api/chat/question-events')));
 
@@ -242,6 +246,7 @@ class ChatPane {
     // reprompted mid-stream and its real answer ended up buried under the next turn's.
     this.isSending = false;
     this.build();
+    this.managerLink = new ManagerLink(this.root.querySelector('.chat-manager-link-slot'));
   }
 
   build() {
@@ -255,6 +260,7 @@ class ChatPane {
       <button type="button" class="secondary chat-swap-btn" hidden>Swap</button>
       <div class="chat-swap-menu" hidden></div>
     </span>
+    <span class="chat-manager-link-slot"></span>
     <button type="button" class="secondary chat-reserve-btn" style="display:none" title="Hold the local model exclusively for this conversation until you turn it back off">Reserve</button>
     <button type="button" class="secondary chat-context-log-btn" title="View this session's context log -- a compacted, durable record built from CONTEXT-LOG: blocks at the end of each response, cross-referenced to any task discussed">Log</button>
   </div>
@@ -278,6 +284,7 @@ class ChatPane {
     <select class="chat-project-select" aria-label="Project this chat acts on"></select>
   </div>
   <div class="chat-body">
+    <div class="chat-handler-host"></div>
     <div class="chat-transcript-host"></div>
     <div class="chat-question-strip" role="status" hidden></div>
     <textarea class="chat-input" rows="3" placeholder="Talk to the chat... (Enter to send, Shift+Enter for a new line)"></textarea>
@@ -333,6 +340,8 @@ class ChatPane {
     this.projectSelect.addEventListener('change', () => this.changeProject(this.projectSelect.value));
     this.loadProjects();
     this.transcriptEl = q('.chat-transcript-host');
+    this.handlerEl = q('.chat-handler-host');
+    this.handlerEl.addEventListener('toggle', (e) => noteHandlerToggle(handlerOpenBySession, this.sessionId, e.target), true);
     this.input = q('.chat-input');
     this.sendBtn = q('.chat-send-btn');
 
@@ -400,8 +409,20 @@ class ChatPane {
       this.setAnswering(false);
       this.renderQuestions('');
       if (this.sessionId) this.refreshQuestions(true);
+      this.loadManagerLink();
+    } else {
+      this.loadManagerLink();
     }
+    this.drawHandlerPage(session);
     this.onSessionChange(session);
+  }
+
+  // Reads this chat's Talk-to-me flag, or clears the toggle when there is no chat.
+  // Called from setSession only; a same-chat call reads again only after a failed first read.
+  loadManagerLink() {
+    if (!this.managerLink) return;
+    if (this.sessionId) this.managerLink.load(this.sessionId);
+    else this.managerLink.clear();
   }
 
   // What this chat asked up the chain. opened: the chat was just opened here, so the server also retries an answer that did not get in.
@@ -739,6 +760,26 @@ class ChatPane {
         this.logContent.textContent = 'Failed to load context log. Please try again.';
       }
     }
+  }
+
+  // Draws the handler block for the session on screen. A session that carries handlerPage is drawn as is. A
+  // cletus-handler session without it (the stored session from a turn never has it) is read once with GET
+  // api/chat/<id>; the result is drawn only if that chat is still on screen, and a failed read keeps the block
+  // already shown. Any other chat clears the block. Runs only on a chat load or a turn end: no timer, no poll.
+  drawHandlerPage(session) {
+    if (!this.handlerEl || !session) return;
+    const id = session.id;
+    resolveHandlerPage(
+      session,
+      (chatId) => fetchJson(`api/chat/${encodeURIComponent(chatId)}`),
+      (chatId) => this.sessionId === chatId,
+    )
+      .then((r) => {
+        if (r) drawHandlerBlock(this.handlerEl, r.handlerPage, escapeHtml, id, handlerOpenBySession);
+      })
+      .catch((e) => {
+        console.warn('handler page not refreshed:', e && e.message);
+      });
   }
 
   async send() {

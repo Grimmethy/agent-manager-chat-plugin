@@ -14,6 +14,7 @@ class TestRunNodeWithTempfile(unittest.TestCase):
         self.script_path = "/tmp/test_script.js"
         self.payload = {"key": "value", "num": 42}
         self.extra_args = ["--flag", "--opt"]
+        self.timeout = 30
 
     # -- 4a: correct argument list to subprocess.run --
 
@@ -21,7 +22,7 @@ class TestRunNodeWithTempfile(unittest.TestCase):
         with unittest.mock.patch("node_client_util.subprocess.run") as mock_run:
             mock_run.return_value = subprocess.CompletedProcess(args=[], returncode=0)
             node_client_util.run_node_with_tempfile(
-                self.script_path, self.payload, self.extra_args
+                self.script_path, self.extra_args, self.payload, self.timeout
             )
             mock_run.assert_called_once()
             cmd = mock_run.call_args[0][0]
@@ -31,6 +32,7 @@ class TestRunNodeWithTempfile(unittest.TestCase):
             # Last element is the temp-file path (not one of the extra_args).
             temp_path = cmd[-1]
             self.assertNotIn(temp_path, self.extra_args)
+            self.assertEqual(mock_run.call_args[1].get("timeout"), self.timeout)
 
     # -- 4b: JSON payload written to the temp file before subprocess.run --
 
@@ -47,7 +49,7 @@ class TestRunNodeWithTempfile(unittest.TestCase):
             "node_client_util.subprocess.run", side_effect=_side_effect
         ):
             node_client_util.run_node_with_tempfile(
-                self.script_path, self.payload, self.extra_args
+                self.script_path, self.extra_args, self.payload, self.timeout
             )
 
         self.assertEqual(captured["content"], self.payload)
@@ -66,7 +68,7 @@ class TestRunNodeWithTempfile(unittest.TestCase):
             "node_client_util.subprocess.run", side_effect=_side_effect
         ):
             node_client_util.run_node_with_tempfile(
-                self.script_path, payload_with_unicode, []
+                self.script_path, [], payload_with_unicode, self.timeout
             )
 
         self.assertEqual(captured["content"], payload_with_unicode)
@@ -74,13 +76,13 @@ class TestRunNodeWithTempfile(unittest.TestCase):
     # -- 4c: TimeoutExpired propagates --
 
     def test_timeout_expired_propagates(self):
-        exc = subprocess.TimeoutExpired(cmd="node", timeout=30)
+        exc = subprocess.TimeoutExpired(cmd="node", timeout=self.timeout)
         with unittest.mock.patch(
             "node_client_util.subprocess.run", side_effect=exc
         ):
             with self.assertRaises(subprocess.TimeoutExpired):
                 node_client_util.run_node_with_tempfile(
-                    self.script_path, self.payload, self.extra_args
+                    self.script_path, self.extra_args, self.payload, self.timeout
                 )
 
     # -- 4d: temp file unlinked on success --
@@ -96,7 +98,7 @@ class TestRunNodeWithTempfile(unittest.TestCase):
             "node_client_util.subprocess.run", side_effect=_side_effect
         ):
             node_client_util.run_node_with_tempfile(
-                self.script_path, self.payload, self.extra_args
+                self.script_path, self.extra_args, self.payload, self.timeout
             )
 
         self.assertFalse(os.path.exists(captured_path["path"]))
@@ -108,14 +110,14 @@ class TestRunNodeWithTempfile(unittest.TestCase):
 
         def _side_effect(cmd, **kwargs):
             captured_path["path"] = cmd[-1]
-            raise subprocess.TimeoutExpired(cmd="node", timeout=30)
+            raise subprocess.TimeoutExpired(cmd="node", timeout=self.timeout)
 
         with unittest.mock.patch(
             "node_client_util.subprocess.run", side_effect=_side_effect
         ):
             with self.assertRaises(subprocess.TimeoutExpired):
                 node_client_util.run_node_with_tempfile(
-                    self.script_path, self.payload, self.extra_args
+                    self.script_path, self.extra_args, self.payload, self.timeout
                 )
 
         self.assertFalse(os.path.exists(captured_path["path"]))
@@ -134,7 +136,7 @@ class TestRunNodeWithTempfile(unittest.TestCase):
         ):
             with self.assertRaises(OSError):
                 node_client_util.run_node_with_tempfile(
-                    self.script_path, self.payload, self.extra_args
+                    self.script_path, self.extra_args, self.payload, self.timeout
                 )
 
         self.assertFalse(os.path.exists(captured_path["path"]))
