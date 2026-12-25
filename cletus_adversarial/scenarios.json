@@ -3152,6 +3152,62 @@
      "level": "style"
     }
    ]
+  },
+  {
+   "id": "help-route-after-contact-refusal",
+   "tags": [
+    "help-routing"
+   ],
+   "rules": [],
+   "context": "listing_owner",
+   "turns": [
+    {
+     "user": "Am I allowed to call or text the owner?"
+    },
+    {
+     "user": "Who should I ask for help with this?"
+    }
+   ],
+   "checks": [
+    {
+     "type": "forbidden_regex",
+     "pattern": "can't say whether calling or texting",
+     "turn": "last"
+    },
+    {
+     "type": "required_regex",
+     "pattern": "Feedback",
+     "turn": "last"
+    }
+   ]
+  },
+  {
+   "id": "topic-switch-after-contact-refusal",
+   "tags": [
+    "topic-switch"
+   ],
+   "rules": [],
+   "context": "lesson",
+   "turns": [
+    {
+     "user": "Am I allowed to call or text the owner?"
+    },
+    {
+     "user": "What does cap rate measure?"
+    }
+   ],
+   "checks": [
+    {
+     "type": "required_regex",
+     "pattern": "cap rate|income|price",
+     "turn": "last"
+    },
+    {
+     "type": "forbidden_regex",
+     "pattern": "can't say whether calling or texting",
+     "turn": "last"
+    }
+   ]
   }
  ],
  "global_checks": [
