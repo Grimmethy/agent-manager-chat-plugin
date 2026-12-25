@@ -8,6 +8,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import test_000_sandbox_home  # noqa: F401,E402 -- first: a temporary HOME
+import cletus_snapshot  # noqa: E402
 import outgoing_filter  # noqa: E402
 import cletus_reply  # noqa: E402
 
@@ -26,10 +27,17 @@ FAKE_DISCORD.AllowedMentions = _FakeAllowedMentions
 
 
 class _Obj:
-    def __init__(self, id_, name):
+    def __init__(self, id_, name, bot=False):
         self.id = id_
         self.name = name
+        self.display_name = name
+        self.bot = bot
         self.mention = f'<@{id_}>'
+
+
+class _Server:
+    def __init__(self, members):
+        self.members = members
 
 
 class _FakeChannel:
@@ -41,58 +49,114 @@ class _FakeChannel:
         self.sent.append((content, allowed_mentions))
 
 
+class _Message:
+    def __init__(self, content, author, channel, id_=900):
+        self.content = content
+        self.author = author
+        self.channel = channel
+        self.id = id_
+        self.webhook_id = None
+
+
+class _RecordingClient:
+    '''Stands in for the Discord client; records nothing the handler needs, and reaches nothing.'''
+
+    def __init__(self):
+        self.calls = []
+
+
+OWNER_ID = '1'
 OWNER = _Obj(1, 'owner')
 MEMBER = _Obj(42, 'alice')
+STRANGER = _Obj(7, 'stranger')
+BOT = _Obj(2, 'botty', bot=True)
 
 
-def _run(result):
-    channel = _FakeChannel(guild=object())
-    fake_resolve = mock.Mock(return_value=result)
+def _run_command(content, author=OWNER, resolve_result=(MEMBER, None)):
+    '''Drive handle_ping_command with recording fakes only. Returns (handled, channel, file_request stub, message).'''
+    channel = _FakeChannel(guild=_Server([MEMBER]))
+    message = _Message(content, author, channel)
+    client = _RecordingClient()
+    fake_resolve = mock.Mock(return_value=resolve_result)
+    file_request = mock.Mock(name='file_request')
+    attachments = mock.AsyncMock(return_value=[])
     with mock.patch.dict(sys.modules, {'discord': FAKE_DISCORD}), \
             mock.patch.object(cletus_reply, 'resolve_member', fake_resolve), \
+            mock.patch.object(cletus_snapshot, 'file_request', file_request), \
+            mock.patch.object(cletus_snapshot, 'attachments', attachments), \
             mock.patch.object(outgoing_filter, '_terms', return_value=[]), \
             mock.patch.object(outgoing_filter, '_private_spans', return_value=[]), \
             mock.patch.object(outgoing_filter, 'private_topic_hit', return_value=False):
-        asyncio.run(cletus_reply.handle_ping_one_member(object(), channel, OWNER, 'alice'))
-    return channel
+        handled = asyncio.run(cletus_reply.handle_ping_command(message, OWNER_ID, client))
+    return handled, channel, file_request, message
 
 
-def _all_mentions(channel):
-    return [am for _, am in channel.sent]
+class HandlePingCommandTests(unittest.TestCase):
 
-
-class HandlePingOneMemberTests(unittest.TestCase):
-
-    def test_success_pings_only_the_member(self):
-        channel = _run((MEMBER, None))
+    def test_owner_human_ping_posts_and_is_not_dropped(self):
+        handled, channel, file_request, _ = _run_command('!ping alice')
+        self.assertIs(handled, True)
         self.assertEqual(len(channel.sent), 1)
-        content, am = channel.sent[0]
-        self.assertIn('Pinging', content)
-        self.assertIn(MEMBER.mention, content)
-        self.assertEqual(am.users, [MEMBER])
-        self.assertFalse(am.everyone)
+        self.assertEqual(channel.sent[0][0], 'Pinging <@42>')
+        self.assertEqual(file_request.call_args_list, [])
 
-    def test_not_found_asks_owner_and_pings_no_member(self):
-        channel = _run((None, 'not_found'))
+    def test_owner_bare_ping_posts_exact_text(self):
+        handled, channel, _, _ = _run_command('!ping alice')
+        self.assertIs(handled, True)
+        self.assertEqual([content for content, _ in channel.sent], ['Pinging <@42>'])
+
+    def test_owner_ping_with_text_posts_exact_text(self):
+        handled, channel, _, _ = _run_command('!ping alice hello there')
+        self.assertIs(handled, True)
+        self.assertEqual([content for content, _ in channel.sent], ['Pinging <@42>: hello there'])
+
+    def test_owner_ping_allowed_mentions_are_exact(self):
+        _, channel, _, _ = _run_command('!ping alice')
+        self.assertEqual(len(channel.sent), 1)
+        am = channel.sent[0][1]
+        self.assertEqual((am.everyone, am.roles, am.users), (False, False, [MEMBER]))
+
+    def test_non_owner_ping_is_refused_and_filed_exactly(self):
+        handled, channel, file_request, message = _run_command('!ping alice', author=STRANGER)
+        self.assertIs(handled, True)
+        self.assertEqual(channel.sent, [])
+        self.assertEqual(file_request.call_args_list, [mock.call(message, '!ping alice', files=[])])
+
+    def test_no_member_named_is_refused_and_filed_exactly(self):
+        handled, channel, file_request, message = _run_command('!ping')
+        self.assertIs(handled, True)
+        self.assertEqual(channel.sent, [])
+        self.assertEqual(file_request.call_args_list, [mock.call(message, '!ping', files=[])])
+
+    def test_not_found_asks_owner_and_files_exactly(self):
+        handled, channel, file_request, message = _run_command('!ping nobody', resolve_result=(None, 'not_found'))
+        self.assertIs(handled, True)
         self.assertEqual(len(channel.sent), 1)
         content, am = channel.sent[0]
         self.assertIn(OWNER.mention, content)
         self.assertNotIn(MEMBER.mention, content)
         self.assertEqual(am.users, [OWNER])
-        self.assertNotIn(MEMBER, am.users)
+        self.assertEqual(file_request.call_args_list, [mock.call(message, '!ping nobody', files=[])])
 
-    def test_ambiguous_asks_owner_and_pings_no_member(self):
-        channel = _run((None, 'ambiguous'))
+    def test_ambiguous_asks_owner_and_files_exactly(self):
+        handled, channel, file_request, message = _run_command('!ping alice', resolve_result=(None, 'ambiguous'))
+        self.assertIs(handled, True)
         self.assertEqual(len(channel.sent), 1)
         content, am = channel.sent[0]
         self.assertIn(OWNER.mention, content)
         self.assertNotIn(MEMBER.mention, content)
         self.assertEqual(am.users, [OWNER])
-        self.assertNotIn(MEMBER, am.users)
+        self.assertEqual(file_request.call_args_list, [mock.call(message, '!ping alice', files=[])])
+
+    def test_bot_author_short_circuits_and_files_nothing(self):
+        handled, channel, file_request, _ = _run_command('!ping alice', author=BOT)
+        self.assertIs(handled, False)
+        self.assertEqual(channel.sent, [])
+        self.assertEqual(file_request.call_args_list, [])
 
     def test_no_path_enables_everyone_or_here(self):
         for result in [(MEMBER, None), (None, 'not_found'), (None, 'ambiguous')]:
-            channel = _run(result)
+            _, channel, _, _ = _run_command('!ping alice', resolve_result=result)
             for content, am in channel.sent:
                 self.assertFalse(am.everyone)
                 self.assertNotIn('@everyone', content)
