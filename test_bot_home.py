@@ -2,6 +2,7 @@ import os
 import tempfile
 import unittest
 
+import cletus_discord_config as cdc
 from bot_home import (BotHomeError, CLETUS_CONFIG_DIR, CLETUS_POOLS_DIR, CLETUS_STATE_DIR,
                       CLETUS_VOICE_FILE, _cletus_folders, bot_statuses, load, start)
 
@@ -46,8 +47,9 @@ class BotHomeTests(unittest.TestCase):
     def test_cletus_resolves_to_today_paths(self):
         folders = _cletus_folders({}, CLETUS_CONFIG_DIR)
         self.assertEqual(folders['config_folder'], real(CLETUS_CONFIG_DIR))
-        self.assertEqual(folders['state_folder'], real(CLETUS_STATE_DIR))
-        self.assertEqual(folders['notes_folder'], real(os.path.join(CLETUS_STATE_DIR, 'transcripts')))
+        self.assertEqual(real(CLETUS_CONFIG_DIR), real(os.path.dirname(cdc.CONFIG_PATH)))
+        self.assertEqual(folders['state_folder'], real(cdc.DEFAULT_STATE_DIR))
+        self.assertEqual(folders['notes_folder'], real(os.path.join(cdc.DEFAULT_STATE_DIR, 'transcripts')))
         self.assertEqual(folders['voice_file'], real(CLETUS_VOICE_FILE))
         self.assertEqual(folders['pages'], (real(CLETUS_POOLS_DIR),))
         home = load('cletus', self.root, self.cletus_config)
@@ -71,6 +73,15 @@ class BotHomeTests(unittest.TestCase):
         self.assertIn('alpha', str(cm.exception))
         self.assertIn('beta', str(cm.exception))
 
+    def test_two_non_cletus_bots_sharing_a_state_folder_is_an_overlap(self):
+        shared = os.path.join(self.tmp, 'shared-state')
+        self._bot('alpha', 'state_folder = %r\n' % shared)
+        self._bot('beta', 'state_folder = %r\n' % shared)
+        with self.assertRaises(BotHomeError) as cm:
+            load('alpha', self.root, self.cletus_config)
+        self.assertIn('alpha', str(cm.exception))
+        self.assertIn('beta', str(cm.exception))
+
     def test_state_folder_inside_another_bot_folder_is_an_overlap(self):
         self._bot('alpha')
         inner = os.path.join(self.root, 'alpha', 'inner')
@@ -82,7 +93,7 @@ class BotHomeTests(unittest.TestCase):
     def test_bad_bot_name_is_refused_before_any_path(self):
         for bad in ('../x', 'a/b', '.', '..', 'Alpha', ''):
             with self.subTest(name=bad):
-                with self.assertRaises(ValueError):
+                with self.assertRaises(BotHomeError):
                     load(bad, self.root, self.cletus_config)
 
     def test_missing_token_file_is_named_and_value_free(self):

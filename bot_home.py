@@ -10,6 +10,8 @@ import threading
 import tomllib
 from dataclasses import dataclass
 
+import cletus_discord_config as cdc
+
 NAME_RE = re.compile(r'[a-z0-9][a-z0-9-]*')
 CLETUS = 'cletus'
 BOTS_ROOT = '~/.config/agent-manager-bots'
@@ -31,7 +33,7 @@ _lock = threading.Lock()
 _status = {}
 
 
-class BotHomeError(RuntimeError):
+class BotHomeError(cdc.ConfigError):
     '''A setting is missing or a folder overlaps. The message names it and never carries a token value.'''
 
     def __init__(self, message, other=None):
@@ -196,9 +198,9 @@ def _overlap(mine, theirs):
 
 
 def load(name, root=None, cletus_config=None):
-    '''Return one bot's BotHome. Raises ValueError for a bad name, and BotHomeError for a missing setting or a folder overlap.'''
+    '''Return one bot's BotHome. Raises BotHomeError (a ConfigError) for a bad name, a missing setting or a folder overlap.'''
     if not isinstance(name, str) or not NAME_RE.fullmatch(name):
-        raise ValueError(f'bot name is not allowed: {name!r}')
+        raise BotHomeError(f'bot name is not allowed: {name!r}')
     root = _real(root or BOTS_ROOT)
     home = _read_record(name, root, cletus_config)
     for other in _other_names(name, root):
