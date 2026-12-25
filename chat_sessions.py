@@ -1693,6 +1693,8 @@ def _stream_message_turn(storage_dir: Path, session: dict, message: str, clock=N
         reply = reply + "\n\n" + verdict_block
     
     # Store the full text (with footers) in the transcript for persistence
+    # lost: the model wrote no answer (empty, or recovered as the empty-reply notice); captured before the notice replaces it.
+    lost = (not reply.strip()) or result_box.get("recovered") == "empty"
     if not reply.strip():  # any provider: an empty answer is a failed turn, never a blank bubble
         reply = "Error: " + EMPTY_REPLY_NOTICE
         session["transcript"][-1]["error"] = True
@@ -1704,6 +1706,8 @@ def _stream_message_turn(storage_dir: Path, session: dict, message: str, clock=N
     # Add display_text with footers stripped for user-visible display
     display_text = _strip_footer(reply)
     session["transcript"][-1]["display_text"] = display_text.strip()
+    # lost: the assistant turn stored empty or footer-only (no real answer text). Always set, so the schema default is an explicit false.
+    session["transcript"][-1]["lost"] = bool(lost or not display_text.strip())
     
     if result_box.get("recovered"):
         # 'stream' = answer recovered from the streamed text; 'empty' = nothing to recover
