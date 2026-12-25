@@ -35,6 +35,18 @@ test('isStopWord is case-insensitive', () => {
   assert.strictEqual(isStopWord('Quit'), true);
 });
 
+test('isStopWord returns false when a stop word is only a prefix of the message', () => {
+  assert.strictEqual(isStopWord('Ending my week was great'), false);
+  assert.strictEqual(isStopWord('Canceled my appointment, thanks'), false);
+  assert.strictEqual(isStopWord('stopping'), false);
+});
+
+test('isStopWord ignores surrounding whitespace and trailing punctuation', () => {
+  assert.strictEqual(isStopWord('  Stop. '), true);
+  assert.strictEqual(isStopWord('QUIT'), true);
+  assert.strictEqual(isStopWord('end'), true);
+});
+
 test('isStopWord returns false for non-matching text', () => {
   assert.strictEqual(isStopWord('hello'), false);
   assert.strictEqual(isStopWord(''), false);
@@ -128,6 +140,13 @@ test('waiting -> active transition on member reply with privacy passing', () => 
   const active = onMemberReply(blocked, 'sorry', LATER, true);
   assert.strictEqual(active.state, STATES.active);
   assert.strictEqual(active.since, null);
+});
+
+test('active conversation stays active when a member reply only starts with a stop word', () => {
+  const conv = createConversation('t1', 'alice', NOW);
+  const started = onOwnerStart(conv, NOW);
+  const replied = onMemberReply(started, 'Canceled my appointment, thanks', LATER, true);
+  assert.strictEqual(replied.state, STATES.active);
 });
 
 test('idle -> active on member reply when owner has not started yet', () => {
