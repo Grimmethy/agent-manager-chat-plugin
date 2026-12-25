@@ -56,3 +56,46 @@ test('exact handler_page() shape: persona text and each waiting row show', () =>
   assert.ok(html.includes('alice'));
   assert.ok(!html.includes('No waiting questions'));
 });
+
+test('waiting questions render as blocks, not a table, with asker, short time and words', () => {
+  const html = handlerPageHtml(
+    {
+      page: 'p',
+      errors: [],
+      waiting: [{ id: 'q1', asker: 'Dana', asker_id: 'u1', words: 'can we talk about the rota', since: '2026-12-23T22:56:38+00:00' }],
+    },
+    esc,
+  );
+  assert.ok(!html.includes('<table'));
+  assert.ok(html.includes('class="handler-page-request"'));
+  assert.ok(html.includes('Dana'));
+  assert.ok(html.includes('can we talk about the rota'));
+  assert.match(html, /Dana · [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2}\s[AP]M/);
+});
+
+test('asker and words carrying a <script> payload are escaped in the block list', () => {
+  const html = handlerPageHtml(
+    {
+      page: 'p',
+      errors: [],
+      waiting: [{ id: 'q1', asker: '<script>x</script>', asker_id: 'u1', words: '<script>y</script>', since: '2026-12-23T22:56:38+00:00' }],
+    },
+    esc,
+  );
+  assert.ok(html.includes('&lt;script&gt;x&lt;/script&gt;'));
+  assert.ok(html.includes('&lt;script&gt;y&lt;/script&gt;'));
+  assert.ok(!html.includes('<script'));
+});
+
+test('an unreadable stamp is printed as given, escaped, with no Invalid Date', () => {
+  const html = handlerPageHtml(
+    {
+      page: 'p',
+      errors: [],
+      waiting: [{ id: 'q1', asker: 'Dana', asker_id: 'u1', words: 'hi', since: 'not-a-date' }],
+    },
+    esc,
+  );
+  assert.ok(html.includes('not-a-date'));
+  assert.ok(!html.includes('Invalid Date'));
+});

@@ -36,6 +36,23 @@ export function noteHandlerToggle(openMap, sessionId, target) {
   }
 }
 
+// Short local time for a waiting-question stamp, e.g. "Dec 23, 3:56 PM" in the browser's own zone.
+// A stamp that does not parse is returned as it came (the caller escapes it).
+const SHORT_TIME = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+});
+
+export function formatSince(stamp) {
+  if (stamp == null) return '';
+  const raw = String(stamp);
+  const ms = Date.parse(raw);
+  if (Number.isNaN(ms)) return raw;
+  return SHORT_TIME.format(new Date(ms)).replace(/\u202f/g, ' ');
+}
+
 export function handlerPageHtml(handlerPage, esc) {
   if (typeof esc !== 'function') {
     throw new TypeError('handlerPageHtml: esc must be a function');
@@ -54,15 +71,18 @@ export function handlerPageHtml(handlerPage, esc) {
   if (requests.length === 0) {
     questions = '<p class="handler-page-empty">No waiting questions</p>';
   } else {
-    const rows = requests
+    const items = requests
       .map((r) => {
         const req = r || {};
-        return `<tr><td>${s(req.asker)}</td><td>${s(req.since)}</td><td style="${WRAP}">${s(req.words)}</td></tr>`;
+        return (
+          '<div class="handler-page-request">' +
+          `<div class="wq-meta">${s(req.asker)} · ${s(formatSince(req.since))}</div>` +
+          `<div class="wq-words">${s(req.words)}</div>` +
+          '</div>'
+        );
       })
       .join('');
-    questions =
-      '<table class="handler-page-requests"><thead><tr><th>Asker</th><th>Since</th><th>Words</th></tr></thead>' +
-      `<tbody>${rows}</tbody></table>`;
+    questions = `<div class="handler-page-requests">${items}</div>`;
   }
 
   return (
