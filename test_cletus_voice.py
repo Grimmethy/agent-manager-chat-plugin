@@ -168,6 +168,17 @@ class VoiceFileTests(unittest.TestCase):
         with open(self.path, encoding='utf-8') as f:
             self.assertEqual(f.read(), 'Be warm.\n- 2026-12-14: Keep it short.')
 
+    def test_a_non_utf8_file_keeps_its_original_bytes_and_gets_one_line_added(self):
+        original = b'Be warm \x93quoted\x94.\n'
+        with open(self.path, 'wb') as f:
+            f.write(original)
+        cv.add_note(self.path, 'Keep it short.', today=DAY)
+        with open(self.path, 'rb') as f:
+            data = f.read()
+        self.assertTrue(data.startswith(original))
+        self.assertEqual(data, original + b'\n- 2026-12-14: Keep it short.')
+        self.assertNotIn(cv.DEFAULT_VOICE.encode('utf-8'), data)
+
 
 class GapFilingTests(unittest.TestCase):
     def setUp(self):
