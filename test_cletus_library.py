@@ -13,7 +13,7 @@ FAKE = '''#!/usr/bin/env python3
 import json, sys
 a = sys.argv[1:]
 package = a[a.index('--profession') + 1]
-pages = {'cletus': ['ff/plan', 'ff/private'], 'cletus-open': ['ff/plan']}[package]
+pages = {'cletus': ['ff/plan', 'ff/private', 'ff/wf-bravo-longname', 'ff/worldforge-tower-plan', 'ff/wf-alpha-one', 'ff/wf-alpha-two'], 'cletus-open': ['ff/plan']}[package]
 if 'package-load' in a:
     print(json.dumps({'ok': True, 'pages': [{'slug': s, 'title': 'T ' + s, 'readable': True} for s in pages] + [{'slug': 'ff/gone', 'readable': False}]}))
 else:
@@ -48,6 +48,34 @@ class Library(unittest.TestCase):
             return {'response': next(answers)}
         return lib.wrap(generate, member, room, config or self.config)('Q\n\nCletus:', num_predict=5)['response']
 
+    def test_a_cut_short_slug_opens_its_page(self):
+        self.assertEqual(self.ask(['READ: ff/wf-bravo', 'Opened.']), 'Opened.')
+        self.assertIn('TEXT OF ff/wf-bravo-longname', self.prompts[1])
+
+    def test_a_slug_with_one_wrong_word_opens_its_page(self):
+        self.assertEqual(self.ask(['READ: ff/worldforge-tower-plon', 'Opened.']), 'Opened.')
+        self.assertIn('TEXT OF ff/worldforge-tower-plan', self.prompts[1])
+
+    def test_a_prefix_that_fits_two_slugs_opens_neither(self):
+        self.assertEqual(self.ask(['READ: ff/wf-alpha', 'Neither is clear.']), 'Neither is clear.')
+        self.assertEqual(len(self.prompts), 2)
+        self.assertNotIn('TEXT OF ff/wf-alpha-', ''.join(self.prompts))
+
+    def test_a_members_near_match_to_an_owner_only_slug_opens_nothing(self):
+        self.assertEqual(self.ask(['READ: ff/privat', 'Nothing.'], member=True), 'Nothing.')
+        self.assertNotIn('TEXT OF ff/private', ''.join(self.prompts))
+
+    def test_a_miss_is_logged_with_the_name_written(self):
+        with self.assertLogs('cletus_library', level='INFO') as logs:
+            self.ask(['READ: ff/privat', 'Nothing.'], member=True)
+        self.assertTrue(any('ff/privat' in line for line in logs.output))
+
+    def test_all_names_missed_twice_still_ends_in_an_answer(self):
+        self.assertEqual(self.ask(['READ: ff/nope', 'READ: ff/nada', 'No page for that.']), 'No page for that.')
+        self.assertEqual(len(self.prompts), 3)
+        self.assertIn('as you wrote it: ff/nope', self.prompts[1])
+        self.assertIn('[ff/nada] is not on your list.', self.prompts[2])
+
     def test_the_list_is_in_the_prompt_and_an_answer_without_a_read_is_one_call(self):
         self.assertEqual(self.ask(['Baa.']), 'Baa.')
         self.assertIn('ff/private : T ff/private', self.prompts[0])
@@ -66,7 +94,9 @@ class Library(unittest.TestCase):
         self.ask(['READ: ff/private', 'No.'], member=True)
         self.assertNotIn('ff/private : ', self.prompts[0])
         self.assertNotIn('TEXT OF', self.prompts[1])
-        self.assertIn('[ff/private] is not on your list.', self.prompts[1])
+        self.assertEqual(len(self.prompts), 2)
+        self.assertIn('ff/plan : T ff/plan', self.prompts[1])
+        self.assertNotIn('TEXT OF ff/private', self.prompts[1])
 
     def test_page_text_stops_at_the_room_there_is(self):
         self.ask(['READ: ff/plan\nREAD: ff/private', 'ok'], room=10)
