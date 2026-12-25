@@ -733,6 +733,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 
     // --- Dockview path; returns false to let the caller fall back ----------
     function tryRenderDockview(open) {
+      if (dockviewPlan(open, null) === 'fallback') return false;
       if (typeof window.DockviewGrid !== 'function') return false;
       const hostEl = document.createElement('div');
       hostEl.style.width = '100%';
@@ -818,17 +819,18 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           return { id, placeholder: true, nodes: null };
         }
         return { id, placeholder: false, nodes: null };
-      }).filter(Boolean);
+      });
+      const openPanes = open.filter((o) => o !== null);
 
       // One row of panes: Dockview when available, otherwise the flexbox strip.
-      const mountedOpen = open.filter((o) => !o.placeholder);
-      if (tryRenderDockview(mountedOpen) && mountedOpen.length === open.length) return;
+      const mountedOpen = openPanes.filter((o) => !o.placeholder);
+      if (openPanes.length === open.length && tryRenderDockview(mountedOpen) && mountedOpen.length === openPanes.length) return;
       disposeDockGrid();
       if (host.firstChild) host.removeChild(host.firstChild); // remove the abandoned dockview container
 
       // One ChatPane per pane (the spec for the fallback split): mount every open
       // slot, whatever the mount-pool decision was.
-      const allOpen = open.map((o) => {
+      const allOpen = openPanes.map((o) => {
         const body = document.createElement('div');
         body.className = 'multi-chat-pane-body';
         mountPane(o.id, body, false);
