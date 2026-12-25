@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
-  itemsOf, waitsOn, loadQueue, renderPanel, readOpenSetting, writeOpenSetting,
+  itemsOf, waitsOn, loadQueue, renderPanel, readOpenSetting, writeOpenSetting, queueUrl,
 } from '../static/response-queue-view.js';
 
 const fixture = JSON.parse(
@@ -23,6 +23,18 @@ const blockedStorage = {
   getItem() { throw new Error('denied'); },
   setItem() { throw new Error('denied'); },
 };
+
+test('queueUrl uses the root address only behind the plugin proxy', () => {
+  assert.equal(queueUrl('/api/plugins/agent-manager-chat-plugin/proxy/chat'), '/api/response-queue');
+  assert.equal(queueUrl('/chat'), 'api/response-queue');
+  assert.equal(queueUrl(undefined), 'api/response-queue');
+});
+
+test('a not-ok read still resolves to the error text', async () => {
+  const state = await loadQueue(fakeFetch({}, 500), '/chat');
+  assert.equal(state.ok, false);
+  assert.equal(state.reason, 'Server returned 500');
+});
 
 test('itemsOf reads the real {queue:[...]} endpoint shape', () => {
   assert.equal(itemsOf(fixture).length, 2);

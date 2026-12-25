@@ -5,6 +5,16 @@
 
 const STORAGE_KEY = 'response-queue-open';
 
+// Pure. A page reached through the host plugin proxy needs the root address;
+// anywhere else the relative address is kept. Missing or non-string pathname
+// falls back to the relative address.
+export function queueUrl(pathname) {
+  if (typeof pathname === 'string' && pathname.includes('/api/plugins/') && pathname.includes('/proxy/')) {
+    return '/api/response-queue';
+  }
+  return 'api/response-queue';
+}
+
 // GET /api/response-queue returns { queue: [...] }. Accept the bare array
 // and { items } too, so a wrapper shape change cannot silently read as empty.
 export function itemsOf(body) {
@@ -24,10 +34,11 @@ export function waitsOn(row) {
 }
 
 // Never throws. Returns { ok:true, items } or { ok:false, reason }.
-export async function loadQueue(fetchFn) {
+export async function loadQueue(fetchFn, pathname) {
   try {
-    // Relative on purpose: the page is reached through the host proxy path (see templates/chat.html).
-    const res = await fetchFn('api/response-queue');
+    // A page reached through the host plugin proxy needs the root address to
+    // reach the queue; queueUrl chooses between the root and relative address.
+    const res = await fetchFn(queueUrl(pathname));
     if (!res.ok) return { ok: false, reason: 'Server returned ' + res.status };
     const body = await res.json();
     return { ok: true, items: itemsOf(body) };
