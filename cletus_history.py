@@ -24,6 +24,12 @@ ENDING = ('END OF CHAT HISTORY. If the owner asks about something said earlier, 
 _SPEAKER = re.compile(r'^\[\d{4}-\d\d-\d\d \d\d:\d\d UTC\] (.*) \(https?://[^\s()]+\):$', re.M)
 _HEADER = re.compile(r'^\[\d{4}-\d\d-\d\d \d\d:\d\d UTC\] .*\((https?://[^\s()]+)\):$', re.M)
 
+NOTE_TOPIC = 'topic: '
+NOTE_QUESTIONS = '; questions already asked: '
+NOTE_CLOSE = '(already said, do not repeat)'
+# The whole note, only at the very start of the text, on one line (no MULTILINE): a note in the middle of a reply never matches.
+_TOPIC_NOTE = re.compile(r'\A\s*' + re.escape(NOTE_TOPIC) + r'[^\n]*?(?:' + re.escape(NOTE_QUESTIONS) + r'[^\n]*?)?' + re.escape(NOTE_CLOSE))
+
 _MESSAGE_LINK = re.compile(r'https?://[^\s]+/channels/\d+/\d+/\d+')
 
 
@@ -116,6 +122,15 @@ def digest_own(history):
         digest = _digest_words(words)
         out.append(found.group(0) + ('\n' + digest if digest else '') + raw[1 + len(words):])
     return ''.join(out)
+
+
+def strip_topic_note(text):
+    '''`text` without a note at its very start ("topic: ...; questions already asked: ... (already said, do not repeat)"), and
+    whether one was removed. A note-only draft gives ''. Text with no leading note comes back unchanged.'''
+    match = _TOPIC_NOTE.match(text)
+    if match is None:
+        return text, False
+    return text[match.end():].lstrip(), True
 
 
 def file_gap():
