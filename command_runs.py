@@ -18,6 +18,19 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _validated_now(now) -> str:
+    """The caller's decision time, checked to be a full ISO-8601 datetime with a UTC offset (a bare date or a naive time is refused)."""
+    if not isinstance(now, str):
+        raise ValueError("decidedAt must be an ISO-8601 datetime string with a timezone offset")
+    try:
+        parsed = datetime.fromisoformat(now)
+    except ValueError:
+        raise ValueError(f"decidedAt is not an ISO-8601 datetime: {now!r}") from None
+    if parsed.tzinfo is None:
+        raise ValueError(f"decidedAt needs a timezone offset: {now!r}")
+    return now
+
+
 def record_proposals(entry: dict, proposals) -> None:
     """Stores core's accepted proposals ([{proposalId, repo, argv, why}]) on the assistant entry as pending; junk entries are skipped."""
     stored = []
@@ -53,8 +66,9 @@ def decide(session: dict, proposal_id: str, action: str, now: str = None) -> dic
         raise LookupError(proposal_id)
     if proposal.get("status") != "pending":
         raise ValueError(f"this proposal is already {proposal.get('status')}")
+    decided_at = _validated_now(now) if now else _now_iso()
     proposal["status"] = "confirmed" if action == "confirm" else "denied"
-    proposal["decidedAt"] = now or _now_iso()
+    proposal["decidedAt"] = decided_at
     return proposal
 
 

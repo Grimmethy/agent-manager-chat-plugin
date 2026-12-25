@@ -72,6 +72,14 @@ class DecideTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "confirm or deny"):
             command_runs.decide(session_with(), "cmd-1", "run")
 
+    def test_a_decision_time_without_a_timezone_offset_is_refused_and_the_proposal_stays_pending(self):
+        for bad in ("2026-10-25", "2026-10-25T10:00:00", "not a time", 12345):
+            s = session_with()
+            with self.assertRaises(ValueError):
+                command_runs.decide(s, "cmd-1", "confirm", now=bad)
+            proposal = s["transcript"][1]["commandProposals"][0]
+            self.assertEqual((proposal["status"], proposal["decidedAt"]), ("pending", None))
+
 
 class RecordExecutionTest(unittest.TestCase):
     def confirmed(self):
