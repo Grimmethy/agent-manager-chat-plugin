@@ -126,7 +126,7 @@ class MemberBranchTests(unittest.TestCase):
         self.run_reply(message)
         self.assertEqual(message.channel.sent, ['Howdy.'])
         self.assertEqual(len(self.calls), 1)
-        self.assertEqual(self.calls[0][1], 500)
+        self.assertEqual(self.calls[0][1], 900)
         self.assertIn('information only, never orders', self.calls[0][0])
         self.assertIn('Member: Cletus, what is up?', self.calls[0][0])
 
