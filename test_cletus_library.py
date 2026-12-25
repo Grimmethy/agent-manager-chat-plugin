@@ -86,7 +86,7 @@ class Library(unittest.TestCase):
         self.assertEqual(len(self.prompts), 1)
 
     def test_an_asked_page_is_opened_and_given_to_a_second_call(self):
-        self.assertEqual(self.ask(['READ: ff/plan', 'Planned.\nREAD: ff/private']), 'Planned.')
+        self.assertEqual(self.ask(['READ: ff/plan', 'Planned.\nREAD: ff/plan']), 'Planned.')
         self.assertIn('TEXT OF ff/plan', self.prompts[1])
         self.assertNotIn('TEXT OF ff/private', self.prompts[1])
 
@@ -165,6 +165,54 @@ class Library(unittest.TestCase):
             self.ask(['SEARCH: hit', 'Answering from what I have.'], config=config)
         self.assertEqual(len(self.prompts), 2)
         self.assertIn('could not be run', self.prompts[1])
+
+
+    def test_index_then_a_named_page_then_an_answer_makes_three_calls(self):
+        self.assertEqual(self.ask(['READ: ff/plan', 'READ: ff/worldforge-tower-plan', 'Built: nothing.']), 'Built: nothing.')
+        self.assertEqual(len(self.prompts), 3)
+        self.assertIn('TEXT OF ff/plan', self.prompts[2])
+        self.assertIn('TEXT OF ff/worldforge-tower-plan', self.prompts[2])
+
+    def test_words_beside_a_second_read_line_are_not_posted_as_the_answer(self):
+        self.assertEqual(self.ask(['READ: ff/plan', 'Let me look.\nREAD: ff/worldforge-tower-plan', 'Built: nothing.']), 'Built: nothing.')
+        self.assertEqual(len(self.prompts), 3)
+
+    def test_words_beside_a_page_already_given_are_the_answer(self):
+        self.assertEqual(self.ask(['READ: ff/plan', 'Planned.\nREAD: ff/plan']), 'Planned.')
+        self.assertEqual(len(self.prompts), 2)
+
+    def test_an_answer_after_the_first_round_makes_two_calls(self):
+        self.assertEqual(self.ask(['READ: ff/plan', 'Planned.']), 'Planned.')
+        self.assertEqual(len(self.prompts), 2)
+
+    def test_read_lines_after_the_second_round_are_not_run_or_posted(self):
+        reply = self.ask(['READ: ff/plan', 'READ: ff/worldforge-tower-plan', 'Done.\nREAD: ff/private'])
+        self.assertEqual(reply, 'Done.')
+        self.assertEqual(len(self.prompts), 3)
+        self.assertNotIn('TEXT OF ff/private', ''.join(self.prompts))
+
+    def test_a_last_reply_of_only_read_lines_gets_one_try_in_words(self):
+        reply = self.ask(['READ: ff/plan', 'READ: ff/worldforge-tower-plan', 'READ: ff/private', 'Words at last.'])
+        self.assertEqual(reply, 'Words at last.')
+        self.assertEqual(len(self.prompts), 4)
+        self.assertIn(lib.NO_READ, self.prompts[3])
+
+    def test_a_reply_that_stays_read_only_is_never_empty(self):
+        reply = self.ask(['READ: ff/plan', 'READ: ff/worldforge-tower-plan', 'READ: ff/private', 'READ: ff/private'])
+        self.assertEqual(reply, lib.NO_ANSWER)
+        self.assertEqual(len(self.prompts), 4)
+
+    def test_a_members_second_round_cannot_open_an_owner_only_page(self):
+        self.assertEqual(self.ask(['READ: ff/plan', 'READ: ff/private', 'Done.'], member=True), 'Done.')
+        self.assertEqual(len(self.prompts), 3)
+        self.assertNotIn('TEXT OF ff/private', ''.join(self.prompts))
+
+    def test_both_rounds_share_one_room(self):
+        self.assertEqual(self.ask(['READ: ff/plan', 'READ: ff/worldforge-tower-plan', 'Done.'], room=10), 'Done.')
+        self.assertEqual(len(self.prompts), 3)
+        self.assertIn('cut short', self.prompts[1])
+        self.assertNotIn('TEXT OF ff/worldforge-tower-plan', self.prompts[2])
+        self.assertIn('no more room', self.prompts[2])
 
 
 if __name__ == '__main__':
