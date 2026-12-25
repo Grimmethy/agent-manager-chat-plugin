@@ -94,34 +94,45 @@ def _speaker(author, owner_id, own_id, by_handler=False):
 
 
 def _digest_words(words):
-    text = ' '.join(words.split())
+    text = clean_reply(words).strip()
     if not text:
         return ''
-    topic = re.split(r'(?<=[.!?])\s', text, maxsplit=1)[0].rstrip('.')
-    questions = [' '.join(q.split()) for q in re.findall(r'[^.!?]*\?', text)]
+    # A line end closes a sentence too: a heading has no full stop, and must not run into the question below it.
+    topic = ' '.join(re.split(r'(?<=[.!?])\s|\n', text, maxsplit=1)[0].split()).rstrip('.')
+    questions = [' '.join(q.split()) for q in re.findall(r'[^.!?\n]*\?', text)]
     line = f'topic: {topic}'
     if questions:
         line += '; questions already asked: ' + ' '.join(questions)
-    return line + ' (already said, do not repeat)'
+    return line
+
+
+REFERENCE_LABEL = 'Earlier replies by Cletus, for reference only, not a format to copy:'
 
 
 def digest_own(history):
-    '''`history` with each of Cletus\'s own earlier replies (the speaker is exactly "you (Cletus)") reduced to one line: its topic,
-    its questions and a note that it is already said. Every other block, and the header line of each block, is kept byte for byte.'''
+    '''`history` with each of Cletus\'s own earlier replies (the speaker is exactly "you (Cletus)") moved out of the turns into one labelled reference block at the start: its digest, one bullet each, oldest first. Every other block is kept byte for byte.'''
     matches = list(_SPEAKER.finditer(history))
     if not matches:
         return history
-    out = [history[:matches[0].start()]]
+    prefix = history[:matches[0].start()]
+    kept, digests = [], []
     for i, found in enumerate(matches):
         end = matches[i + 1].start() if i + 1 < len(matches) else len(history)
-        raw = history[found.end():end]
-        if found.group(1) != 'you (Cletus)' or not raw.startswith('\n'):
-            out.append(history[found.start():end])
+        block = history[found.start():end]
+        if i + 1 < len(matches) and block.endswith('\n\n'):
+            block = block[:-2]  # the blank line that joins two blocks
+        body = block[len(found.group(0)):]
+        if found.group(1) == 'you (Cletus)' and body.startswith('\n'):
+            digest = _digest_words(body[1:])
+            if digest:
+                digests.append(digest)
             continue
-        words = raw[1:].rstrip('\n')
-        digest = _digest_words(words)
-        out.append(found.group(0) + ('\n' + digest if digest else '') + raw[1 + len(words):])
-    return ''.join(out)
+        kept.append(block)
+    rest = prefix + '\n\n'.join(kept)
+    if not digests:
+        return rest
+    listing = REFERENCE_LABEL + '\n' + '\n'.join('- ' + digest for digest in digests)
+    return listing + '\n\n' + rest if rest else listing
 
 
 def strip_topic_note(text):
@@ -131,6 +142,22 @@ def strip_topic_note(text):
     if match is None:
         return text, False
     return text[match.end():].lstrip(), True
+
+
+_TOPIC_LABEL = re.compile(r'\A\s*(?:[-*]\s+)?\*{0,2}topic:\*{0,2}[ \t]*', re.IGNORECASE)
+_QUESTIONS_LABEL = re.compile(r';\s*questions already asked:\s*', re.IGNORECASE)
+
+
+def clean_reply(text):
+    '''`text` without the form Cletus copied: the topic note (strip_topic_note), then a leading "topic:" label (any case, bold marks
+    allowed). When a label was dropped, its first "; questions already asked:" becomes a line break. Text with no leading label
+    comes back unchanged; nothing left gives ''.'''
+    text, _ = strip_topic_note(text)
+    match = _TOPIC_LABEL.match(text)
+    if match is None:
+        return text
+    text = _QUESTIONS_LABEL.sub('\n', text[match.end():], count=1)
+    return text.strip()
 
 
 def file_gap():
