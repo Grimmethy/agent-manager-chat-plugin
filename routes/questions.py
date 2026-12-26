@@ -8,6 +8,7 @@ import json
 from flask import Blueprint, Response, jsonify, request, stream_with_context
 
 import chat_sessions
+import item_chats
 import question_link
 
 questions_bp = Blueprint("questions-bp", __name__)
@@ -24,6 +25,12 @@ def _storage():
 def _active(chat_id):
     session = chat_sessions.get_session(_storage(), chat_id)
     return session if session and session.get("status") == "active" else None
+
+
+def _holder(session):
+    """The holder a developer chat's questions are filed under: 'developer', or 'developer:<slug>' for an item chat."""
+    slug = session.get(item_chats.SLUG_FIELD) or ""
+    return f"{item_chats.PROFESSION}:{slug}" if slug else item_chats.PROFESSION
 
 
 def _error(message, code):
@@ -63,8 +70,10 @@ def api_chat_questions(session_id):
     session = _active(session_id) or session
     placed = {(t.get("answer") or {}).get("questionId") for t in session.get("transcript") or []}
     rows = [r for r in question_link.entries(_storage(), session_id) if r["state"] != "delivered" and not (r["id"] and r["id"] in placed)]
+    to_answer, to_answer_unavailable = question_link.to_answer(session, _holder(session))
     return jsonify({"ok": True, "questions": rows, "note": note, "busy": question_link.replying(session_id),
-                    "turns": len(session.get("transcript") or [])})
+                    "turns": len(session.get("transcript") or []), "toAnswer": to_answer,
+                    "toAnswerUnavailable": to_answer_unavailable})
 
 
 @questions_bp.route("/api/chat/<session_id>/answer", methods=["POST"])
