@@ -50,7 +50,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `cletus_library.py` -- The file defines a Python library wrapper that indexes wikilink pages and opens requested pages for a model.
 - `cletus_member.py` -- A Python function that answers a member message using injected dependencies, with silent failure handling and task filing.
 - `cletus_model.py` -- The file defines a streaming gateway with sources and ID filters, price-basis rewrites, and a truncated function.
-- `cletus_orders.py` -- Python code defining functions to identify the owner, extract order words, and handle pass markers in Discord messages.
+- `cletus_orders.py` -- Defines constants and functions for parsing Discord messages and identifying the owner's orders.
 - `cletus_persona.py` -- It defines a load function that reads a conversational profile and appends Discord-specific instructions.
 - `cletus_pools.py` -- The file defines constants and functions to read markdown or text files from context pool folders.
 - `cletus_profiles.py` -- The file defines profile constants, a restricted profiles dictionary, and a ProfileError class with a name-checking function.
@@ -136,15 +136,16 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `test_cletus_grill_round.py` -- It contains Python unit tests for a grill round module with a fake generator and temporary HOME.
 - `test_cletus_grill_store.py` -- Tests for cletus_grill_store verifying grill record creation, state transitions, and error handling in a temporary state folder.
 - `test_cletus_handler_handoff.py` -- Tests that handoff orders are filed, claims without orders are redrafted, and model facts reach the prompt.
+- `test_cletus_handler_passthrough.py` -- Tests the handler handoff text and pass note stripping using mocked network and file request functions.
 - `test_cletus_history.py` -- The file contains Python unit tests for a Discord chat history reading and link resolution module.
 - `test_cletus_library.py` -- Tests for the library module that handles wikilink page reading and list filtering.
 - `test_cletus_long_message.py` -- Python unit tests verifying how long message attachments are processed for owners and members, including frozen state and length limits.
 - `test_cletus_member_messages.py` -- Tests for the member reply module covering privacy checks, task filing, and error handling.
-- `test_cletus_orders.py` -- Tests for the orders module determining who can give orders and handling pass notes.
-- `test_cletus_pools.py` -- It contains Python unittest test cases for Cletus's context pools with helper classes and test methods.
+- `test_cletus_orders.py` -- Unit tests for order parsing, reply gating, pass rules, pass-note stripping, and acknowledgement text formatting.
+- `test_cletus_pools.py` -- It contains Python unit tests for the cletus_pools module including channel and audience test classes.
 - `test_cletus_profiles.py` -- The file defines unit tests for a cletus_profiles module covering profile loading, validation, and session offers.
 - `test_cletus_prompt.py` -- It is a Python test file with docstring, imports, helpers, and unittest classes for the Cletus gateway prompt and model stream.
-- `test_cletus_reply.py` -- Tests for Cletus's Discord replies using unittest with mocked voice and filter dependencies.
+- `test_cletus_reply.py` -- It contains Python unittest test cases for Cletus's Discord reply handling.
 - `test_cletus_requests.py` -- The file contains Python unit tests for Cletus request handling, including reply, list, and history tests.
 - `test_cletus_role_button.py` -- The file contains Python unit tests for a Discord role button module using mocked network and client interfaces.
 - `test_cletus_snapshot.py` -- A Python unittest file testing cletus_snapshot with helpers and test classes.
@@ -203,7 +204,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `VERIFY.md` -- The file describes manual verification steps for a session agent, model swap, and multi-host terminal sessions.
 - `accounts.py` -- A Python module providing account registry functions with JSON persistence, validation, and secure file operations.
 - `adopt_fork.py` -- It defines a pure plan_fork function that validates inputs and returns a dictionary with command line arguments for forking a terminal session.
-- `app.py` -- A Python module defining Flask routes, state directory setup, and helper functions for an agent-manager chat plugin.
+- `app.py` -- Flask app with helper functions for env parsing, timestamp normalization, and directory resolution for a chat plugin.
 - `approval_flow.py` -- A Python class that tracks brief approval counts and rates, with methods to approve briefs and check if a threshold is reached for auto-approval.
 - `browser_client.py` -- It defines a BrowserClient interface and a StubBrowserClient subclass with type_into_chat, wait_for_reply, get_chat_content, and take_screenshot methods.
 - `config.py` -- Defines a shared path constant CORE_REPO_ROOT resolved from an environment variable or default media path.

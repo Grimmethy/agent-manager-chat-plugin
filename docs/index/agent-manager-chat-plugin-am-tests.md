@@ -20,6 +20,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `tests/test_cletus_reply_auto_freeze.py` -- It contains Python unit tests for auto-freeze behavior in the cletus reply module.
 - `tests/test_cletus_reply_ping.py` -- Tests for the reply ping handler that pings members or asks the owner based on resolution results.
 - `tests/test_cletus_timing.py` -- The file contains fake-clock timing tests for an acknowledgement window with no external service calls.
+- `tests/test_manager_link_routes.py` -- Unit tests for the manager-link Flask routes covering flag defaults, patch validation, manager message injection, and error codes.
 - `tests/test_node_client_util.py` -- Unit tests for node_client_util.run_node_with_tempfile covering argument construction, JSON payload writing, timeout propagation, and temp file cleanup.
 - `tests/test_outgoing_filter.py` -- Tests for the outgoing filter that blocks private code, secrets, and logs blocks by hash.
 - `tests/test_outgoing_guard_routing.py` -- It defines a test class verifying that Discord sends in cletus_reply route through outgoing_filter.guard_and_send_async.

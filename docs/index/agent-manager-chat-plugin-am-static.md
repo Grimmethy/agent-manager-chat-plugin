@@ -28,6 +28,11 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `static/professions-preview.js` -- Fetches professions.json and renders a preview, validating the palette and displaying status messages.
 - `static/professions.json` -- The file defines a JSON palette of profession colors with reserved color IDs and their associated labels and hex values.
 
+## response
+
+- `static/response-queue-view.css` -- CSS rules for response queue panel layout, spacing, and sizing.
+- `static/response-queue-view.js` -- JavaScript helpers for fetching, parsing, and rendering a response queue panel.
+
 ## other
 
 - `static/account-strip-view.js` -- JavaScript functions for formatting account usage data and managing a low-balance banner state.
