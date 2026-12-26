@@ -7,7 +7,7 @@
 
 ## Areas
 
-- [[doc/index/agent-manager-chat-plugin-am-root|./]] -- 212 files
+- [[doc/index/agent-manager-chat-plugin-am-root|./]] -- 213 files
 - [[doc/index/agent-manager-chat-plugin-am-docs|Docs/]] -- 5 files
 - [[doc/index/agent-manager-chat-plugin-am-cletus-adversarial|cletus_adversarial/]] -- 4 files
 - [[doc/index/agent-manager-chat-plugin-am-deploy|deploy/]] -- 2 files
@@ -29,7 +29,7 @@
 - [[doc/index/agent-manager-chat-plugin-am-test-fixtures-chat-sessions|test_fixtures/chat_sessions/]] -- 1 file
 - [[doc/index/agent-manager-chat-plugin-am-test-fixtures-session-agent|test_fixtures/session_agent/]] -- 1 file
 - [[doc/index/agent-manager-chat-plugin-am-test-fixtures-session-agent-claude-home-sessions|test_fixtures/session_agent/claude_home/sessions/]] -- 4 files
-- [[doc/index/agent-manager-chat-plugin-am-tests|tests/]] -- 32 files
+- [[doc/index/agent-manager-chat-plugin-am-tests|tests/]] -- 33 files
 
 ## Folders of binary or data files
 

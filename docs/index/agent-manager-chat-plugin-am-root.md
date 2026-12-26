@@ -48,6 +48,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `cletus_grill_round.py` -- The file defines a grill round generator with prompt building, reply parsing, and constants for numbered questions and recommended answers.
 - `cletus_grill_store.py` -- A Python module defining a JSON-based grill record store with atomic writes and state validation.
 - `cletus_guard_test_support.py` -- It provides test helpers that replace the production denylist and fingerprint index with temporary files during tests.
+- `cletus_handler.py` -- It defines a function handling member requests with frozen checks, privacy gates, and escalation paths.
 - `cletus_handler_page.py` -- Defines a handler page function returning persona text, open requests, and errors for a cletus-handler chat.
 - `cletus_handoff_claim.py` -- Defines regex patterns and functions to detect handoff orders, claims, and load local model facts.
 - `cletus_history.py` -- The file defines functions to parse Discord chat history, add message links to quotes, and digest Cletus's own replies.
@@ -144,7 +145,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `test_cletus_community.py` -- Tests for the community profile module including place checks, reply routing, and draft filtering.
 - `test_cletus_down_watch.py` -- Tests DownWatch with fake clock, timer factory, and alert/task collectors.
 - `test_cletus_echo.py` -- The file contains Python unit tests for a Discord bot echo prevention module.
-- `test_cletus_engagement.py` -- The file contains Python unit tests for an engagement tracker and brain dump intake system.
+- `test_cletus_engagement.py` -- Tests for EngagementTracker's record method covering event types, validation, stringification, and queue behavior.
 - `test_cletus_gateway.py` -- It contains Python unittest tests for a Cletus gateway module covering signatures, payloads, queueing, and routing.
 - `test_cletus_greeting.py` -- The file contains Python unit tests for a greeting feature using fake Discord objects and mocks.
 - `test_cletus_grill_round.py` -- It contains Python unit tests for a grill round module with a fake generator and temporary HOME.
@@ -160,8 +161,8 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `test_cletus_outcome_ledger.py` -- A Python test file verifying the outcome ledger appends records correctly and handles failures.
 - `test_cletus_pools.py` -- It contains Python unit tests for the cletus_pools module including channel and audience test classes.
 - `test_cletus_profiles.py` -- The file defines unit tests for a cletus_profiles module covering profile loading, validation, and session offers.
-- `test_cletus_prompt.py` -- A Python test file with docstring, helpers, and unittest cases for cletus_prompt.
-- `test_cletus_reply.py` -- The file contains Python unit tests for a Discord bot's reply functionality, including message splitting and channel posting logic.
+- `test_cletus_prompt.py` -- A Python test file containing unit tests for the Cletus gateway prompt and model stream functionality.
+- `test_cletus_reply.py` -- It contains Python unit tests for a Discord bot's reply splitting and posting logic.
 - `test_cletus_requests.py` -- The file contains Python unit tests for Cletus request handling, including reply, list, and history tests.
 - `test_cletus_role_button.py` -- It contains Python test code for an opt-in role button module with a fake Discord client and engagement tracker tests.
 - `test_cletus_search.py` -- A Python unittest file testing the word search function with various query and edge cases.
@@ -172,7 +173,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `test_cletus_transcript_dir.py` -- Tests loading Discord config and resolving transcript directory paths.
 - `test_cletus_transcripts.py` -- The file contains Python unit tests for a transcript module, including a fake Discord client and test cases for event handling.
 - `test_cletus_transcripts_safe.py` -- Unit tests for safe_append_event, request_removal, and confirm_removal in the cletus_transcripts module.
-- `test_cletus_voice.py` -- A Python test file containing unit tests for a voice module with test classes and a mutant killing test list.
+- `test_cletus_voice.py` -- The file contains Python unittest tests for a voice module, including a mutant killing test list.
 - `test_command_allowlist.py` -- A Python unittest file testing command allowlist registration, enabling, confirmation, and decision logic.
 - `test_command_runs.py` -- The file contains Python unit tests for command proposal recording, decision handling, and execution logging.
 - `test_context_panel.py` -- A Python unittest file testing context_panel functions including link extraction, row generation, message handling, and search.

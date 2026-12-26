@@ -15,6 +15,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `tests/test_cletus_freeze.py` -- Tests for the freeze state module handling freeze release, persistence, and alert callbacks.
 - `tests/test_cletus_freeze_commands.py` -- Tests for freeze and release commands using fakes, verifying state changes and confirmation messages.
 - `tests/test_cletus_gateway_freeze_gate.py` -- It contains Python unit tests for a freeze gate module using mocks and async helpers.
+- `tests/test_cletus_handler.py` -- A Python unittest file containing seven test methods for a handler module's reword, privacy, frozen, ledger, escalation, and held-reply behaviors.
 - `tests/test_cletus_handler_page.py` -- Tests handler page logic with mocked profile loading, persona resolution, and request retrieval.
 - `tests/test_cletus_handler_profile.py` -- Tests the cletus-handler profile structure and persona text content.
 - `tests/test_cletus_listed_members.py` -- Tests the listed members rule for determining if a bot should answer a message.
@@ -24,7 +25,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `tests/test_cletus_reply_auto_freeze.py` -- It contains Python unit tests for auto-freeze behavior in the cletus reply module.
 - `tests/test_cletus_reply_ping.py` -- It contains Python unit tests for the handle_ping_command function with mock Discord objects.
 - `tests/test_cletus_timing.py` -- The file contains fake-clock timing tests for an acknowledgement window with no external service calls.
-- `tests/test_discord_ready_status.py` -- A Python test file verifying Discord gateway status reporting with fake client for unreadable channels.
+- `tests/test_discord_ready_status.py` -- A Python unittest file containing ten tests verifying that a Discord gateway status function reports degraded when configured channels are unreadable.
 - `tests/test_manager_link_routes.py` -- Tests manager-link API routes for connection state and incoming manager messages in chat sessions.
 - `tests/test_manager_summary.py` -- A Python test file verifying manager_summary module behavior with stubbed HTTP calls.
 - `tests/test_node_client_util.py` -- Tests run_node_with_tempfile verifies argument construction, JSON payload writing, timeout propagation, and temp file cleanup.
