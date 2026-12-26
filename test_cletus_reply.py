@@ -288,6 +288,98 @@ class LengthLimitTests(unittest.TestCase):
         self.assertEqual(gen.calls, [900])
 
 
+class FakeTurns:
+    def __init__(self, decision, listed=True):
+        self.decision = decision
+        self._listed = listed
+        self.asked = []
+
+    def listed(self, channel_id, parent_id, author_id):
+        return self._listed
+
+    def decide(self, channel_id):
+        self.asked.append(channel_id)
+        return self.decision
+
+
+def bot_message(text='cletus hi', author='444', **extra):
+    msg = message(Channel(), author=author, text=text, bot=True)
+    for key, value in extra.items():
+        setattr(msg, key, value)
+    return msg
+
+
+class BotTurnMemberTests(unittest.TestCase):
+    '''A listed bot that names, mentions or replies to Cletus follows the bot turn rule; its words are information, and it never reaches the request list.'''
+
+    def setUp(self):
+        allow = mock.patch.object(outgoing_filter, 'check', return_value=types.SimpleNamespace(blocked=False))
+        self.check = allow.start()
+        self.addCleanup(allow.stop)
+        filed = mock.patch.object(cr.cletus_snapshot, 'file_request')
+        self.file_request = filed.start()
+        self.addCleanup(filed.stop)
+        cdc.set_status('connected')
+
+    def tearDown(self):
+        self.file_request.assert_not_called()
+
+    def run_member(self, msg, decision, generate=None, listed=True):
+        turns = FakeTurns(decision, listed)
+        generate = generate or model('Member reply.')
+
+        def fake_member_answer(text, member_generate, privacy_ok, file_task):
+            file_task()  # a bot's request must not reach the list
+            return member_generate(text)
+        with mock.patch.object(cr.cletus_member, 'answer_member', fake_member_answer):
+            asyncio.run(cr.answer_member_message(msg, OWNER, '999', generate, bot_turns=turns))
+        return turns, generate
+
+    def test_named_listed_bot_gets_a_member_reply_through_the_filter(self):
+        msg = bot_message('cletus hi')
+        turns, _ = self.run_member(msg, 'answer')
+        self.assertEqual(msg.channel.sent, ['Member reply.'])
+        self.assertIn('Member reply.', [c.args[0] for c in self.check.call_args_list])
+        self.assertEqual(turns.asked, [111])
+
+    def test_mention_and_reply_count_as_addressed(self):
+        mention = bot_message('hello', mentions=[types.SimpleNamespace(id=999)])
+        reply = bot_message('hello', reference=types.SimpleNamespace(resolved=types.SimpleNamespace(author=types.SimpleNamespace(id=999))))
+        for msg in (mention, reply):
+            self.run_member(msg, 'answer')
+            self.assertEqual(msg.channel.sent, ['Member reply.'])
+
+    def test_close_posts_the_fixed_line_through_the_filter_and_calls_no_model(self):
+        msg = bot_message()
+        generate = model('should not be used')
+        self.run_member(msg, 'close', generate)
+        self.assertEqual(msg.channel.sent, [cr.BOT_CLOSE_LINE])
+        self.assertEqual(generate.calls, [])
+        self.assertIn(cr.BOT_CLOSE_LINE, [c.args[0] for c in self.check.call_args_list])
+
+    def test_silent_posts_nothing(self):
+        msg = bot_message()
+        generate = model()
+        self.run_member(msg, 'silent', generate)
+        self.assertEqual((msg.channel.sent, generate.calls), ([], []))
+
+    def test_bot_turns_none_unlisted_webhook_and_own_message_stay_silent(self):
+        for msg, turns in (
+            (bot_message(), None),
+            (bot_message(), FakeTurns('answer', listed=False)),
+            (bot_message(webhook_id='5'), FakeTurns('answer')),
+            (bot_message(author='999'), FakeTurns('answer')),
+        ):
+            generate = model()
+            asyncio.run(cr.answer_member_message(msg, OWNER, '999', generate, bot_turns=turns))
+            self.assertEqual((msg.channel.sent, generate.calls), ([], []))
+
+    def test_make_handler_exposes_bot_turns(self):
+        turns = FakeTurns('silent')
+        handler = cr.make_handler(OWNER, model(), lambda: 'Busy lanes: 0', bot_turns=turns)
+        self.assertIs(handler.bot_turns, turns)
+
+
 class AckTests(unittest.TestCase):
     '''An owner answer waits up to the ack window; a slow answer on a busy lane gets one acknowledgement, then the answer.'''
 
