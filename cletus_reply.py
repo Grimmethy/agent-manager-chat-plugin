@@ -25,6 +25,7 @@ import cletus_orders
 import cletus_persona
 import cletus_pools
 import cletus_requests
+import cletus_grill_flow
 import cletus_snapshot
 import cletus_status
 import cletus_voice
@@ -663,6 +664,8 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
         if not await cletus_freeze_gate.admit(message, owner_id, _answer):
             return
         if await cletus_freeze_commands.handle(message, owner_id, _answer):
+            return
+        if await cletus_grill_flow.handle(message, owner_id, _answer, generate, cletus_snapshot.file_request):
             return
         if await handle_ping_command(message, owner_id, getattr(on_event, 'client', None)):
             return
