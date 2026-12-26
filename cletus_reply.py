@@ -354,8 +354,9 @@ class _LocalModel:
             shown = cletus_history.digest_own(shown)  # his earlier replies as topics only, unless the owner asks to hear them again
         earlier = f'\n\n{cletus_history.HEADING}\n\n{shown}\n\n{cletus_history.ENDING}' if self._history else ''
         self.attached = f'{report}\n{self._history}{book}'
+        notice = await cletus_snapshot.attachment_notice(self._message)  # the files on the message: named, and text given as data
         text = (f"{system}\n\nStatus report, read just now (use it only when the owner asks about the work):\n"
-                f"{report}{earlier}\n\nThe owner now says: {prompt['user']}\n\nCletus:")
+                f"{report}{earlier}{notice}\n\nThe owner now says: {prompt['user']}\n\nCletus:")
         facts = await asyncio.to_thread(cletus_handoff_claim.facts_note, prompt['user'])
         if facts:
             text = text.replace('\n\nThe owner now says: ', f'\n\n{facts}\n\nThe owner now says: ', 1)
@@ -554,7 +555,7 @@ async def answer_member_message(message, owner_id, bot_user_id, generate, voice_
         if pools:
             known = cletus_pools.load(pools[0], pools[1], pools[2], member=True)[0]
         written = cletus_characters.load(member_text, history, book)[0] if book else ''
-        prompt = f'{voice}\n\n{persona}\n\n{ccp.RULES}\n\n{known}\n\n{written}{member_earlier(member_text)}\n\n{MEMBER_INSTRUCTION}\n\nMember: {member_text}\n\nCletus:'
+        prompt = f'{voice}\n\n{persona}\n\n{ccp.RULES}\n\n{known}\n\n{written}{member_earlier(member_text)}{notice}\n\n{MEMBER_INSTRUCTION}\n\nMember: {member_text}\n\nCletus:'
         reply, raw = _clean_answer(cletus_echo.guard(generate, member_text, history)(prompt, num_predict=REPLY_TOKENS))
         if not reply and raw:
             # Only the copied label was written: ask once more, with one added sentence.
@@ -571,6 +572,7 @@ async def answer_member_message(message, owner_id, bot_user_id, generate, voice_
         return reply
 
     files = await cletus_snapshot.attachments(message)
+    notice = await cletus_snapshot.attachment_notice(message)  # named files, and the text of text files, for the model
 
     def file_task(description='', due_date=None):
         if listed_bot:
