@@ -7,10 +7,10 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 
 - `routes/__init__.py` -- an empty file
 - `routes/accounts.py` -- Defines two Flask routes for listing accounts and switching the live account, returning public view data with usage snapshots.
-- `routes/chat.py` -- Flask blueprint defining chat API endpoints with project registry parsing and circular import handling.
+- `routes/chat.py` -- A Flask blueprint defining chat API routes with helper functions for project options and tags.
 - `routes/cletus.py` -- The file defines a Flask route for POST /api/cletus/ask with SSE streaming, profile loading, and a folder guard.
 - `routes/command_allowlist.py` -- Defines Flask routes for listing, updating, and querying command allowlist decisions.
-- `routes/manager_link.py` -- Flask routes to read or set a manager-connected flag and to inject manager text as a user turn into a chat session.
+- `routes/manager_link.py` -- Flask routes exposing GET/PATCH for the manager link flag and POST for incoming manager text.
 - `routes/outreach.py` -- Defines a Flask blueprint with a POST route that posts released outreach items via a Discord client.
 - `routes/questions.py` -- Defines Flask routes for questions, answers, and server-sent events using the question_link module.
 - `routes/restore_plan.py` -- A Flask blueprint defining a GET route that returns a JSON restore plan from a storage directory.

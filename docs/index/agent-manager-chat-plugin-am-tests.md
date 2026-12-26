@@ -10,19 +10,25 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `tests/test_chat_sessions_profession.py` -- It tests that list_sessions returns a profession field set to developer for one chat and None for another.
 - `tests/test_chat_sessions_recovered_reply.py` -- Tests verify recovered_reply handling for chat sessions with footer-only or empty final responses.
 - `tests/test_chat_stop_end.py` -- A Python unittest file testing server-side chat end and stop behavior.
+- `tests/test_cletus_bot_turns.py` -- Unit tests for the cletus_bot_turns module covering turn limits, human resets, gaps, and table loading.
+- `tests/test_cletus_discord_example_config.py` -- Python tests verifying the example Discord config contains required permission comments and defaults.
 - `tests/test_cletus_freeze.py` -- Tests for the freeze state module handling freeze release, persistence, and alert callbacks.
 - `tests/test_cletus_freeze_commands.py` -- Tests for freeze and release commands using fakes, verifying state changes and confirmation messages.
 - `tests/test_cletus_gateway_freeze_gate.py` -- It contains Python unit tests for a freeze gate module using mocks and async helpers.
-- `tests/test_cletus_handler_profile.py` -- Python unit tests checking the cletus-handler profile loads correctly, its persona has required sections, and contains no literal paths or URLs.
-- `tests/test_cletus_member_branch.py` -- A Python test file containing unit tests for the member branch of cletus_reply.make_handler.
+- `tests/test_cletus_handler_page.py` -- Tests handler page logic with mocked profile loading, persona resolution, and request retrieval.
+- `tests/test_cletus_handler_profile.py` -- Tests the cletus-handler profile structure and persona text content.
+- `tests/test_cletus_listed_members.py` -- Tests the listed members rule for determining if a bot should answer a message.
+- `tests/test_cletus_member_branch.py` -- The file contains Python unit tests for the member branch of cletus_reply.make_handler.
 - `tests/test_cletus_ping_one_member.py` -- A Python test file with fake Discord objects and mock patches for testing a ping command.
 - `tests/test_cletus_profile_resolver.py` -- Tests for profile resolution, save validation, and folder access control in routes/cletus.py.
 - `tests/test_cletus_reply_auto_freeze.py` -- It contains Python unit tests for auto-freeze behavior in the cletus reply module.
-- `tests/test_cletus_reply_ping.py` -- Tests for the reply ping handler that pings members or asks the owner based on resolution results.
+- `tests/test_cletus_reply_ping.py` -- It contains Python unit tests for the handle_ping_command function with mock Discord objects.
 - `tests/test_cletus_timing.py` -- The file contains fake-clock timing tests for an acknowledgement window with no external service calls.
-- `tests/test_manager_link_routes.py` -- Unit tests for the manager-link Flask routes covering flag defaults, patch validation, manager message injection, and error codes.
-- `tests/test_node_client_util.py` -- Unit tests for node_client_util.run_node_with_tempfile covering argument construction, JSON payload writing, timeout propagation, and temp file cleanup.
-- `tests/test_outgoing_filter.py` -- Tests for the outgoing filter that blocks private code, secrets, and logs blocks by hash.
+- `tests/test_discord_ready_status.py` -- A Python test file verifying Discord gateway status reporting with fake client for unreadable channels.
+- `tests/test_manager_link_routes.py` -- Tests manager-link API routes for connection state and incoming manager messages in chat sessions.
+- `tests/test_manager_summary.py` -- A Python test file verifying manager_summary module behavior with stubbed HTTP calls.
+- `tests/test_node_client_util.py` -- Tests run_node_with_tempfile verifies argument construction, JSON payload writing, timeout propagation, and temp file cleanup.
+- `tests/test_outgoing_filter.py` -- It defines unit tests for an outgoing filter that blocks private code, secrets, and emails, rewrites replies, and logs blocks by hash.
 - `tests/test_outgoing_guard_routing.py` -- It defines a test class verifying that Discord sends in cletus_reply route through outgoing_filter.guard_and_send_async.
 - `tests/test_outgoing_private_topics.py` -- Tests for the outgoing filter choke point handling private topics, absolute paths, and send failures.
 - `tests/test_security_profile.py` -- It contains a Python unittest class verifying a TOML file has nine specific keys, values, no absolute paths, and no model names.
@@ -30,6 +36,8 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 
 ## other
 
+- `tests/__init__.py` -- an empty file
 - `tests/chat-premium-css.test.js` -- A Node test file that reads static/chat.css and asserts four premium CSS selectors exist with correct amber color and no nowrap or fixed widths.
 - `tests/handback.test.js` -- A Node.js test file verifying the validateReason, buildHandback, and summarizeHandbacks functions from static/handback.js.
+- `tests/manager-link.test.js` -- Tests ManagerLink behavior and verifies chat.js calls loadManagerLink inside setSession's changed-chat block.
 <!-- wiki-index:end -->
