@@ -288,6 +288,52 @@ class LengthLimitTests(unittest.TestCase):
         self.assertEqual(gen.calls, [900])
 
 
+def addressed_message(text='hello there', mentions=(), reference=None, author='333', bot=False):
+    return types.SimpleNamespace(id=1, content=text, mentions=list(mentions), reference=reference, webhook_id=None, channel=Channel(), author=types.SimpleNamespace(id=int(author), bot=bot))
+
+
+def reply_to_author(author_id):
+    return types.SimpleNamespace(resolved=types.SimpleNamespace(author=types.SimpleNamespace(id=author_id)), cached_message=None)
+
+
+class AddressingTests(unittest.TestCase):
+    '''Who Cletus answers: a mention of him, a reply to his own message, or his name as a whole word.'''
+    BOT = 99
+
+    def test_a_mention_of_the_bot_addresses_him(self):
+        self.assertTrue(cr.is_addressed_to_cletus(addressed_message(mentions=[types.SimpleNamespace(id=self.BOT)]), self.BOT))
+
+    def test_a_mention_of_someone_else_does_not(self):
+        self.assertFalse(cr.is_addressed_to_cletus(addressed_message(mentions=[types.SimpleNamespace(id=5)]), self.BOT))
+
+    def test_a_reply_to_his_own_message_addresses_him(self):
+        self.assertTrue(cr.is_addressed_to_cletus(addressed_message(reference=reply_to_author(self.BOT)), self.BOT))
+
+    def test_a_reply_to_another_member_does_not(self):
+        self.assertFalse(cr.is_addressed_to_cletus(addressed_message(reference=reply_to_author(5)), self.BOT))
+
+    def test_a_reply_to_a_deleted_message_does_not(self):
+        ref = types.SimpleNamespace(resolved=types.SimpleNamespace(), cached_message=None)
+        self.assertFalse(cr.is_addressed_to_cletus(addressed_message(reference=ref), self.BOT))
+
+    def test_his_name_as_a_whole_word_addresses_him_without_a_mention(self):
+        self.assertTrue(cr.is_addressed_to_cletus(addressed_message('hey cletus, you there'), self.BOT))
+        self.assertFalse(cr.is_addressed_to_cletus(addressed_message('Cletusville is nice'), self.BOT))
+
+    def test_no_bot_id_means_a_mention_or_a_reply_does_not_count(self):
+        self.assertFalse(cr.is_addressed_to_cletus(addressed_message(mentions=[types.SimpleNamespace(id='')], reference=reply_to_author('')), None))
+
+    def test_a_listed_bot_is_listed_only_when_the_turn_rule_lists_it(self):
+        bot_msg = addressed_message(author='444', bot=True)
+        self.assertTrue(cr._is_listed_bot(bot_msg, FakeTurns('answer', listed=True), self.BOT, None))
+        self.assertFalse(cr._is_listed_bot(bot_msg, FakeTurns('answer', listed=False), self.BOT, None))
+        self.assertFalse(cr._is_listed_bot(bot_msg, None, self.BOT, None))
+
+    def test_cletus_own_message_is_never_listed(self):
+        own = addressed_message(author=str(self.BOT), bot=True)
+        self.assertFalse(cr._is_listed_bot(own, FakeTurns('answer', listed=True), self.BOT, None))
+
+
 class FakeTurns:
     def __init__(self, decision, listed=True):
         self.decision = decision
