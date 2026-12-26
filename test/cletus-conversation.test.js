@@ -143,3 +143,73 @@ test('idle -> active on member reply when owner has not started yet', () => {
   const active = onMemberReply(conv, 'hey', LATER, true);
   assert.strictEqual(active.state, STATES.active);
 });
+
+test('onOwnerStart on a stopped conversation returns the same object and stays stopped', () => {
+  const stopped = onOwnerStop(createConversation('t1', 'alice', NOW), 'end', LATER);
+  const result = onOwnerStart(stopped, LATER);
+  assert.strictEqual(result, stopped);
+  assert.strictEqual(result.state, STATES.stopped);
+});
+
+test('onOwnerStop on a stopped conversation returns the same object and adds no history entry', () => {
+  const stopped = onOwnerStop(createConversation('t1', 'alice', NOW), 'end', LATER);
+  const again = onOwnerStop(stopped, 'quit', LATER);
+  assert.strictEqual(again, stopped);
+  assert.strictEqual(again.history.length, 1);
+});
+
+test('stop word with privacyPassed=false moves to stopped, not blocked, and leaves since null', () => {
+  const started = onOwnerStart(createConversation('t1', 'alice', NOW), NOW);
+  const replied = onMemberReply(started, 'stop', LATER, false);
+  assert.strictEqual(replied.state, STATES.stopped);
+  assert.strictEqual(replied.since, null);
+  assert.strictEqual(replied.history.length, 1);
+});
+
+test('onPrivacyBlock on a non-stopped conversation sets since to nowIso and copies history', () => {
+  const started = onOwnerStart(createConversation('t1', 'alice', NOW), NOW);
+  const blocked = onPrivacyBlock(started, LATER);
+  assert.strictEqual(blocked.state, STATES.blocked);
+  assert.strictEqual(blocked.since, LATER);
+  assert.notStrictEqual(blocked.history, started.history);
+});
+
+test('onPrivacyBlock on a stopped conversation returns the same object with since still null', () => {
+  const stopped = onOwnerStop(createConversation('t1', 'alice', NOW), 'end', LATER);
+  const result = onPrivacyBlock(stopped, LATER);
+  assert.strictEqual(result, stopped);
+  assert.strictEqual(result.since, null);
+});
+
+test('waiting -> active on member reply clears a non-null since', () => {
+  const waiting = Object.assign({}, createConversation('t1', 'alice', NOW), {
+    state: STATES.waiting,
+    since: NOW,
+  });
+  const active = onMemberReply(waiting, 'back', LATER, true);
+  assert.strictEqual(active.state, STATES.active);
+  assert.strictEqual(active.since, null);
+});
+
+test('blocked -> active on a privacy-passing reply clears since', () => {
+  const started = onOwnerStart(createConversation('t1', 'alice', NOW), NOW);
+  const blocked = onMemberReply(started, 'sensitive', NOW, false);
+  assert.strictEqual(blocked.since, NOW);
+  const active = onMemberReply(blocked, 'ok now', LATER, true);
+  assert.strictEqual(active.state, STATES.active);
+  assert.strictEqual(active.since, null);
+});
+
+test('isStopWord matches prefixes case-insensitively and ignores surrounding whitespace', () => {
+  assert.strictEqual(isStopWord('ending'), true);
+  assert.strictEqual(isStopWord('  QUIT  '), true);
+  assert.strictEqual(isStopWord('Stopping'), true);
+  assert.strictEqual(isStopWord('the end'), false);
+});
+
+test('isStopWord returns false for non-string input', () => {
+  assert.strictEqual(isStopWord(null), false);
+  assert.strictEqual(isStopWord(undefined), false);
+  assert.strictEqual(isStopWord(42), false);
+  assert.strictEqual(isStopWord(['stop']), false);
+});
