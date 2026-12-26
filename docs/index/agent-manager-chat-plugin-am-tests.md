@@ -10,7 +10,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `tests/test_chat_sessions_profession.py` -- It tests that list_sessions returns a profession field set to developer for one chat and None for another.
 - `tests/test_chat_sessions_recovered_reply.py` -- Tests verify recovered_reply handling for chat sessions with footer-only or empty final responses.
 - `tests/test_chat_stop_end.py` -- A Python unittest file testing server-side chat end and stop behavior.
-- `tests/test_cletus_attachment_notice.py` -- Tests that attachment notices include file names, text content, and handle large or binary files appropriately.
+- `tests/test_cletus_attachment_notice.py` -- It contains Python unit tests for the cletus_snapshot.attachment_notice function.
 - `tests/test_cletus_bot_turns.py` -- Unit tests for the cletus_bot_turns module covering turn limits, human resets, gaps, and table loading.
 - `tests/test_cletus_discord_example_config.py` -- Python tests verifying the example Discord config contains required permission comments and defaults.
 - `tests/test_cletus_freeze.py` -- Tests for the freeze state module handling freeze release, persistence, and alert callbacks.
