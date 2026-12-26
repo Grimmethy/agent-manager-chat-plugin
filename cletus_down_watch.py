@@ -81,3 +81,26 @@ class DownWatch:
                 self._send_alert('Cletus is back up.')
             except Exception:
                 log.exception('back alert failed')
+
+
+# Module-level entry points for callers (the Discord gateway) that must not own a DownWatch.
+# Until configure() is called they do nothing.
+_watch = None
+
+
+def configure(watch):
+    '''Set (or, with None, clear) the DownWatch that mark_down() and mark_up() act on.'''
+    global _watch
+    _watch = watch
+
+
+def mark_down():
+    watch = _watch
+    if watch is not None:
+        watch.mark_down()
+
+
+def mark_up():
+    watch = _watch
+    if watch is not None:
+        watch.mark_up()

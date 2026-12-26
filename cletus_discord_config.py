@@ -14,6 +14,8 @@ DEFAULT_TOKEN_KEY = 'DISCORD_BOT_TOKEN'
 DEFAULT_STATE_DIR = '~/.local/state/cletus-discord'
 REQUIRED = ('channel_id', 'owner_user_id', 'token_file')
 ACK_WINDOW_DEFAULT = 10
+RESTART_BACKOFF_DEFAULT = 5  # seconds before the first restart attempt after a failed start
+RESTART_BACKOFF_MAX_DEFAULT = 300  # the wait between attempts doubles up to this many seconds
 
 _lock = threading.Lock()
 _status = {'state': 'off', 'detail': 'not started', 'since': None}
@@ -108,6 +110,15 @@ def load(path=None):
         raise ConfigError(f'ack_window_seconds in {p} must be a number of seconds, 0 or more')
     else:
         ack_window = ack
+    backoff = {}
+    for name, default in (('restart_backoff_seconds', RESTART_BACKOFF_DEFAULT), ('restart_backoff_max_seconds', RESTART_BACKOFF_MAX_DEFAULT)):
+        value = section.get(name)
+        if value is None:
+            backoff[name] = default
+        elif isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+            raise ConfigError(f'{name} in {p} must be a number of seconds, 0 or more')
+        else:
+            backoff[name] = value
     token = _read_token(os.path.expanduser(str(section['token_file'])), str(section.get('token_key') or DEFAULT_TOKEN_KEY))
     state_dir = os.path.expanduser(str(section.get('state_dir') or DEFAULT_STATE_DIR))
     transcript_dir = os.path.expanduser(str(section.get('transcript_dir') or os.path.join(state_dir, 'transcripts')))
@@ -117,4 +128,4 @@ def load(path=None):
             'history_chars': int(history) if history else None,
             'extra_channel_ids': [str(c).strip() for c in extra],
             'pools_dir': os.path.expanduser(str(section.get('pools_dir') or '')), 'channel_pools': dict(pools),
-            'book': dict(book) or None, 'greeting_text': greeting, 'ack_window_seconds': ack_window}
+            'book': dict(book) or None, 'greeting_text': greeting, 'ack_window_seconds': ack_window, **backoff}

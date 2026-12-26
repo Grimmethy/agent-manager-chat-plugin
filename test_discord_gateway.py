@@ -212,3 +212,79 @@ class StartTests(unittest.TestCase):
         thread = dg.start_in_background(fake, 'tok')
         thread.join(timeout=5)
         self.assertEqual(fake.started_with, 'tok')
+
+
+class RestartLoopTests(unittest.TestCase):
+    TOKEN = 'secret-token-123'
+
+    def setUp(self):
+        super().setUp()
+        self.calls = []
+        for name in ('mark_down', 'mark_up'):
+            patcher = mock.patch.object(dg.cletus_down_watch, name, side_effect=lambda n=name: self.calls.append(n))
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.gw = dg.CletusGateway(CHANNEL, '9')
+
+    def test_failed_start_builds_a_new_client_and_returns_to_connected(self):
+        gw, token = self.gw, self.TOKEN
+        statuses = []
+
+        class Failing(FakeDiscordClient):
+            async def start(self, given):
+                raise ConnectionError(f'dropped {token}')
+
+        class Working(FakeDiscordClient):
+            async def start(self, given):
+                self.started_with = given
+                statuses.append(cdc.get_status()['since'])
+                cdc.set_status('connected')
+                gw.on_ready()
+
+        built = []
+
+        def factory():
+            built.append(Working())
+            return built[-1]
+
+        with self.assertLogs('discord_gateway', level='ERROR') as logs:
+            thread = dg.start_in_background(Failing(), token, client_factory=factory, backoff=(0, 0))
+            thread.join(timeout=5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(len(built), 1)
+        self.assertEqual(built[0].started_with, token)
+        self.assertEqual(cdc.get_status()['state'], 'connected')
+        self.assertNotEqual(statuses[0], cdc.get_status()['since'])
+        self.assertEqual(self.calls, ['mark_down', 'mark_up'])
+        self.assertNotIn(token, '\n'.join(logs.output))
+
+    def test_disconnect_marks_down_and_resume_marks_up(self):
+        self.gw.on_disconnect()
+        state = cdc.get_status()
+        self.assertEqual(state['state'], 'disconnected')
+        self.assertIsNotNone(state['since'])
+        self.gw.on_resumed()
+        self.assertEqual(self.calls, ['mark_down', 'mark_up'])
+
+    def test_stop_event_ends_the_loop_while_the_client_keeps_failing(self):
+        stop, token = dg.threading.Event(), self.TOKEN
+        attempts = []
+
+        class Failing(FakeDiscordClient):
+            async def start(self, given):
+                attempts.append(1)
+                stop.set()
+                raise ConnectionError(f'dropped {token}')
+
+        with self.assertLogs('discord_gateway', level='ERROR') as logs:
+            thread = dg.start_in_background(Failing(), token, client_factory=Failing, stop_event=stop, backoff=(60, 60))
+            thread.join(timeout=5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(len(attempts), 1)
+        self.assertEqual(self.calls, ['mark_down'])
+        self.assertNotIn(token, '\n'.join(logs.output))
+
+    def test_a_failing_down_watch_does_not_stop_the_gateway(self):
+        with mock.patch.object(dg.cletus_down_watch, 'mark_up', side_effect=RuntimeError('boom')):
+            with self.assertLogs('discord_gateway', level='ERROR'):
+                self.gw.on_ready()
