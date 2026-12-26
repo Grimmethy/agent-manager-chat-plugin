@@ -34,9 +34,13 @@ export async function mountPanel(opts) {
       node.textContent = UNAVAILABLE_TEXT;
       return null;
     }
+    // The chat page may live behind the host plugin proxy (e.g. /api/plugins/.../proxy/chat);
+    // in that case the relative address would hit the plugin, not the dashboard. Pass the
+    // current pathname so loadQueue can pick the root address when needed.
+    const pathname = (win && win.location && win.location.pathname) || undefined;
     const refresh = async () => {
       try {
-        const state = await view.loadQueue(fetchFn);
+        const state = await view.loadQueue(fetchFn, pathname);
         node.innerHTML = view.renderPanel(state, view.readOpenSetting(storage, matchMediaFn));
       } catch (err) {
         node.textContent = UNAVAILABLE_TEXT;
