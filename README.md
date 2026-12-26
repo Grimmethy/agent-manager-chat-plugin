@@ -193,3 +193,7 @@ Small features that make several chats easy to watch. All of them are browser-si
 ## Merging VERIFY.md
 
 `VERIFY.md` is append-only: every stacked piece appends its own `## ... (piece n/m)` section to the end of the file, and the pieces are merged against each other. So two branches that each appended a section would otherwise always conflict at the end of the file even though both sides should simply be kept. To handle that, the root `.gitattributes` declares `VERIFY.md merge=union`, which uses git's built-in union merge driver: during a merge, both sides' lines are kept instead of reporting a conflict. Because each side's section is inserted at the point where that branch's file ended, the section order may interleave after a merge — check the headings after merging to make sure the logical order is what you intend. Do not use `merge=union` for source files: a union merge of code would hide real conflicts.
+
+## License
+
+MIT, see `LICENSE`. The files in `static/vendor/` are other projects' work and keep their own licenses.
