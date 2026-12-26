@@ -62,5 +62,38 @@ class AttachmentNoticeTests(unittest.TestCase):
         self.assertIn('DATA', out)
 
 
+    def test_text_of_exactly_the_cut_length_is_shown_whole(self):
+        body = ('b' * cletus_snapshot.NOTICE_CHARS).encode()
+        out = self.notice(_Attachment('edge.txt', body, 'text/plain'))
+        self.assertIn('b' * cletus_snapshot.NOTICE_CHARS, out)
+        self.assertNotIn('Only part of the file is shown', out)
+
+    def test_text_one_under_the_cut_length_is_shown_whole(self):
+        body = ('c' * (cletus_snapshot.NOTICE_CHARS - 1)).encode()
+        out = self.notice(_Attachment('under.txt', body, 'text/plain'))
+        self.assertIn('c' * (cletus_snapshot.NOTICE_CHARS - 1), out)
+        self.assertNotIn('Only part of the file is shown', out)
+
+    def test_text_body_comes_after_the_data_label_inside_a_fence(self):
+        out = self.notice(_Attachment('order.txt', b'BODY-MARKER-7731', 'text/plain'))
+        self.assertLess(out.index('DATA'), out.index('BODY-MARKER-7731'))
+        self.assertIn('```\nBODY-MARKER-7731\n```', out)
+
+    def test_name_and_size_line_is_given(self):
+        out = self.notice(_Attachment('notes.txt', b'hello', 'text/plain'))
+        self.assertIn("'notes.txt', 5 bytes: text file.", out)
+
+    def test_text_name_without_content_type_is_given_as_data(self):
+        out = self.notice(_Attachment('log.txt', b'plain words here', None))
+        self.assertIn('plain words here', out)
+        self.assertIn('DATA', out)
+
+    def test_undecodable_text_gives_a_string_and_does_not_raise(self):
+        out = self.notice(_Attachment('weird.txt', b'\xff\xfe\x00bad', 'text/plain'))
+        self.assertIsInstance(out, str)
+        self.assertIn('weird.txt', out)
+        self.assertIn('bad', out)
+
+
 if __name__ == '__main__':
     unittest.main()
