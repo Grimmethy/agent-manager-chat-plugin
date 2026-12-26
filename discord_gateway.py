@@ -10,7 +10,9 @@ import asyncio
 import logging
 import os
 import threading
+import time
 
+import cletus_bot_turns
 import cletus_library
 import cletus_community_profile as ccp
 import cletus_discord_config as cdc
@@ -25,6 +27,8 @@ log = logging.getLogger('discord_gateway')
 # A member asks to have their own messages removed from the transcripts; the owner confirms with the request id.
 REMOVE_COMMAND = '!forget-me'
 CONFIRM_COMMAND = '!confirm-removal'
+# The listed-bot table: channel id -> bot ids allowed to speak there. A missing file means no bots.
+BOTS_TABLE_PATH = '~/.config/cletus-discord/bots.json'
 
 
 def _file_transcript_failure(thread_id, error_name):
@@ -78,6 +82,7 @@ class CletusGateway:
         self.handled_count = 0
         self.ignored_count = 0
         self.owner_user_id = ''
+        self.bot_turns = None  # cletus_bot_turns.BotTurns: the listed bots and turn count; None routes no bot
         self.recording = False  # turned on at startup once the transcript directory is set from the settings
         self.notify_owner = None  # async callable(text): a plain message in the owner's channel
         self.file_task = _file_transcript_failure
@@ -139,10 +144,21 @@ class CletusGateway:
         author = message.author
         content = message.content or ''
         if author.bot:
-            if bot_user_id is not None and str(author.id) == str(bot_user_id) and self._in_place(channel.id, parent):
-                self.record(channel.id, {'direction': 'out', 'content': content, 'user': str(author.id), 'kind': 'reply'})
+            if bot_user_id is not None and str(author.id) == str(bot_user_id):
+                # Cletus's own reply: recorded, never routed.
+                if self._in_place(channel.id, parent):
+                    self.record(channel.id, {'direction': 'out', 'content': content, 'user': str(author.id), 'kind': 'reply'})
+                return
+            # Only a bot the channel's table lists is routed; any other bot or webhook is dropped.
+            if self.bot_turns is None or not self._in_place(channel.id, parent) or not self.bot_turns.listed(channel.id, parent, author.id):
+                return
+            if cletus_reply.is_addressed_to_cletus(message, bot_user_id) and self.handle_event('message', channel.id, parent, message):
+                self.record(channel.id, {'direction': 'in', 'content': content, 'user': str(author.id), 'kind': 'message'})
             return
         is_owner = str(author.id) == str(self.owner_user_id)
+        if self.bot_turns is not None and self._in_place(channel.id, parent):
+            # A person spoke in a handled channel: the bot turn count starts again, addressed or not.
+            self.bot_turns.note_human(channel.id)
         words = content.split()
         if words and words[0] in (REMOVE_COMMAND, CONFIRM_COMMAND) and self._in_place(channel.id, parent):
             if words[0] == REMOVE_COMMAND:
@@ -276,6 +292,7 @@ def start_discord_gateway(config_path=None, on_allowed_event=None):
         cdc.set_status('off', str(exc))
         raise RuntimeError(f'Discord gateway not started: {exc}') from None
 
+    bot_turns = cletus_bot_turns.BotTurns(cletus_bot_turns.load_table(os.path.expanduser(BOTS_TABLE_PATH)), time.monotonic)
     handler = on_allowed_event or cletus_reply.make_handler(config['owner_user_id'],
                                                              history_chars=config['history_chars'],
                                                              voice_file=config['voice_file'],
@@ -283,9 +300,10 @@ def start_discord_gateway(config_path=None, on_allowed_event=None):
                                                              channel_pools=config['channel_pools'],
                                                              use_pools=True,
                                                              library=cletus_library.CONFIG,
-                                                             book=config['book'])
+                                                             book=config['book'], bot_turns=bot_turns)
     gateway = CletusGateway(config['channel_id'], config['opt_in_role_id'], handler, config['extra_channel_ids'])
     gateway.owner_user_id = config['owner_user_id']
+    gateway.bot_turns = bot_turns
     try:
         cletus_transcripts.set_transcript_dir(cdc.get_transcript_dir(config_path))
         gateway.recording = True
