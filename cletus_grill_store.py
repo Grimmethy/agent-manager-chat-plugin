@@ -5,6 +5,7 @@ in-memory state, so a fresh call after a restart reads the same record. Each wri
 (temp file, fsync, os.replace), so a crash leaves the previous record. A damaged file raises GrillStoreError and is left
 byte-for-byte unchanged; no function overwrites it. Nothing is deleted: stopped and finished grills keep their file.
 '''
+import datetime
 import json
 import os
 import tempfile
@@ -120,6 +121,20 @@ def _question_ids(rec):
     return {q['id'] for rnd in rec['rounds'] for q in rnd}
 
 
+def _archive(state_dir, key):
+    '''Move the finished record for key aside in the same folder under a UTC time stamp. Never deletes it.'''
+    path = _path(state_dir, key)
+    folder = os.path.dirname(path)
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
+    target = os.path.join(folder, f'{key}.{stamp}.json')
+    n = 1
+    while os.path.exists(target):
+        n += 1
+        target = os.path.join(folder, f'{key}.{stamp}-{n}.json')
+    os.replace(path, target)
+    return target
+
+
 def start_grill(state_dir, key, idea, started_by):
     '''Start a grill in key. Refused, naming the open grill, while another grill in key is not finished.'''
     key = _key(key)
@@ -131,6 +146,8 @@ def start_grill(state_dir, key, idea, started_by):
     if existing is not None and existing['state'] not in TERMINAL_STATES:
         raise GrillStoreError(
             f'a grill is already open in {key}: idea {existing["idea"]!r}, started by {existing["started_by"]}')
+    if existing is not None:
+        _archive(state_dir, key)
     rec = {'version': VERSION, 'key': key, 'idea': idea, 'started_by': started_by, 'state': 'open',
            'rounds': [], 'answers': [], 'open_items': [], 'stop_reason': None}
     _write(_path(state_dir, key), rec)
@@ -159,6 +176,7 @@ def add_round(state_dir, key, questions):
         new_round.append({'id': qid, 'text': text, 'recommended_answer': recommended})
     rec['rounds'].append(new_round)
     rec['state'] = 'waiting_for_yes'
+    rec.pop('summary_message_id', None)
     _write(_path(state_dir, key), rec)
     return rec
 
@@ -203,6 +221,33 @@ def stop_grill(state_dir, key, reason):
         raise GrillStoreError(f'the grill in {key} is already {rec["state"]}')
     rec['state'] = 'stopped'
     rec['stop_reason'] = reason
+    _write(_path(state_dir, key), rec)
+    return rec
+
+
+def add_note(state_dir, key, author_id, text, message_id):
+    '''Keep a remark from a member (or the owner) in the grill, marked with its author. The state does not change.'''
+    key = _key(key)
+    rec = _require(state_dir, key)
+    if rec['state'] in TERMINAL_STATES:
+        raise GrillStoreError(f'the grill in {key} is {rec["state"]}; it takes no remarks')
+    if not _is_str(text) or not text.strip():
+        raise GrillStoreError('a remark needs text')
+    rec.setdefault('notes', []).append({'author_id': str(author_id), 'text': text, 'message_id': str(message_id)})
+    _write(_path(state_dir, key), rec)
+    return rec
+
+
+def set_summary(state_dir, key, summary_message_id):
+    '''Record that the summary was posted as summary_message_id, and wait for the owner's yes to it. Call only after the post.'''
+    key = _key(key)
+    rec = _require(state_dir, key)
+    if rec['state'] in TERMINAL_STATES:
+        raise GrillStoreError(f'the grill in {key} is {rec["state"]}; it cannot take a summary')
+    if not rec['rounds']:
+        raise GrillStoreError('a summary needs at least one round')
+    rec['state'] = 'waiting_for_yes'
+    rec['summary_message_id'] = str(summary_message_id)
     _write(_path(state_dir, key), rec)
     return rec
 
