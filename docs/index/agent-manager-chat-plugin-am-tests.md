@@ -21,7 +21,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `tests/test_cletus_handler_profile.py` -- Tests the cletus-handler profile structure and persona text content.
 - `tests/test_cletus_listed_members.py` -- Tests the listed members rule for determining if a bot should answer a message.
 - `tests/test_cletus_member_branch.py` -- The file contains Python unit tests for the member branch of cletus_reply.make_handler.
-- `tests/test_cletus_orders_handler_ask.py` -- Tests that needs_pass returns true when the owner asks the handler to reply and false for questions or statements.
+- `tests/test_cletus_orders_handler_ask.py` -- Tests for cletus_orders.needs_pass when the owner asks the handler to reply.
 - `tests/test_cletus_ping_one_member.py` -- A Python test file with fake Discord objects and mock patches for testing a ping command.
 - `tests/test_cletus_profile_resolver.py` -- Tests for profile resolution, save validation, and folder access control in routes/cletus.py.
 - `tests/test_cletus_reply_auto_freeze.py` -- It contains Python unit tests for auto-freeze behavior in the cletus reply module.
