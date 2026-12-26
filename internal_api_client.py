@@ -52,7 +52,8 @@ def _request(method: str, url: str, **kwargs) -> requests.Response:
         r.raise_for_status()
         return r
     except requests.RequestException as e:
-        raise InternalApiError(f"{method.upper()} {url} failed: {e}") from e
+        path = url[len(CORE_DASHBOARD_URL):] if url.startswith(CORE_DASHBOARD_URL) else url
+        raise InternalApiError(f"{method.upper()} {path} failed: {e}") from e
 
 
 def _json_body(r):
