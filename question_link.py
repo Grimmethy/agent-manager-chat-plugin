@@ -10,6 +10,7 @@ An answer becomes a turn of its chat at once, or when the turn now running ends.
 a restart knows it was already put in the chat: a question id is delivered once. Nothing here polls: delivery is tried when the answer
 arrives, when a turn of that chat ends, when the chat is opened on a screen, and when the service starts.
 """
+import calendar
 import json
 import os
 import sys
@@ -20,6 +21,7 @@ import uuid
 from pathlib import Path
 
 import chat_sessions
+import item_chats
 import question_ask
 
 QUESTIONS_DIRNAME = ".agent-manager-chat-questions"
@@ -290,6 +292,43 @@ def resume(storage_dir: Path):
             deliver(storage_dir, path.stem)
         except (OSError, ValueError, KeyError) as e:
             print(f"[chat-question] could not read the questions of {path.stem}: {e}", file=sys.stderr, flush=True)
+
+
+def select_for_holder(rows: list, session: dict, holder: str) -> list:
+    """Pure. The rows (from question_ask.open_questions()) that `holder` holds for this session, as {id, sender, text, age}.
+
+    "developer" matches only an active developer session with no itemSlug; "developer:<slug>" only the active developer
+    session whose itemSlug is <slug>. age is seconds since the row's `since`, measured once for the whole call."""
+    if session.get("profession") != item_chats.PROFESSION or session.get("status") != "active":
+        return []
+    slug = session.get(item_chats.SLUG_FIELD) or ""
+    if holder == item_chats.PROFESSION:
+        if slug:
+            return []
+    elif holder.startswith(item_chats.PROFESSION + ":"):
+        wanted = holder[len(item_chats.PROFESSION) + 1:]
+        if not wanted or wanted != slug:
+            return []
+    else:
+        return []
+    now = calendar.timegm(time.gmtime())
+    out = []
+    for row in rows:
+        if row.get("holder") != holder:
+            continue
+        since = calendar.timegm(time.strptime(row["since"], "%Y-%m-%dT%H:%M:%SZ"))
+        out.append({"id": row.get("id"), "sender": row.get("sender", ""), "text": row.get("text", ""),
+                    "age": max(0, int(now - since))})
+    return out
+
+
+def to_answer(session: dict, holder: str):
+    """(toAnswer, toAnswerUnavailable). Reads the dashboard now and caches nothing; if it cannot be reached, ([], True)."""
+    try:
+        rows = question_ask.open_questions()
+    except question_ask.QuestionNotSent:
+        return [], True
+    return select_for_holder(rows, session, holder), False
 
 
 def refresh_holders(storage_dir: Path, chat_id: str) -> str:
