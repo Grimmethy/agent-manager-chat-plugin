@@ -56,7 +56,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `cletus_listed.py` -- Loads a JSON channel-to-member table and decides whether to answer an unaddressed message.
 - `cletus_member.py` -- A Python module that answers member messages with silent failure handling and task filing.
 - `cletus_model.py` -- The file defines a streaming gateway with sources and ID filters, price-basis rewrites, and a truncated function.
-- `cletus_orders.py` -- Implements order detection and pass-note handling for owner messages in a Discord bot context.
+- `cletus_orders.py` -- Defines regex patterns and functions to detect owner orders and pass requests to a handler.
 - `cletus_outcome_ledger.py` -- A Python module that appends JSON lines to an outcome ledger file for tracking request results.
 - `cletus_persona.py` -- It defines a load function that reads a conversational profile and appends Discord-specific instructions.
 - `cletus_pools.py` -- The file defines constants and functions to read markdown or text files from context pool folders.
@@ -66,7 +66,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `cletus_requests.py` -- It defines functions to manage a JSONL request queue with file locking and tiered priority ordering.
 - `cletus_role_button.py` -- It defines classes for an opt-in Discord role button that toggles membership and records engagement events.
 - `cletus_search.py` -- A Python module implementing a word-based search over a tab-separated page registry file.
-- `cletus_snapshot.py` -- A Python module defining constants, helpers, and partial functions for saving Discord messages to context files.
+- `cletus_snapshot.py` -- A Python module defining constants and async functions for capturing Discord messages and attachments into a snapshot file.
 - `cletus_status.py` -- It defines functions that query APIs and files to produce a plain text status report.
 - `cletus_transcripts.py` -- It defines functions to append events to JSONL transcript files and to request and confirm member removals.
 - `cletus_voice.py` -- A Python module managing Cletus's voice file, note splitting, and gap task filing.
@@ -222,6 +222,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 
 - `.gitattributes` -- The file contains a single line specifying that VERIFY.md files use union merge strategy.
 - `.gitignore` -- Excludes Python virtual environments, cache files, compiled bytecode, databases, and log or fingerprint data files.
+- `LICENSE` -- Grants permission to use, copy, modify, merge, publish, distribute, sublicense, and/or sell the software under MIT terms.
 - `README.md` -- It describes a Flask chat plugin with sessions, providers, accounts, terminal sessions, Cletus, and outreach posting.
 - `VERIFY.md` -- The file describes manual verification steps for a session agent, model swap, and multi-host terminal sessions.
 - `accounts.py` -- A Python module providing account registry functions with JSON persistence, validation, and secure file operations.
