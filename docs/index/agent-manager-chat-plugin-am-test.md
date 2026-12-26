@@ -6,14 +6,14 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 ## chat
 
 - `test/chat-css.test.mjs` -- A Node test file that verifies dark theme, layout, touch, and scrollbar CSS rules in chat.css.
-- `test/chat-effects.test.mjs` -- The file contains Node.js tests for chat UI animation effects, reduced motion handling, and CSS token validation.
+- `test/chat-effects.test.mjs` -- The file contains Node.js tests for chat UI animation effects including reduced motion handling and CSS class application.
 - `test/chat-paragraphs.test.mjs` -- Unit tests for chatSegmentsWithStamps that split assistant text into paragraphs with arrival-time stamps.
 - `test/chat-preempt-text.test.mjs` -- Unit tests for buildPreemptText that verify formatted output for killed, spared, busy, mixed, and unknown action rows.
 - `test/chat-scrollbar.test.mjs` -- It tests that chat.css styles scrollbars with 12px width, blue rounded track and thumb, fallback colors, contrast ratios, and hidden scrollbars.
 
 ## cletus
 
-- `test/cletus-conversation.test.js` -- It contains Node.js tests for conversation state transitions, stop word detection, privacy blocking, and history immutability.
+- `test/cletus-conversation.test.js` -- A JavaScript test file verifying the conversation state machine behavior using Node test runner.
 - `test/cletus-handler.test.js` -- The file contains JavaScript tests for a Cletus handler module, covering conversation lifecycle, privacy checks, and reply generation.
 - `test/cletus-status-line.test.js` -- JavaScript tests verifying the renderCletusStatus function handles waiting, blocked, idle, active, stopped, and null states correctly.
 - `test/cletus-summary.test.js` -- It contains six Node.js tests for a daily summary function that lists waiting and blocked threads.
@@ -22,6 +22,12 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 
 - `test/edits-band.test.mjs` -- It contains Node.js tests checking chat.js and chat.css for the Edits band implementation.
 - `test/edits-view.test.mjs` -- Tests for pure functions editsFromResponse, editsBand, editsPatchBody, and editsToggleOutcome in edits-view.js.
+
+## handler
+
+- `test/handler-block-draw.test.mjs` -- Tests handler page drawing, toggle state, error handling, and session resolution logic via source inspection.
+- `test/handler-page-css.test.mjs` -- Tests that CSS wraps long words in .wq-words and that a 60-character unbroken request word renders inside its block.
+- `test/handler-page.test.mjs` -- Tests the handler page HTML builder for escaping, empty lists, shape, and timestamp formatting.
 
 ## mini
 
@@ -35,26 +41,33 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 
 ## profession
 
-- `test/profession-palette.test.mjs` -- Tests for profession palette validation, distance calculations, colour contrast, preview rendering and DOM output.
+- `test/profession-palette.test.mjs` -- Tests the profession palette validation, colour distance, preview rendering, and text contrast logic.
 - `test/profession-view.test.mjs` -- Tests for profession-view.js helpers and source-text checks of chat.js and chat.css.
+
+## response
+
+- `test/response-queue-mount.test.mjs` -- Node.js tests for a response queue UI panel covering rendering, loading, and accessibility.
+- `test/response-queue-view-pathname.test.mjs` -- Node tests verifying loadQueue resolves /api/response-queue from plugin proxy paths and plain pages.
+- `test/response-queue-view.test.mjs` -- Tests queueUrl, itemsOf, loadQueue, renderPanel, waitsOn, and open-setting storage round-trip behavior.
 
 ## other
 
 - `test/account-strip-view.test.mjs` -- Node.js tests for the account strip view module covering bar levels, windows, and banner logic.
-- `test/archived-open.test.mjs` -- Tests verify chat.js source code for archive restore button rendering, click handling, and restoreChat method behavior.
+- `test/archived-open.test.mjs` -- Tests archived chat restore button implementation and restoreChat method behavior via source code inspection.
 - `test/attention-view.test.mjs` -- It contains Node.js tests for attentionStep and shouldChime functions.
 - `test/commands-view.test.mjs` -- Tests for the commands-view renderer, chat.js integration, and CSS styling.
 - `test/dockview-grid.test.mjs` -- The file tests a dockview grid adapter's behavior, wiring, and integration with multi-chat.js.
-- `test/lost-turn-stream.test.mjs` -- Tests a send method that handles chat streams ending with or without a final frame.
-- `test/multi-chat.test.mjs` -- The file contains Node.js tests for multi-chat layout, serialization, and pane management functions.
+- `test/lost-turn-stream.test.mjs` -- Tests that a stream ending without a final frame shows a failed turn and keeps the user message.
+- `test/multi-chat.test.mjs` -- It contains Node.js tests for multi-chat layout, serialization, and session management functions.
 - `test/premium-view.test.mjs` -- It contains Node test cases for four premium-view functions covering status parsing, band rendering, patch body generation, and toggle outcomes.
 - `test/question-view.test.mjs` -- The file contains Node.js tests for question view functions and chat.js behavior at 375 px.
 - `test/refresh-gate.test.mjs` -- Five tests verify createRefreshGate behavior and one test verifies chat.js wiring.
-- `test/response-queue-view.test.mjs` -- Node.js tests for response queue view functions using fixtures and mocked storage.
+- `test/restore-outcome.test.mjs` -- Tests the restoreOutcome function that determines success messages and status handling for chat restoration.
 - `test/reviewer-loader.test.js` -- Tests loadReviewedTask for loaded and not_loaded outcomes, shape, and absence of timer calls.
 - `test/sessions-view.test.mjs` -- The file contains Node.js tests for a sessions-view module's formatting and ordering functions.
 - `test/sidebar-flags.test.mjs` -- A Node test file verifying sidebar flag parsing, notice text generation, and DOM flag application behaviors.
 - `test/stop-view.test.mjs` -- Tests for createRunStore's stop behavior, view state, and mini-card rendering using mocked fetch and DOM.
+- `test/stream-idle.test.mjs` -- Tests that the idle guard aborts stalled streams, ignores steady streams, and cleans up timers on all exit paths.
 - `test/swap-view.test.mjs` -- Tests for providerLabel, swapOptions, offerText, and swapBody functions with various inputs and expected outputs.
 - `test/tools-view.test.mjs` -- Tests renderToolsHtml output, chat.js integration, and chat.css styling selectors.
 - `test/top-bar.test.mjs` -- It tests multi-chat.js and chat.js source text for top bar wiring, open-chat buttons, session switcher, and new chat behavior.
