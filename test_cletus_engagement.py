@@ -93,6 +93,34 @@ class EngagementTrackerTests(NoNetworkTestCase):
         tracker.record("idea", "Alice", "thread-1", content="test")
         self.assertEqual(len(tracker.events), 1)
 
+    def test_refused_event_leaves_events_and_queue_empty(self):
+        queue = []
+        tracker = ce.EngagementTracker(outreach_queue=queue)
+        with self.assertRaises(ValueError):
+            tracker.record("bogus", "Alice", "thread-1")
+        self.assertEqual(tracker.events, [])
+        self.assertEqual(queue, [])
+
+    def test_default_queues_are_not_shared(self):
+        first = ce.EngagementTracker()
+        second = ce.EngagementTracker()
+        first.record("idea", "Alice", "thread-1", content="test")
+        self.assertEqual(second.events, [])
+        self.assertEqual(second.outreach_queue, [])
+
+    def test_events_accumulate_in_order(self):
+        tracker = ce.EngagementTracker()
+        tracker.record("idea", "Alice", "thread-1", content="first")
+        tracker.record("reply", "Bob", "thread-1", content="second")
+        self.assertEqual(len(tracker.events), 2)
+        self.assertEqual([e["content"] for e in tracker.events], ["first", "second"])
+
+    def test_timestamp_is_nonempty_string(self):
+        tracker = ce.EngagementTracker()
+        event = tracker.record("thread_join", "Eve", "thread-5")
+        self.assertIsInstance(event["timestamp"], str)
+        self.assertTrue(event["timestamp"])
+
     def test_person_is_stringified(self):
         tracker = ce.EngagementTracker()
         event = tracker.record("idea", 123, "thread-1", content="test")
