@@ -38,6 +38,20 @@ class HandlerAskTests(unittest.TestCase):
         self.assertFalse(cletus_orders._asks_handler(None))
         self.assertFalse(cletus_orders._asks_handler(''))
 
+    def test_upper_case_owner_sentence_needs_pass(self):
+        self.assertTrue(cletus_orders.needs_pass('CLETUS ASK YOUR HANDLER TO REPLY FOR YOU', REFUSAL))
+        self.assertTrue(cletus_orders._asks_handler('Tell Your HANDLER to reply'))
+
+    def test_trailing_punctuation_and_spaces_still_need_pass(self):
+        self.assertTrue(cletus_orders.needs_pass('ask your handler.', REFUSAL))
+        self.assertTrue(cletus_orders.needs_pass('  ask your handler to reply!  ', REFUSAL))
+
+    def test_verb_inside_another_word_does_not_count_for_owner_ask(self):
+        self.assertFalse(cletus_orders.needs_pass('mask your handler', REFUSAL))
+        self.assertFalse(cletus_orders.needs_pass('task your handler', REFUSAL))
+        self.assertFalse(cletus_orders._asks_handler('task your handler'))
+        self.assertFalse(cletus_orders._asks_handler('mask your handler'))
+
 
 if __name__ == '__main__':
     unittest.main()
