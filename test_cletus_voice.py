@@ -89,6 +89,21 @@ class VoiceTests(unittest.TestCase):
         self.assertEqual(cv.split_note('Ok.\n**VOICE NOTE: be brief**'), ('Ok.', 'be brief'))
         self.assertEqual(cv.split_note('No note here.'), ('No note here.', None))
 
+    def test_a_voice_file_replaces_the_built_in_voice_in_the_prompt(self):
+        with open(self.path, 'w') as f:
+            f.write('Speak like a lighthouse keeper.')
+        prompts, _ = self.ask('Aye.')
+        self.assertNotIn(cv.DEFAULT_VOICE, prompts[0])
+
+    def test_an_empty_note_writes_nothing_and_leaves_the_file_alone(self):
+        with open(self.path, 'w') as f:
+            f.write('Be warm.')
+        self.ask('Sure.\nVOICE NOTE:')
+        self.assertEqual(self.read(), 'Be warm.')
+
+    def test_text_after_a_note_in_the_middle_of_a_reply_is_kept(self):
+        self.assertEqual(cv.split_note('Before.\nVOICE NOTE: be brief\nAfter.'), ('Before.\nAfter.', 'be brief'))
+
 
 class GapTests(unittest.TestCase):
     def test_the_gap_is_filed_once_a_day_and_again_after_a_failure(self):
@@ -178,6 +193,22 @@ class VoiceFileTests(unittest.TestCase):
         self.assertTrue(data.startswith(original))
         self.assertEqual(data, original + b'\n- 2026-12-14: Keep it short.')
         self.assertNotIn(cv.DEFAULT_VOICE.encode('utf-8'), data)
+
+
+    def test_a_correction_after_several_dated_lines_keeps_them_all_in_order(self):
+        earlier = 'Be warm.\n- 2026-12-01: Keep it short.\n- 2026-12-05: Say so when unsure.'
+        with open(self.path, 'w', encoding='utf-8') as f:
+            f.write(earlier)
+        cv.add_note(self.path, 'Use fewer lists.', today=DAY)
+        with open(self.path, encoding='utf-8') as f:
+            self.assertEqual(f.read(), earlier + '\n- 2026-12-14: Use fewer lists.')
+
+    def test_the_note_is_dated_from_the_clock_not_a_fixed_day(self):
+        with mock.patch.object(cv, 'datetime') as dt:
+            dt.date.today.return_value = DAY
+            cv.add_note(self.path, 'Be kind.')
+        with open(self.path, encoding='utf-8') as f:
+            self.assertTrue(f.read().endswith('\n- 2026-12-14: Be kind.'))
 
 
 class GapFilingTests(unittest.TestCase):
