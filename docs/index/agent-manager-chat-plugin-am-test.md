@@ -46,7 +46,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 
 ## response
 
-- `test/response-queue-mount.test.mjs` -- Node.js tests for a response queue UI panel covering rendering, loading, and accessibility.
+- `test/response-queue-mount.test.mjs` -- The file contains Node.js tests for a response queue panel, covering rendering, loading, mounting, and accessibility behaviors.
 - `test/response-queue-view-pathname.test.mjs` -- Node tests verifying loadQueue resolves /api/response-queue from plugin proxy paths and plain pages.
 - `test/response-queue-view.test.mjs` -- Tests queueUrl, itemsOf, loadQueue, renderPanel, waitsOn, and open-setting storage round-trip behavior.
 
