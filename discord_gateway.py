@@ -15,6 +15,7 @@ import cletus_library
 import cletus_community_profile as ccp
 import cletus_discord_config as cdc
 import cletus_greeting
+import cletus_listed
 import cletus_reply
 import cletus_requests
 import cletus_transcripts
@@ -150,7 +151,7 @@ class CletusGateway:
             elif is_owner:
                 await self._confirm_removal(message, words)
             return
-        if is_owner or cletus_reply.is_addressed_to_cletus(message, bot_user_id):
+        if is_owner or cletus_reply.is_addressed_to_cletus(message, bot_user_id) or cletus_listed.answers_unaddressed(message, bot_user_id, getattr(self, 'listed', None) or {}):
             if self.handle_event('message', channel.id, parent, message):
                 self.record(channel.id, {'direction': 'in', 'content': content, 'user': str(author.id), 'kind': 'message'})
 
@@ -276,6 +277,7 @@ def start_discord_gateway(config_path=None, on_allowed_event=None):
         cdc.set_status('off', str(exc))
         raise RuntimeError(f'Discord gateway not started: {exc}') from None
 
+    listed = config.get('unaddressed_members') or {}  # channel id -> member ids answered without a mention; empty keeps today's behaviour
     handler = on_allowed_event or cletus_reply.make_handler(config['owner_user_id'],
                                                              history_chars=config['history_chars'],
                                                              voice_file=config['voice_file'],
@@ -283,9 +285,11 @@ def start_discord_gateway(config_path=None, on_allowed_event=None):
                                                              channel_pools=config['channel_pools'],
                                                              use_pools=True,
                                                              library=cletus_library.CONFIG,
-                                                             book=config['book'])
+                                                             book=config['book'],
+                                                             listed=listed)
     gateway = CletusGateway(config['channel_id'], config['opt_in_role_id'], handler, config['extra_channel_ids'])
     gateway.owner_user_id = config['owner_user_id']
+    gateway.listed = listed  # the listed-member table, read by on_discord_message
     try:
         cletus_transcripts.set_transcript_dir(cdc.get_transcript_dir(config_path))
         gateway.recording = True

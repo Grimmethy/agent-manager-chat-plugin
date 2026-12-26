@@ -73,6 +73,7 @@ def load(path=None):
             data = tomllib.load(f)
             section, pools = data.get('discord', {}), data.get('pools', {})
             book = data.get('characters', {})
+            listed_raw = data.get('unaddressed_members', {})
     except (OSError, tomllib.TOMLDecodeError, UnicodeDecodeError):
         raise ConfigError(f'config file is not valid TOML: {p}') from None
     if not isinstance(section, dict):
@@ -94,6 +95,10 @@ def load(path=None):
         raise ConfigError(f'history_chars in {p} must be a whole number of characters')
     if not isinstance(pools, dict) or not all(isinstance(v, str) for v in pools.values()):
         raise ConfigError(f'[pools] in {p} must map a channel id to a pool folder name')
+    if not isinstance(listed_raw, dict) or not all(str(k).strip().isdigit() and isinstance(v, list) and all(str(m).strip().isdigit() for m in v)
+                                                  for k, v in listed_raw.items()):
+        raise ConfigError(f'[unaddressed_members] in {p} must map a numeric channel id to a list of numeric member ids')
+    unaddressed = {str(k).strip(): [str(m).strip() for m in v] for k, v in listed_raw.items()}
     if book and not (isinstance(book, dict) and isinstance(book.get('url'), str) and book['url'].startswith(('http://', 'https://'))
                      and all(isinstance(book.get(k, []), list) and all(isinstance(v, str) for v in book.get(k, []))
                              for k in ('projects', 'slugs'))):
@@ -117,4 +122,5 @@ def load(path=None):
             'history_chars': int(history) if history else None,
             'extra_channel_ids': [str(c).strip() for c in extra],
             'pools_dir': os.path.expanduser(str(section.get('pools_dir') or '')), 'channel_pools': dict(pools),
-            'book': dict(book) or None, 'greeting_text': greeting, 'ack_window_seconds': ack_window}
+            'book': dict(book) or None, 'greeting_text': greeting, 'ack_window_seconds': ack_window,
+            'unaddressed_members': unaddressed}

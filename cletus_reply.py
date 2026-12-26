@@ -20,6 +20,7 @@ import cletus_freeze_gate
 import cletus_handoff_claim
 import cletus_history
 import cletus_library
+import cletus_listed
 import cletus_member
 import cletus_orders
 import cletus_persona
@@ -498,7 +499,7 @@ def _is_listed_bot(message, bot_turns, bot_user_id, client):
     return bot_turns.listed(channel.id, getattr(channel, 'parent_id', None), message.author.id)
 
 
-async def answer_member_message(message, owner_id, bot_user_id, generate, voice_file='', pools=None, book=None, client=None, persona='', history_chars=None, bot_turns=None):
+async def answer_member_message(message, owner_id, bot_user_id, generate, voice_file='', pools=None, book=None, client=None, persona='', history_chars=None, bot_turns=None, listed=None):
     '''Deal with a message from anyone but the owner. Returns False for the owner's message (the owner path handles it) and True
     for every other one: bots and unaddressed messages get nothing, an addressed member message gets one filtered answer.
     A member's words never reach the orders list or the voice file; the request goes on the handler's list as a member's.'''
@@ -513,7 +514,7 @@ async def answer_member_message(message, owner_id, bot_user_id, generate, voice_
     if not text:
         return True
     bot_id = bot_user_id or getattr(getattr(client, 'user', None), 'id', None)
-    if not is_addressed_to_cletus(message, bot_id, text):
+    if not (is_addressed_to_cletus(message, bot_id, text) or cletus_listed.answers_unaddressed(message, bot_id, listed or {})):
         return True
     if listed_bot:
         # The bot turn rule: one answer per turn, one fixed closing line at the limit, then silence.
@@ -657,7 +658,7 @@ async def _reply_with_ack(message, window, handle, *args):
 
 def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status.report, history_chars=None, voice_file='', pools_dir='', channel_pools=None,
                  use_pools=False, book=None, bot_user_id=None,
-                 library='', ack_window=None, bot_turns=None):
+                 library='', ack_window=None, bot_turns=None, listed=None):
     '''Return the gateway's on_allowed_event. Its .reply coroutine answers one message.'''
     async def reply(message):
         if not await cletus_freeze_gate.admit(message, owner_id, _answer):
@@ -676,7 +677,7 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
         room = history_chars or ollama_client.pinned_num_ctx()
         if await answer_member_message(message, owner_id, bot_user_id, cletus_library.wrap(generate, True, room, library), voice_file,
                                        (getattr(channel, 'parent_id', None) or channel.id, pools_dir, channel_pools) if use_pools else None,
-                                       book, getattr(on_event, 'client', None), persona, history_chars, bot_turns):
+                                       book, getattr(on_event, 'client', None), persona, history_chars, bot_turns, listed=listed):
             return
         if not cletus_orders.is_owner(message, owner_id):
             return
