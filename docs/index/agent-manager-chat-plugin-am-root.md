@@ -45,8 +45,9 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `cletus_freeze_test_support.py` -- It defines test helpers to bypass a freeze gate for tests driving cletus_reply's reply function.
 - `cletus_gateway.py` -- The file defines a gateway module with signature verification, payload validation, a queue, a limiter, and a streaming function.
 - `cletus_greeting.py` -- It defines a Greeter class that sends a templated welcome message to new Discord members through a guarded send path.
+- `cletus_grill_flow.py` -- A Python module defining a Discord grill flow with constants, helpers, and async functions for managing idea refinement rounds.
 - `cletus_grill_round.py` -- The file defines a grill round generator with prompt building, reply parsing, and constants for numbered questions and recommended answers.
-- `cletus_grill_store.py` -- A Python module defining a JSON-based grill record store with atomic writes and state validation.
+- `cletus_grill_store.py` -- The file defines a Python module for managing grill records with state transitions and file persistence.
 - `cletus_guard_test_support.py` -- It provides test helpers that replace the production denylist and fingerprint index with temporary files during tests.
 - `cletus_handler.py` -- It defines a function handling member requests with frozen checks, privacy gates, and escalation paths.
 - `cletus_handler_page.py` -- Defines a handler page function returning persona text, open requests, and errors for a cletus-handler chat.
@@ -99,7 +100,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 ## question
 
 - `question_ask.py` -- Defines a QUESTION-UP marker, parses it from replies, and posts questions to a dashboard API.
-- `question_link.py` -- A Python module managing chat questions with states, file saving, and threading for delivery coordination.
+- `question_link.py` -- The file defines functions for recording, filing, and tracking chat questions with states like sending, waiting, and answered.
 
 ## session
 
@@ -148,6 +149,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `test_cletus_engagement.py` -- Tests for EngagementTracker's record method covering event types, validation, stringification, and queue behavior.
 - `test_cletus_gateway.py` -- It contains Python unittest tests for a Cletus gateway module covering signatures, payloads, queueing, and routing.
 - `test_cletus_greeting.py` -- The file contains Python unit tests for a greeting feature using fake Discord objects and mocks.
+- `test_cletus_grill_reply.py` -- It contains Python unit tests for a grill flow and store using fakes for send, generate, and file_request.
 - `test_cletus_grill_round.py` -- It contains Python unit tests for a grill round module with a fake generator and temporary HOME.
 - `test_cletus_grill_store.py` -- Tests for cletus_grill_store verifying grill record creation, state transitions, and error handling in a temporary state folder.
 - `test_cletus_handler_handoff.py` -- Tests handler handoff logic for filing owner orders and redrafting non-requests.
@@ -198,7 +200,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `test_professions.py` -- Tests the profession colour list ensures distinct colours and no reserved colours are used by professions.
 - `test_question_ask.py` -- Tests for parsing questions, checking applicability, and sending questions via an internal API client.
 - `test_question_ask_gate.py` -- Tests that sending a question raises QuestionNotSent when the chat is disconnected from its manager.
-- `test_question_link.py` -- A Python test file importing modules and defining test classes with setUp methods and test methods.
+- `test_question_link.py` -- It contains Python unittest code with docstring describing question_link tests and imports.
 - `test_relay_service.py` -- The file defines test classes and methods for a relay service using stub browser and model.
 - `test_relay_service_safe_append.py` -- A Python test file verifying relay service transcript appending uses safe_append_event correctly.
 - `test_restore_plan.py` -- A Python test file verifying restore_plan.build_plan behavior with mocked storage and session files.

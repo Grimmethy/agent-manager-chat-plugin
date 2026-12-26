@@ -46,7 +46,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 
 ## response
 
-- `test/response-queue-mount.test.mjs` -- Node.js tests for a response queue UI panel covering rendering, loading, and accessibility.
+- `test/response-queue-mount.test.mjs` -- The file contains Node.js tests for a response queue panel, covering rendering, loading, mounting, and accessibility behaviors.
 - `test/response-queue-view-pathname.test.mjs` -- Node tests verifying loadQueue resolves /api/response-queue from plugin proxy paths and plain pages.
 - `test/response-queue-view.test.mjs` -- Tests queueUrl, itemsOf, loadQueue, renderPanel, waitsOn, and open-setting storage round-trip behavior.
 
@@ -60,7 +60,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `test/lost-turn-stream.test.mjs` -- Tests that a stream ending without a final frame shows a failed turn and keeps the user message.
 - `test/multi-chat.test.mjs` -- It contains Node.js tests for multi-chat layout, serialization, and session management functions.
 - `test/premium-view.test.mjs` -- It contains Node test cases for four premium-view functions covering status parsing, band rendering, patch body generation, and toggle outcomes.
-- `test/question-view.test.mjs` -- The file contains Node.js tests for question view functions and chat.js behavior at 375 px.
+- `test/question-view.test.mjs` -- The file contains Node.js tests for question-view.js functions and source code inspection of chat.js.
 - `test/refresh-gate.test.mjs` -- Five tests verify createRefreshGate behavior and one test verifies chat.js wiring.
 - `test/restore-outcome.test.mjs` -- Tests the restoreOutcome function that determines success messages and status handling for chat restoration.
 - `test/reviewer-loader.test.js` -- Tests loadReviewedTask for loaded and not_loaded outcomes, shape, and absence of timer calls.
