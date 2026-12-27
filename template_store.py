@@ -160,14 +160,33 @@ def extract_proposals(response: str):
     return text, proposals
 
 
+_TRANSCRIPT_KEY = "transcript"
+_TEMPLATES_KEY = "templates"
+MISSING_SOURCE_MESSAGE = "proposal source missing from session"
+
+
+def _proposal_source(session, entry_index, tpl_index):
+    """Returns the proposal dict stored at the transcript sub-path of `session`, or None
+    when the session, entry, templates list or index is missing or not the expected type.
+    Never raises."""
+    if not isinstance(session, dict):
+        return None
+    try:
+        entry = session[_TRANSCRIPT_KEY][entry_index]
+        prop = entry[_TEMPLATES_KEY][tpl_index]
+    except (IndexError, KeyError, TypeError):
+        return None
+    return prop if isinstance(prop, dict) else None
+
+
 def save_proposal(session: dict, entry_index: int, tpl_index: int, key=None, text=None) -> dict:
     """Saves proposal `tpl_index` on transcript entry `entry_index` (optionally with the
     user's edited name/text), records the outcome on the proposal, and returns it. The
     caller persists the session. A saved proposal is never saved twice."""
-    try:
-        prop = session["transcript"][entry_index]["templates"][tpl_index]
-    except (IndexError, KeyError, TypeError):
-        raise LookupError("no such template proposal")
+    prop = _proposal_source(session, entry_index, tpl_index)
+    if prop is None:
+        return {"kind": None, "key": None, "text": "", "status": "failed",
+                "message": MISSING_SOURCE_MESSAGE}
     if prop["status"] == "saved":
         return prop
     if key is not None:

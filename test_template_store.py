@@ -139,9 +139,13 @@ class TemplateStoreTests(unittest.TestCase):
         self.assertIn("YAML-special", ts.save_template({"kind": "scene", "key": "a: b", "text": "x" * 40})["message"])
         self.assertIn("unknown template kind", ts.save_template({"kind": "nope", "key": "a", "text": "x" * 40})["message"])
 
-    def test_bad_index_raises(self):
-        with self.assertRaises(LookupError):
-            ts.save_proposal(self._session(), 0, 0)
+    def test_missing_proposal_returns_failed_result(self):
+        for session in (self._session(), {"transcript": []}, "not a dict"):
+            with mock.patch.object(ts.requests, "post") as post:
+                p = ts.save_proposal(session, 0, 0)
+            post.assert_not_called()
+            self.assertEqual(p["status"], "failed")
+            self.assertIn("missing", p["message"])
 
 
 if __name__ == "__main__":
