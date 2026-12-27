@@ -26,6 +26,10 @@ MIN_LINE_CHARS = 40  # shorter lines ("Yes.", "Thanks!") are common to any reply
 LINE_RATIO = 0.9  # a line of the same words with a few changed
 _CLOSER_WINDOW = 5  # the last this many replies are checked for a repeated closing question
 REPEAT_BLOCK_LINES = 4  # a run of this many long lines that each nearly match an earlier post counts as a repost
+MIN_SENTENCE_WORDS = 10  # a drafted sentence is checked against other speakers' sentences only from this many words
+SPEECH_RATIO = 0.85  # a drafted sentence that nearly matches another speaker's sentence about their own system
+_SENTENCE_BREAK = re.compile(r'(?<=[.!?])\s+|\n+')
+_ASKS_QUOTE = re.compile(r'\b(?:quote|verbatim|word for word|exact words)\b', re.I)
 
 _MENTION = re.compile(r'<@[!&]?\d+>')
 _CONTROL = re.compile(r'^\W*(?:PASS|VOICE NOTE):', re.I)
@@ -151,6 +155,64 @@ def _says_something(reply):
     return any(line.strip() and not _CONTROL.match(line.strip()) for line in reply.split('\n'))
 
 
+def asks_quote(said):
+    '''True when `said` asks Cletus to quote something.'''
+    return _ASKS_QUOTE.search(said or '') is not None
+
+
+def _sentences(text):
+    '''The sentences of `text`, leaving out quoted lines (starting with ">").'''
+    kept = '\n'.join(line for line in (text or '').split('\n') if not line.lstrip().startswith('>'))
+    return [s.strip() for s in _SENTENCE_BREAK.split(kept) if s.strip()]
+
+
+def _norm(s):
+    return ' '.join(s.lower().split())
+
+
+def restated_speech(text, history, said):
+    '''[(sentence, ratio, label)] for each sentence of `text` of MIN_SENTENCE_WORDS words or more that nearly matches (SPEECH_RATIO)
+    a sentence in `history` said by someone other than the owner or Cletus. A `said` that asks for a repeat or a quote turns this off.'''
+    if asks_again(said) or asks_quote(said):
+        return []
+    others = []
+    parts = cletus_history._SPEAKER.split(history or '')
+    for label, words in zip(parts[1::2], parts[2::2]):
+        if label == 'owner' or label.startswith('you (Cletus)'):
+            continue
+        others.extend((label, _norm(s)) for s in _sentences(words) if len(_norm(s).split()) >= MIN_SENTENCE_WORDS)
+    found = []
+    for sentence in _sentences(text):
+        key = _norm(sentence)
+        if len(key.split()) < MIN_SENTENCE_WORDS:
+            continue
+        best = None
+        for label, other in others:
+            ratio = difflib.SequenceMatcher(None, key, other, autojunk=False).ratio()
+            if ratio >= SPEECH_RATIO and (best is None or ratio > best[0]):
+                best = (ratio, label)
+        if best:
+            found.append((sentence, best[0], best[1]))
+    return found
+
+
+def _speech_note(found):
+    labels = []
+    for _sentence, _ratio, label in found:
+        if label not in labels:
+            labels.append(label)
+    who = ' and '.join(labels)
+    return (f'Those sentences are said by {who} about their own system, not facts about ours. '
+            'Do not state them as facts about ours: say what our pages say, or say you do not know.')
+
+
+def _drop_sentences(text, sentences):
+    out = text
+    for sentence in sentences:
+        out = out.replace(sentence, '')
+    return '\n'.join(line.strip() for line in out.split('\n') if line.strip())
+
+
 def _redraft(prompt, why):
     head, mark, tail = prompt.rpartition('\n\nCletus:')
     return f'{head}\n\n({why}){mark}{tail}' if mark else f'{prompt}\n\n({why})'
@@ -160,6 +222,7 @@ def guard(generate, said, history=''):
     '''`generate` for one message whose words are `said`, after the earlier messages `history`.'''
     def guarded(prompt, **kwargs):
         ask = prompt
+        warned = False
         for _attempt in range(2):
             answer = generate(ask, **kwargs)
             reply = (answer.get('response') or '').strip()
@@ -168,12 +231,25 @@ def guard(generate, said, history=''):
             if again:
                 log.warning('Cletus drafted an earlier reply again')
                 why, notice = POSTED_AGAIN, REPEAT_NOTICE
-            elif cut == reply:
-                return answer
+            elif cut == reply or _says_something(cut):
+                if cut != reply:
+                    log.warning('Cletus repeated the message back (%s)', 'cut')
+                restated = restated_speech(cut, history, said)
+                if not restated:
+                    return answer if cut == reply else dict(answer, response=cut)
+                if not warned:
+                    warned = True
+                    log.warning('Cletus drafted a sentence of another speaker about their own system (ratio %.2f)', restated[0][1])
+                if _attempt == 0:
+                    ask = _redraft(prompt, _speech_note(restated))
+                    continue
+                kept_text = _drop_sentences(cut, [sentence for sentence, _ratio, _label in restated])
+                if _says_something(kept_text):
+                    return dict(answer, response=kept_text)
+                notice = NOTICE
+                break
             else:
-                log.warning('Cletus repeated the message back (%s)', 'cut' if _says_something(cut) else 'nothing else said')
-                if _says_something(cut):
-                    return dict(answer, response=cut)
+                log.warning('Cletus repeated the message back (%s)', 'nothing else said')
                 why, notice = AGAIN, NOTICE
             ask = _redraft(prompt, why)
         kept = '\n'.join(line for line in cut.split('\n') if _CONTROL.match(line.strip()))
