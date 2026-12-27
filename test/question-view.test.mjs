@@ -53,6 +53,19 @@ test('a row says what is waited for and on whom, and a delivered question is gon
   assert.equal(rows[2].detail, 'Answer it on the Waiting questions page.');
 });
 
+test('the row words for a sending question, an unknown holder, an answer with no error, and a wait with no time', () => {
+  const [sending] = questionRows([{ localId: '1', state: 'sending', text: 'q' }]);
+  assert.equal(sending.title, 'Sending your question');
+  const [unknown] = questionRows([{ localId: '2', state: 'waiting', holder: 'auditor', since: '', text: 'q' }]);
+  assert.equal(unknown.title, 'Waiting on the auditor');
+  assert.equal(unknown.detail, '');
+  const [ok] = questionRows([{ localId: '3', state: 'answered', text: 'q' }]);
+  assert.equal(ok.title, 'Answer received, waiting for this chat');
+  assert.equal(ok.bad, false);
+  const [noSince] = questionRows([{ localId: '4', state: 'waiting', holder: 'ceo', since: '', text: 'q' }]);
+  assert.equal(noSince.title, 'Waiting on the CEO');
+});
+
 test('an answer that did not get into the chat says why', () => {
   const [row] = questionRows([{ localId: '1', state: 'answered', text: 'q', error: 'disk full' }]);
   assert.equal(row.title, 'Answer received, not yet in the chat');
