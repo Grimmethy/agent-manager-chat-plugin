@@ -19,7 +19,7 @@ class WindowTokensTest(unittest.TestCase):
             self.assertNotIn(name, os.environ)
         import handoff
         self.assertEqual(handoff.window_tokens("claude"), 200000)
-        self.assertEqual(handoff.window_tokens("local"), 16384)
+        self.assertEqual(handoff.window_tokens("local"), 49152)
 
     def test_valid_env_override(self):
         import handoff
@@ -41,7 +41,7 @@ class WindowTokensTest(unittest.TestCase):
                 os.environ["AGENT_MANAGER_CHAT_CLAUDE_WINDOW_TOKENS"] = bad
                 os.environ["AGENT_MANAGER_CHAT_LOCAL_WINDOW_TOKENS"] = bad
                 self.assertEqual(handoff.window_tokens("claude"), 200000)
-                self.assertEqual(handoff.window_tokens("local"), 16384)
+                self.assertEqual(handoff.window_tokens("local"), 49152)
         finally:
             os.environ.clear()
             os.environ.update(old)
@@ -85,7 +85,7 @@ class NeedsSummaryTest(unittest.TestCase):
 
     def test_local_threshold(self):
         import handoff
-        half = 0.5 * 16384
+        half = 0.5 * 49152
         self.assertFalse(handoff.needs_summary(self._make(int(half) * 4 - 4), "local"))
         self.assertFalse(handoff.needs_summary(self._make(int(half) * 4), "local"))
         self.assertTrue(handoff.needs_summary(self._make(int(half) * 4 + 4), "local"))
