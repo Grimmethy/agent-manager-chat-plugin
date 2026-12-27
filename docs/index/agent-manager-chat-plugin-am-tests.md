@@ -34,6 +34,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `tests/test_outgoing_filter.py` -- It defines unit tests for an outgoing filter that blocks private code, secrets, and emails, rewrites replies, and logs blocks by hash.
 - `tests/test_outgoing_guard_routing.py` -- It defines a test class verifying that Discord sends in cletus_reply route through outgoing_filter.guard_and_send_async.
 - `tests/test_outgoing_private_topics.py` -- Tests for the outgoing filter choke point handling private topics, absolute paths, and send failures.
+- `tests/test_question_to_answer.py` -- The file contains unit tests for answer selection, question-to-answer conversion, and a questions API route.
 - `tests/test_security_profile.py` -- It contains a Python unittest class verifying a TOML file has nine specific keys, values, no absolute paths, and no model names.
 - `tests/test_wikilink_resolver.py` -- The file contains Python unit tests for a wikilink resolver using a fake command and temporary files.
 
