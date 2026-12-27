@@ -6,6 +6,7 @@ import asyncio
 import shutil
 import tempfile
 import unittest
+from datetime import datetime
 from unittest import mock
 
 import test_000_sandbox_home  # noqa: F401 -- first: a temporary HOME
@@ -111,6 +112,21 @@ class SafeAppendRelayTests(unittest.TestCase):
                                side_effect=ValueError("bad event")):
             with self.assertRaises(ValueError):
                 asyncio.run(relay.relay_message("hi"))
+
+    def test_relay_message_writes_exact_outbound_and_inbound_events(self):
+        relay = self._relay()
+        asyncio.run(relay.relay_message("hello there"))
+        events = cletus_transcripts.read_transcript(relay.transcript_thread_id)
+        self.assertEqual(len(events), 2)
+        out_event, in_event = events
+        self.assertEqual((out_event["direction"], out_event["user"], out_event["content"]),
+                         ("out", "cletus", "hello there"))
+        self.assertEqual((in_event["direction"], in_event["user"], in_event["content"]),
+                         ("in", "araya", "Araya reply"))
+        self.assertIs(in_event.get("untrusted"), True)
+        for event in events:
+            self.assertIn("timestamp", event)
+            datetime.fromisoformat(event["timestamp"])
 
     def test_happy_path_writes_four_events_with_same_fields(self):
         self._auto_approve()
