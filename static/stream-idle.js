@@ -21,8 +21,12 @@ export function createIdleGuard(controller, {
 } = {}) {
   let timer = null;
   let fired = false;
+  // Set by stop(). Once stopped the guard is finished: touch() must not re-arm a timer,
+  // or a late chunk after the request ended could abort a completed request.
+  let stopped = false;
 
   function stop() {
+    stopped = true;
     if (timer !== null) {
       clearTimer(timer);
       timer = null;
@@ -31,9 +35,11 @@ export function createIdleGuard(controller, {
 
   return {
     // Re-arm: cancel any pending timer and start a fresh window. Call before the request
-    // and after every chunk that arrives.
+    // and after every chunk that arrives. A no-op after stop().
     touch() {
+      if (stopped) return;
       stop();
+      stopped = false;
       timer = setTimer(() => {
         timer = null;
         fired = true;
