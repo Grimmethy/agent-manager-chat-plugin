@@ -8,7 +8,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `static/chat-effects.css` -- It defines CSS variables, animations, and classes for chat pane state effects like shaking, pulsing, and disconnecting.
 - `static/chat-effects.js` -- It exports pure functions that compute CSS effect classes and markers from a state object and reduced motion setting.
 - `static/chat.css` -- It defines CSS variables, scrollbars, and styles for a chat panel with switcher menus and terminal rows.
-- `static/chat.js` -- It imports modules and defines event listeners and utility functions for a chat interface.
+- `static/chat.js` -- A standalone chat script with imports and event listeners for offline, online, and reduced motion handling.
 
 ## handler
 
@@ -35,7 +35,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 
 ## response
 
-- `static/response-queue-mount.js` -- JavaScript module mounting a response queue panel above chat boxes with event-driven refresh logic.
+- `static/response-queue-mount.js` -- It exports a mountPanel function and auto-starts it when the document is ready.
 - `static/response-queue-view.css` -- CSS rules for response queue panel layout, spacing, and sizing.
 - `static/response-queue-view.js` -- Pure helpers for the response queue panel: URL selection, body parsing, rendering, and open-state storage.
 
@@ -52,7 +52,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `static/multi-chat.js` -- It defines pure state-management functions and browser-only rendering for a multi-pane chat layout.
 - `static/pane-state.js` -- Pure functions computing a chat pane's colour, state word, classes, marker, and note from a session and list.
 - `static/premium-view.js` -- It defines functions for premium toggle view logic, color constants, and HTTP response handling.
-- `static/question-view.js` -- Defines holder names, question row formatting, answer row formatting, reply role labeling, and an event stream question watcher.
+- `static/question-view.js` -- JavaScript helpers for rendering question rows, answer rows, and managing a single server-sent events watcher.
 - `static/refresh-gate.js` -- A rate gate for an async refresh function with injectable timing for testability.
 - `static/sessions-view.js` -- It exports DOM-free helpers for session switcher display logic including title truncation, status words, duration formatting, and terminal row formatting.
 - `static/sidebar-flags.js` -- It defines constants and functions to parse chat sidebar flags from an API response and apply them to a page root element.
