@@ -10,6 +10,7 @@ import logging
 import os
 import re
 
+import cletus_calendar
 import cletus_characters
 import cletus_community_profile as ccp
 import cletus_discord_config as cdc
@@ -286,8 +287,9 @@ def _with_sentence(prompt, sentence):
 class _LocalModel:
     '''The model_client the Community profile expects. Local only: its second-chance cloud model is refused.'''
 
-    def __init__(self, generate, status, history='', voice_file='', order='', message=None, pools=None, book=None, persona=''):
+    def __init__(self, generate, status, history='', voice_file='', order='', message=None, pools=None, book=None, persona='', clock=''):
         self._persona = persona
+        self._clock = clock  # the host's date, weekday, time zone and business days: one block of the owner prompt
         self._book = book  # the character book settings, or None without one
         self.book_note = ''
         self._pools = pools  # (channel id, pools folder, {channel id: pool}), or None with no pools
@@ -356,7 +358,7 @@ class _LocalModel:
         earlier = f'\n\n{cletus_history.HEADING}\n\n{shown}\n\n{cletus_history.ENDING}' if self._history else ''
         self.attached = f'{report}\n{self._history}{book}'
         notice = await cletus_snapshot.attachment_notice(self._message)  # the files on the message: named, and text given as data
-        text = (f"{system}\n\nStatus report, read just now (use it only when the owner asks about the work):\n"
+        text = (f"{system}\n\n{self._clock}\n\nStatus report, read just now (use it only when the owner asks about the work):\n"
                 f"{report}{earlier}{notice}\n\nThe owner now says: {prompt['user']}\n\nCletus:")
         facts = await asyncio.to_thread(cletus_handoff_claim.facts_note, prompt['user'])
         if facts:
@@ -499,7 +501,7 @@ def _is_listed_bot(message, bot_turns, bot_user_id, client):
     return bot_turns.listed(channel.id, getattr(channel, 'parent_id', None), message.author.id)
 
 
-async def answer_member_message(message, owner_id, bot_user_id, generate, voice_file='', pools=None, book=None, client=None, persona='', history_chars=None, bot_turns=None):
+async def answer_member_message(message, owner_id, bot_user_id, generate, voice_file='', pools=None, book=None, client=None, persona='', history_chars=None, bot_turns=None, clock=''):
     '''Deal with a message from anyone but the owner. Returns False for the owner's message (the owner path handles it) and True
     for every other one: bots and unaddressed messages get nothing, an addressed member message gets one filtered answer.
     A member's words never reach the orders list or the voice file; the request goes on the handler's list as a member's.'''
@@ -556,7 +558,7 @@ async def answer_member_message(message, owner_id, bot_user_id, generate, voice_
         if pools:
             known = cletus_pools.load(pools[0], pools[1], pools[2], member=True)[0]
         written = cletus_characters.load(member_text, history, book)[0] if book else ''
-        prompt = f'{voice}\n\n{persona}\n\n{ccp.RULES}\n\n{known}\n\n{written}{member_earlier(member_text)}{notice}\n\n{MEMBER_INSTRUCTION}\n\nMember: {member_text}\n\nCletus:'
+        prompt = f'{voice}\n\n{persona}\n\n{ccp.RULES}\n\n{clock}\n\n{known}\n\n{written}{member_earlier(member_text)}{notice}\n\n{MEMBER_INSTRUCTION}\n\nMember: {member_text}\n\nCletus:'
         reply, raw = _clean_answer(cletus_echo.guard(generate, member_text, history)(prompt, num_predict=REPLY_TOKENS))
         if not reply and raw:
             # Only the copied label was written: ask once more, with one added sentence.
@@ -675,11 +677,16 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
         if persona is None:
             cdc.set_status('error', 'the Conversational profile cannot be read, so Cletus is not answering')
             return
+        try:
+            clock = cletus_calendar.now_context()  # read once per reply; both prompt builders use it
+        except Exception:
+            log.error('Cletus could not read the host clock, so he gave no reply', exc_info=True)
+            return None
         channel = message.channel
         room = history_chars or ollama_client.pinned_num_ctx()
         if await answer_member_message(message, owner_id, bot_user_id, cletus_library.wrap(generate, True, room, library), voice_file,
                                        (getattr(channel, 'parent_id', None) or channel.id, pools_dir, channel_pools) if use_pools else None,
-                                       book, getattr(on_event, 'client', None), persona, history_chars, bot_turns):
+                                       book, getattr(on_event, 'client', None), persona, history_chars, bot_turns, clock=clock):
             return
         if not cletus_orders.is_owner(message, owner_id):
             return
@@ -706,7 +713,7 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
                                                                                           message,
                                                                                           # a thread reads its channel's pool
                                                                                           (getattr(channel, 'parent_id', None) or channel.id, pools_dir, channel_pools) if use_pools else None,
-                                                                                          book, persona))
+                                                                                          book, persona, clock))
         thread = {'id': str(channel.id), 'name': getattr(channel, 'name', ''),
                   'parent_id': getattr(channel, 'parent_id', None), 'channel_id': str(channel.id)}
         try:
