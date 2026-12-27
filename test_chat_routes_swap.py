@@ -14,6 +14,7 @@ it matters) handoff.needs_summary -- no network, no model, no real credentials
 
 Run: python -m unittest test_chat_routes_swap test_chat_routes -v
 """
+import os
 import sys
 import tempfile
 import unittest
@@ -27,9 +28,9 @@ import accounts  # noqa: E402
 import chat_sessions  # noqa: E402
 import handoff  # noqa: E402
 import internal_api_client  # noqa: E402
-import ollama_client  # noqa: E402
 
 SID = "chat-swap-test"
+FAKE_MODEL = "fake-model"  # provider-neutral; MODEL() reads LOCAL_MODEL from the env, which the test sets
 
 FAKE_TOKEN_FILE = "/secrets-outside-repo/fake-token-file"  # opaque fake path, never opened
 
@@ -127,11 +128,12 @@ class SwapReservationTest(SwapRouteTestBase):
     def test_leaving_local_while_reserved_releases_the_reservation(self):
         self._add_account()
         self._store("local", reserved=True)
-        with mock.patch.object(internal_api_client, "reserve") as reserve:
+        with mock.patch.dict(os.environ, {"LOCAL_MODEL": FAKE_MODEL}), \
+                mock.patch.object(internal_api_client, "reserve") as reserve:
             resp = self._post({"provider": "claude", "account": "acct-1"})
         self.assertEqual(resp.status_code, 200)
         # released exactly as api_chat_reserve does: internal reserve OFF...
-        self.assertEqual(reserve.call_args[0], (SID, ollama_client.MODEL(), False))
+        self.assertEqual(reserve.call_args[0], (SID, FAKE_MODEL, False))
         # ...and the dashboard's display flag cleared
         self.assertFalse(self._stored()["reserved"])
         self.assertEqual(self._stored()["provider"], "claude")
