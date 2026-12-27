@@ -44,6 +44,7 @@ test('isStopWord ignores ordinary replies that merely start with a stop word', (
   assert.strictEqual(isStopWord('Ended up being a great day'), false);
   assert.strictEqual(isStopWord('Endless meetings, honestly'), false);
   assert.strictEqual(isStopWord('stopping by later'), false);
+  assert.strictEqual(isStopWord('stop please'), false);
 });
 
 test('isStopWord accepts bare stop words with case, whitespace and trailing punctuation', () => {
