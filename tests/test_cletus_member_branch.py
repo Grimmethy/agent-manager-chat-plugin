@@ -56,34 +56,38 @@ def _handler(generate, voice_file, **kwargs):
 
 class AddressedTests(unittest.TestCase):
     def test_at_mention_of_the_bot(self):
-        self.assertTrue(cletus_reply.is_addressed_to_cletus(_message('hi', mentions=[types.SimpleNamespace(id=bot_id)]), bot_id))
+        self.assertIs(cletus_reply.is_addressed_to_cletus(_message('hi', mentions=[types.SimpleNamespace(id=bot_id)]), bot_id), True)
 
     def test_mention_of_someone_else_is_not_enough(self):
-        self.assertFalse(cletus_reply.is_addressed_to_cletus(_message('hi', mentions=[types.SimpleNamespace(id=5)]), bot_id))
+        self.assertIs(cletus_reply.is_addressed_to_cletus(_message('hi', mentions=[types.SimpleNamespace(id=5)]), bot_id), False)
 
     def test_reply_to_a_bot_message(self):
-        self.assertTrue(cletus_reply.is_addressed_to_cletus(_message('thanks', reference=_reply_to(bot_id)), bot_id))
+        self.assertIs(cletus_reply.is_addressed_to_cletus(_message('thanks', reference=_reply_to(bot_id)), bot_id), True)
 
     def test_reply_to_cached_message_of_the_bot(self):
         ref = types.SimpleNamespace(resolved=None, cached_message=types.SimpleNamespace(author=types.SimpleNamespace(id=bot_id)))
-        self.assertTrue(cletus_reply.is_addressed_to_cletus(_message('thanks', reference=ref), bot_id))
+        self.assertIs(cletus_reply.is_addressed_to_cletus(_message('thanks', reference=ref), bot_id), True)
 
     def test_reply_to_another_member_is_not_addressed(self):
-        self.assertFalse(cletus_reply.is_addressed_to_cletus(_message('thanks', reference=_reply_to(5)), bot_id))
+        self.assertIs(cletus_reply.is_addressed_to_cletus(_message('thanks', reference=_reply_to(5)), bot_id), False)
 
     def test_deleted_referenced_message_is_not_addressed(self):
         ref = types.SimpleNamespace(resolved=types.SimpleNamespace(), cached_message=None)
-        self.assertFalse(cletus_reply.is_addressed_to_cletus(_message('thanks', reference=ref), bot_id))
+        self.assertIs(cletus_reply.is_addressed_to_cletus(_message('thanks', reference=ref), bot_id), False)
 
     def test_name_in_any_case_as_a_whole_word(self):
         for text in ('Cletus, hello', 'hey CLETUS', 'what do you think, cletus?'):
-            self.assertTrue(cletus_reply.is_addressed_to_cletus(_message(text), bot_id), text)
+            self.assertIs(cletus_reply.is_addressed_to_cletus(_message(text), bot_id), True, text)
 
     def test_name_inside_another_word_does_not_count(self):
-        self.assertFalse(cletus_reply.is_addressed_to_cletus(_message('Cletusville is nice'), bot_id))
+        self.assertIs(cletus_reply.is_addressed_to_cletus(_message('Cletusville is nice'), bot_id), False)
+
+    def test_the_text_argument_is_what_gets_checked(self):
+        self.assertIs(cletus_reply.is_addressed_to_cletus(_message('hi'), bot_id, 'Cletus, hi'), True)
+        self.assertIs(cletus_reply.is_addressed_to_cletus(_message('Cletus, hi'), bot_id, 'hi'), False)
 
     def test_nothing_addressed_without_a_bot_id(self):
-        self.assertFalse(cletus_reply.is_addressed_to_cletus(_message('hi', mentions=[types.SimpleNamespace(id='')], reference=_reply_to('')), None))
+        self.assertIs(cletus_reply.is_addressed_to_cletus(_message('hi', mentions=[types.SimpleNamespace(id='')], reference=_reply_to('')), None), False)
 
 
 class MemberBranchTests(unittest.TestCase):
@@ -136,6 +140,16 @@ class MemberBranchTests(unittest.TestCase):
         found = cletus_requests.all_requests()
         self.assertEqual([(r['id'], r['asker'], r['asker_id'], r['channel_id']) for r in found], [('2001', 'member', str(member_id), '500')])
 
+    def test_unaddressed_member_message_files_no_request(self):
+        import cletus_requests
+        self.run_reply(_message('lunch anyone?', mid=2002))
+        self.assertEqual(cletus_requests.all_requests(), [])
+
+    def test_member_reply_leaves_the_voice_file_unchanged(self):
+        self.run_reply(_message('Cletus, what is up?'))
+        with open(self.voice_file, encoding='utf-8') as f:
+            self.assertEqual(f.read(), 'A test voice.\n')
+
     def test_member_words_never_reach_the_orders_list_or_the_voice_file(self):
         with mock.patch.object(cletus_reply.cletus_voice, 'add_note') as add_note, \
                 mock.patch.object(cletus_reply.cletus_orders, 'parse', create=True) as parse:
@@ -157,6 +171,7 @@ class MemberBranchTests(unittest.TestCase):
         message = _message('and then?', reference=_reply_to(bot_id))
         self.run_reply(message)
         self.assertEqual(message.channel.sent, ['Howdy.'])
+        self.assertEqual(len(self.calls), 1)
 
     def test_blocked_answer_is_silence_with_a_status_error(self):
         message = _message('Cletus, hi')
