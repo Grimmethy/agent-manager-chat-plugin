@@ -90,19 +90,19 @@ def preempt() -> list:
 RESERVE_TIMEOUT_S = 300  # the default: a CLAIM genuinely blocks on the core side behind a busy worker lane
 
 
-def reserve(reservation_id: str, model: str = None, on: bool = True, timeout: float = RESERVE_TIMEOUT_S) -> dict:
-    if model is None:
-        model = os.environ.get("LOCAL_MODEL")
-    if model is None and on:
-        # The core dashboard's /api/internal/chat/reserve requires a model when CLAIMING a reservation (400 "model is required when
-        # reserving"); a release does not need one. Fail fast client-side with a self-explanatory error, as InternalApiError so the
-        # routes' existing handlers (502 for reserve, best-effort log for close/release) apply -- a ValueError would escape them.
+def reserve(reservation_id: str, on: bool = True, timeout: float = RESERVE_TIMEOUT_S) -> dict:
+    # The model is resolved here, at call time, from ollama_client.MODEL() (the LOCAL_MODEL env var),
+    # so route handlers no longer import the provider module. A claim (on=True) must carry a model: the
+    # core dashboard's /api/internal/chat/reserve answers 400 without one. A release sends it when set.
+    import ollama_client
+    model = ollama_client.MODEL()
+    if on and (not isinstance(model, str) or not model):
         raise InternalApiError(
-            "reserve(): a model is required to claim a reservation but none was provided -- "
-            "pass model= explicitly or set the LOCAL_MODEL environment variable."
+            "reserve(): cannot claim a reservation -- no local model name is configured; "
+            "set the LOCAL_MODEL environment variable."
         )
     body = {"reservationId": reservation_id, "on": on}
-    if model is not None:
+    if model:
         body["model"] = model
     # Genuinely blocking on the server side (single_flight_lock.acquire() can wait
     # for a worker lane's current call) -- so the DEFAULT stays long: the user's reserve toggle

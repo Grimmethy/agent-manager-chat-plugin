@@ -28,19 +28,19 @@ def _fake_response(payload):
 
 class ClientTimeoutTest(unittest.TestCase):
     def setUp(self):
-        patcher = mock.patch.dict("os.environ", {"AGENT_MANAGER_INTERNAL_TOKEN": "tok"})
+        patcher = mock.patch.dict("os.environ", {"AGENT_MANAGER_INTERNAL_TOKEN": "tok", "LOCAL_MODEL": "m"})
         patcher.start()
         self.addCleanup(patcher.stop)
 
     def test_the_default_timeout_is_the_long_one(self):
         with mock.patch("requests.request", return_value=_fake_response({"reserved": True})) as m:
-            iac.reserve("s1", "m", True)
+            iac.reserve("s1", True)
         self.assertEqual(m.call_args.kwargs["timeout"], 300)
         self.assertEqual(iac.RESERVE_TIMEOUT_S, 300)
 
     def test_an_explicit_timeout_is_passed_through(self):
         with mock.patch("requests.request", return_value=_fake_response({"reserved": True})) as m:
-            iac.reserve("s1", "m", True, timeout=20)
+            iac.reserve("s1", True, timeout=20)
         self.assertEqual(m.call_args.kwargs["timeout"], 20)
 
 

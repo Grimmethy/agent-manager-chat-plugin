@@ -49,8 +49,10 @@ class ReserveDivergenceTest(unittest.TestCase):
             resp = self._post(True)
         self.assertEqual(resp.status_code, 500)
         reserve.assert_called_once()
+        self.assertEqual(reserve.call_args.args, (SID,))
+        self.assertEqual(reserve.call_args.kwargs, {"on": True})
         line = "\n".join(logs.output)
-        for needle in ("AC4_DIVERGENCE", SID, "model=" + str(ollama_client.MODEL()), "OSError", "disk full", "Manual reconciliation required"):
+        for needle in ("AC4_DIVERGENCE", SID, "OSError", "disk full", "Manual reconciliation required"):
             self.assertIn(needle, line)
 
     def test_the_happy_path_logs_nothing_and_persists_the_flag(self):

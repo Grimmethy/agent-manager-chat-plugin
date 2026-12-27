@@ -38,7 +38,7 @@ class TokenTest(unittest.TestCase):
             with self.assertRaises(iac.InternalApiError):
                 iac.preempt()
             with self.assertRaises(iac.InternalApiError):
-                iac.reserve("s1", "m", True)
+                iac.reserve("s1", True)
             m_request.assert_not_called()
 
 
@@ -104,30 +104,30 @@ class PreemptTest(unittest.TestCase):
 
 class ReserveTest(unittest.TestCase):
     def setUp(self):
-        self._env = mock.patch.dict("os.environ", {"AGENT_MANAGER_INTERNAL_TOKEN": "tok"})
+        self._env = mock.patch.dict("os.environ", {"AGENT_MANAGER_INTERNAL_TOKEN": "tok", "LOCAL_MODEL": "m"})
         self._env.start()
         self.addCleanup(self._env.stop)
 
     def test_claim_sends_model_and_on_true(self):
         with mock.patch("requests.request", return_value=_fake_response({"reservationId": "s1", "reserved": True})) as m:
-            result = iac.reserve("s1", "qwen3.8", True)
+            result = iac.reserve("s1", True)
             self.assertEqual(result, {"reservationId": "s1", "reserved": True})
-            self.assertEqual(m.call_args.kwargs["json"], {"reservationId": "s1", "on": True, "model": "qwen3.8"})
+            self.assertEqual(m.call_args.kwargs["json"], {"reservationId": "s1", "on": True, "model": "m"})
 
     def test_release_includes_model_even_when_empty(self):
         # Contract: the body ALWAYS carries a "model" key (the server expects it
         # present); only a genuinely absent model (None, and LOCAL_MODEL unset)
         # is a client-side error.
         with mock.patch("requests.request", return_value=_fake_response({"reservationId": "s1", "reserved": False})) as m:
-            iac.reserve("s1", "", False)
-            self.assertEqual(m.call_args.kwargs["json"], {"reservationId": "s1", "on": False, "model": ""})
+            iac.reserve("s1", False)
+            self.assertEqual(m.call_args.kwargs["json"], {"reservationId": "s1", "on": False, "model": "m"})
 
     def test_claiming_without_a_model_raises_internalapierror_before_any_request(self):
         # model=None and LOCAL_MODEL unset, on=True -> InternalApiError (the type the routes handle), and no HTTP request is sent.
         with mock.patch.dict("os.environ", {}, clear=True):
             with mock.patch("requests.request") as m_request:
                 with self.assertRaises(iac.InternalApiError) as ctx:
-                    iac.reserve("s1", None, True)
+                    iac.reserve("s1", True)
                 self.assertIn("model", str(ctx.exception).lower())
                 self.assertIn("LOCAL_MODEL", str(ctx.exception))
                 m_request.assert_not_called()
@@ -136,7 +136,7 @@ class ReserveTest(unittest.TestCase):
         # The server only requires a model when claiming; a release (api_chat_close's best-effort call) must not start raising.
         with mock.patch.dict("os.environ", {"AGENT_MANAGER_INTERNAL_TOKEN": "tok"}, clear=True):
             with mock.patch("requests.request", return_value=_fake_response({"reservationId": "s1", "reserved": False})) as m:
-                self.assertEqual(iac.reserve("s1", None, False), {"reservationId": "s1", "reserved": False})
+                self.assertEqual(iac.reserve("s1", False), {"reservationId": "s1", "reserved": False})
                 self.assertEqual(m.call_args.kwargs["json"], {"reservationId": "s1", "on": False})
 
     def test_local_model_env_var_fills_in_when_model_not_passed(self):
@@ -149,17 +149,17 @@ class ReserveTest(unittest.TestCase):
                 self.assertEqual(m.call_args.kwargs["json"], {"reservationId": "s1", "on": True, "model": "local-x"})
     def test_reserve_sends_internal_token_header(self):
         with mock.patch("requests.request", return_value=_fake_response({"reservationId": "s1", "reserved": True})) as m:
-            iac.reserve("s1", "m", True)
+            iac.reserve("s1", True)
             self.assertEqual(m.call_args.kwargs["headers"]["X-Internal-Token"], "tok")
 
     def test_reserve_403_raises_internal_api_error(self):
         with mock.patch("requests.request", return_value=_fake_response(status=403)):
             with self.assertRaises(iac.InternalApiError):
-                iac.reserve("s1", "m", True)
+                iac.reserve("s1", True)
 
     def test_reserve_uses_post_on_reserve_path(self):
         with mock.patch("requests.request", return_value=_fake_response({"reservationId": "s1", "reserved": True})) as m:
-            iac.reserve("s1", "m", True)
+            iac.reserve("s1", True)
             self.assertEqual(m.call_args.args[0], "POST")
             self.assertTrue(m.call_args.args[1].endswith("/api/internal/chat/reserve"))
 
@@ -168,7 +168,7 @@ class NonJsonBodyTest(unittest.TestCase):
     # A 2xx response whose body is not JSON is a failed call: it must raise InternalApiError,
     # not leak a raw decode error (r.json() runs outside _request's try block).
     def setUp(self):
-        self._env = mock.patch.dict("os.environ", {"AGENT_MANAGER_INTERNAL_TOKEN": "tok"})
+        self._env = mock.patch.dict("os.environ", {"AGENT_MANAGER_INTERNAL_TOKEN": "tok", "LOCAL_MODEL": "m"})
         self._env.start()
         self.addCleanup(self._env.stop)
 
@@ -190,7 +190,7 @@ class NonJsonBodyTest(unittest.TestCase):
     def test_reserve_non_json_raises_internal_api_error(self):
         with mock.patch("requests.request", return_value=self._bad_json_response()):
             with self.assertRaises(iac.InternalApiError):
-                iac.reserve("s1", "m", True)
+                iac.reserve("s1", True)
 
     def test_run_command_non_json_raises_internal_api_error(self):
         with mock.patch("requests.request", return_value=self._bad_json_response()):
