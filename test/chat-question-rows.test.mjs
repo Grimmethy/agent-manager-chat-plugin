@@ -78,3 +78,21 @@ test('renderQuestions shows the unavailable message and no toAnswer rows when to
   assert.ok(body.includes('if (toAnswerUnavailable === true)'));
   assert.ok(body.includes('else lines.push(...toAnswerRowsHtml(toAnswer, Date.now(), this.sessionId))'));
 });
+
+// chat.js:99 -- data-question-id is the questionId when it is a string, otherwise the id when that is a string.
+test('a string questionId is the row data-question-id', () => {
+  const html = toAnswerRowsHtml([{ ...item, questionId: 'q-1' }], now, 's1').join('');
+  assert.ok(html.includes('data-question-id="q-1"'), html);
+});
+
+test('with no string questionId, the string id is the row data-question-id and undefined never leaks', () => {
+  const { questionId, ...rest } = item;
+  const html = toAnswerRowsHtml([{ ...rest, id: 'q-2' }], now, 's1').join('');
+  assert.ok(html.includes('data-question-id="q-2"'), html);
+  assert.ok(!html.includes('data-question-id="undefined"'), html);
+});
+
+test('a non-string questionId falls back to the string id', () => {
+  const html = toAnswerRowsHtml([{ ...item, questionId: 7, id: 'q-3' }], now, 's1').join('');
+  assert.ok(html.includes('data-question-id="q-3"'), html);
+});
