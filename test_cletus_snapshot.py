@@ -114,7 +114,7 @@ class HandoffTests(SnapshotBase):
         self.assertEqual(self.run_one(sent('!HandOff ore market', room)), cr.cletus_orders.QUEUED)
         self.assertEqual(self.calls, [])
         [row] = rq.open_requests()
-        self.assertEqual((row['asker'], row['title'], row['words'], row['pass_sentence']), ('owner', 'ore market', '!handoff ore market', ''))
+        self.assertEqual((row['asker'], row['title'], row['words'], row['pass_sentence']), ('owner', 'ore market', '!HandOff ore market', ''))
         text = self.context()
         for part in ('x' * 30000, 'the long idea in a file', 'and a market'):
             self.assertIn(part, text)
@@ -216,6 +216,57 @@ class HandoffTests(SnapshotBase):
                 self.assertLogs('cletus_snapshot', 'ERROR'), self.assertLogs('cletus_reply', 'ERROR'):
             self.assertEqual(self.run_one(sent('!handoff')), outgoing_filter.UNAVAILABLE_NOTICE)
         self.assertEqual(rq.all_requests(), [])
+
+
+class HandoffGateTests(SnapshotBase):
+    def test_t1_a_long_file_handoff_the_check_rejects_is_never_filed_and_not_echoed(self):
+        body = '!handoff ore market\n' + ' '.join(['secret'] * 500)
+        with mock.patch.object(cr, 'check_for_leak', return_value=True) as leak, \
+                mock.patch.object(cs, 'file_request') as filed:
+            out = self.run_one(sent('', files=[attached(body)]))
+        leak.assert_called_once_with(body.strip(), '1000')
+        filed.assert_not_called()
+        self.assertEqual(out, cs.TRIPPED)
+        self.assertNotIn('secret', out)
+        self.assertEqual(rq.all_requests(), [])
+
+    def test_t1b_a_check_that_raises_on_a_long_file_handoff_counts_as_a_block(self):
+        body = '!handoff ore market\n' + ' '.join(['secret'] * 500)
+        with mock.patch.object(cr, 'check_for_leak', side_effect=RuntimeError('boom')), \
+                mock.patch.object(cs, 'file_request') as filed, \
+                self.assertLogs('cletus_snapshot', 'ERROR'):
+            out = self.run_one(sent('', files=[attached(body)]))
+        filed.assert_not_called()
+        self.assertEqual(out, cs.TRIPPED)
+        self.assertNotIn('secret', out)
+        self.assertEqual(rq.all_requests(), [])
+
+    def test_t2_a_long_file_handoff_that_passes_is_filed_with_the_file_text_as_words(self):
+        body = '!handoff ore market\n' + ' '.join(['detail'] * 300)
+
+        async def fake_discussion(message, owner_id):
+            return ['H'], []
+        with mock.patch.object(cr, 'check_for_leak', return_value=False) as leak, \
+                mock.patch.object(cs, '_discussion', fake_discussion), \
+                mock.patch.object(cs, 'file_request') as filed:
+            self.run_one(sent('', files=[attached(body)]))
+        leak.assert_called_once_with(body.strip(), '1000')
+        filed.assert_called_once()
+        args, kwargs = filed.call_args
+        self.assertEqual(args[1], body.strip())
+        self.assertEqual(args[2], ['H'])
+        self.assertEqual(kwargs['title'], 'ore market')
+
+    def test_t3_a_long_message_txt_that_is_not_a_handoff_makes_no_gate_call(self):
+        tripped = mock.Mock(return_value=True)
+        send = mock.AsyncMock()
+        msg = sent('', files=[attached('just a long note\n' + 'words ' * 400)])
+        with mock.patch.object(cs, 'file_request') as filed:
+            result = asyncio.run(cs.handle(msg, OWNER, send, tripped))
+        self.assertFalse(result)
+        tripped.assert_not_called()
+        filed.assert_not_called()
+        send.assert_not_called()
 
 
 class NotSaidTests(unittest.TestCase):
