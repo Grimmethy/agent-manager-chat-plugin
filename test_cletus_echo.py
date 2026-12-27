@@ -115,6 +115,57 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(len(generate.calls), 1)
 
 
+REPLAY_SENTENCE = 'We keep three things in a file outside the chat: the goal, what got decided and why, and the exact next step.'
+REPLAY_SECOND = 'Tool output gets dropped once its answer is written down.'
+REPLAY_OTHER = 'on a long job we keep three things in a file outside the chat: the goal, what got decided and why, and the exact next step.'
+CLEAN = 'Our pages say the chat history is kept in the channel, and I do not know more than that.'
+
+
+def block(speaker, words):
+    return f'[2026-12-26 21:54 UTC] {speaker} (https://discord.com/channels/1/2/3):\n{words}\n'
+
+
+OTHER_BOT = block('member botty', REPLAY_OTHER)
+
+
+class SpeechTests(unittest.TestCase):
+    def ask(self, generate, history=OTHER_BOT, said='how do we handle context outside of your frame?'):
+        return echo.guard(generate, said, history)('X\n\nCletus:', num_predict=5)['response']
+
+    def test_a_sentence_of_another_bot_is_asked_again_and_not_posted(self):
+        generate = model(f'{REPLAY_SENTENCE} {REPLAY_SECOND}', CLEAN)
+        with self.assertLogs('cletus_echo', 'WARNING'):
+            result = self.ask(generate)
+        self.assertNotIn(REPLAY_SENTENCE, result)
+        self.assertEqual(result, CLEAN)
+        self.assertEqual(len(generate.calls), 2)
+        self.assertIn('not facts about ours', generate.calls[1])
+
+    def test_a_copy_that_comes_back_is_cut_and_logged_once(self):
+        generate = model(f'{REPLAY_SENTENCE} Baa, all quiet.', f'{REPLAY_SENTENCE} Baa, all quiet.')
+        with self.assertLogs('cletus_echo', 'WARNING') as logs:
+            result = self.ask(generate)
+        self.assertEqual(result, 'Baa, all quiet.')
+        self.assertEqual(len(logs.records), 1)
+        self.assertEqual(len(generate.calls), 2)
+
+    def test_nothing_left_after_the_second_copy_gives_the_fixed_notice(self):
+        generate = model(REPLAY_SENTENCE, REPLAY_SENTENCE)
+        with self.assertLogs('cletus_echo', 'WARNING') as logs:
+            self.assertEqual(self.ask(generate), echo.NOTICE)
+        self.assertEqual(len(logs.records), 1)
+        self.assertEqual(len(generate.calls), 2)
+
+    def test_the_rule_catches_the_replay_and_leaves_the_exclusions_alone(self):
+        self.assertTrue(echo.restated_speech(REPLAY_SENTENCE, OTHER_BOT, SAID))
+        self.assertEqual(echo.restated_speech(f'> {REPLAY_SENTENCE}', OTHER_BOT, SAID), [])
+        self.assertEqual(echo.restated_speech(REPLAY_SENTENCE, block('owner', REPLAY_OTHER), SAID), [])
+        self.assertEqual(echo.restated_speech(REPLAY_SENTENCE, block('you (Cletus)', REPLAY_OTHER), SAID), [])
+        self.assertEqual(echo.restated_speech('Short sentence here, yes.', block('member botty', 'Short sentence here, yes.'), SAID), [])
+        self.assertEqual(echo.restated_speech(REPLAY_SENTENCE, OTHER_BOT, 'please repeat that'), [])
+        self.assertEqual(echo.restated_speech(REPLAY_SENTENCE, OTHER_BOT, 'quote the exact words you wrote'), [])
+
+
 class Channel:
     id = 111
     name = 'clanker-ai-tech'
