@@ -20,6 +20,7 @@ import os
 import re
 
 import cletus_grill_round as grill_round
+import cletus_grill_failures as grill_failures
 import cletus_grill_store as store
 import cletus_orders
 
@@ -96,8 +97,18 @@ async def _next_round(message, state_dir, key, rec, send, generate):
         return True
     if result['status'] == 'nothing_left':
         return await _summary(message, state_dir, key, rec, send)
-    log.warning('grill round failed: %s', result.get('error'))
-    await send(message, ROUND_FAILED_TEXT)
+    error = result.get('error') or ''
+    log.warning('grill round failed: %s', error)
+    if error.startswith(grill_round.GENERATE_RAISED):
+        await send(message, ROUND_FAILED_TEXT)
+        return True
+    kind = grill_failures.KIND_ALL_REPEATS if error == grill_round.REPEAT_WHY else grill_failures.KIND_UNREADABLE_TWICE
+    round_id = '%s:%d' % (key, len(rec.get('rounds', [])) + 1)
+    try:
+        grill_failures.record_failure(state_dir, round_id, kind, [q['id'] for q in _latest_round(rec)])
+    except OSError:
+        log.exception('could not write the grill failure ledger; the round is still passed on')
+    await send(message, grill_failures.PASSING_ON_LINE)
     return True
 
 

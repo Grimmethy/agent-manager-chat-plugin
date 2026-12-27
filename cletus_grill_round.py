@@ -9,6 +9,8 @@ import re
 
 NOTHING_LEFT = 'NOTHING LEFT TO ASK'
 RETRY_NOTE = 'Your last reply could not be used: {why}. Reply again in exactly the form above.'
+REPEAT_WHY = 'every question with a recommended answer repeated a question already in the grill'
+GENERATE_RAISED = 'generate raised'
 
 _QUESTION_RE = re.compile(r'^\s*\d+[.)]\s+(.*\S)\s*$')
 _RECOMMENDED_RE = re.compile(r'^\s*Recommended:\s*(.*\S)\s*$', re.IGNORECASE)
@@ -188,7 +190,7 @@ def _why(reply, found):
         return 'it had no numbered question in the form "1. <question>"'
     if all(answer is None for _, answer in found):
         return 'no question had a "Recommended:" line below it'
-    return 'every question with a recommended answer repeated a question already in the grill'
+    return REPEAT_WHY
 
 
 def _failed(error):
@@ -211,7 +213,7 @@ def next_round(record, generate):
         try:
             reply = _call(generate, prompt)
         except Exception as exc:
-            return _failed('generate raised %s' % exc.__class__.__name__)
+            return _failed(GENERATE_RAISED + ' %s' % exc.__class__.__name__)
         found, sentinel = parse_reply(reply)
         usable = _usable(found, record)
         if usable:
