@@ -9,6 +9,7 @@ from flask import Blueprint, Response, jsonify, request, stream_with_context
 
 import chat_sessions
 import item_chats
+import question_ask
 import question_link
 
 questions_bp = Blueprint("questions-bp", __name__)
@@ -90,6 +91,70 @@ def api_chat_answer(session_id):
     result = question_link.receive(_storage(), session_id, fields["questionId"], fields["title"], fields["by"], fields["answer"])
     question_link.deliver(_storage(), session_id)
     return jsonify({"ok": True, "result": result}), 202
+
+
+def _held_session(session_id):
+    """(session, None) for an active developer chat, else (None, the refusal)."""
+    session = _active(session_id)
+    if session is None:
+        return None, _error("Session not found or no longer active", 404)
+    if session.get("profession") != item_chats.PROFESSION:
+        return None, _error("Only a developer chat holds questions.", 403)
+    return session, None
+
+
+def _held_check(session, question_id):
+    """None when this chat holds the question, else the refusal. Reads the dashboard's question list (question_link.to_answer); no role route is called."""
+    rows, unavailable = question_link.to_answer(session, _holder(session))
+    if unavailable:
+        return _error("The dashboard could not be reached.", 502)
+    if question_id not in {r.get("id") for r in rows}:
+        return _error("This chat does not hold that question.", 409)
+    return None
+
+
+def _held_refused(e):
+    """A dashboard refusal (403 or 409) comes back as 409 with its reason; any other failure as 502."""
+    return _error(e.reason, 409 if e.status in (403, 409) else 502)
+
+
+@questions_bp.route("/api/chat/<session_id>/held/<question_id>/answer", methods=["POST"])
+def api_chat_held_answer(session_id, question_id):
+    """Answers a question this developer chat holds. Body {text} only: profession, slug, chat id and holder come from the stored session."""
+    session, refusal = _held_session(session_id)
+    if refusal is not None:
+        return refusal
+    data = request.get_json(silent=True) or {}
+    text = data.get("text")
+    text = text.strip() if isinstance(text, str) else ""
+    if not text:
+        return _error("Type the answer first.", 400)
+    refusal = _held_check(session, question_id)
+    if refusal is not None:
+        return refusal
+    try:
+        reply = question_ask.answer_held(question_id, session, text)
+    except question_ask.QuestionNotSent as e:
+        return _held_refused(e)
+    question_link.notify(session_id)
+    return jsonify({"ok": True, "state": str(reply.get("state", ""))})
+
+
+@questions_bp.route("/api/chat/<session_id>/held/<question_id>/pass-up", methods=["POST"])
+def api_chat_held_pass_up(session_id, question_id):
+    """Passes up a question this developer chat holds. No body is read."""
+    session, refusal = _held_session(session_id)
+    if refusal is not None:
+        return refusal
+    refusal = _held_check(session, question_id)
+    if refusal is not None:
+        return refusal
+    try:
+        reply = question_ask.pass_up_held(question_id, session)
+    except question_ask.QuestionNotSent as e:
+        return _held_refused(e)
+    question_link.notify(session_id)
+    return jsonify({"ok": True, "state": str(reply.get("state", ""))})
 
 
 def events(since: int = 0, keepalive_s: float = KEEPALIVE_S):
