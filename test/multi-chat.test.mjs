@@ -4,8 +4,18 @@ import {
   applyPreset, closePane, serialize, deserialize, firstOpenPane, layoutForWidth,
   stripVisibleCount, clampStripIndex, stepStrip, stripLabel, stripButtons, indexFromScroll, shouldHandleArrowKey, placeChatInStrip, chatTabs,
   DEFAULT_TEMPLATES, saveTemplate, applyTemplate, serializeTemplates, deserializeTemplates,
-  dockviewPlan,
+  dockviewPlan, paneHeadTitle,
 } from '../static/multi-chat.js';
+
+test('paneHeadTitle: returns the trimmed title, or New chat when there is none', () => {
+  assert.equal(paneHeadTitle({ title: '  Fix login  ' }), 'Fix login');
+  assert.equal(paneHeadTitle({ title: '' }), 'New chat');
+  assert.equal(paneHeadTitle({ title: '   ' }), 'New chat');
+  assert.equal(paneHeadTitle({ title: null }), 'New chat');
+  assert.equal(paneHeadTitle({}), 'New chat');
+  assert.equal(paneHeadTitle(null), 'New chat');
+  assert.equal(paneHeadTitle(undefined), 'New chat');
+});
 
 test('dockviewPlan: an empty list with no pending slot falls back to the flexbox strip', () => {
   assert.equal(dockviewPlan([], null), 'fallback');

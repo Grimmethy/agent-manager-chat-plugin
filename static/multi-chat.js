@@ -194,6 +194,12 @@ export function shouldHandleArrowKey(tagName, isContentEditable = false) {
 
 // The chat buttons at the top of the bar: one per open pane, in pane order. `titles` maps a session id to its title; a chat whose title is not known (yet) is called 'Chat'.
 // Returns [{ id, title, active }]; `active` is true only for the pane that is `activeId`. Nothing is mutated.
+// The text a pane header shows for its chat: the trimmed title, or 'New chat' when there is none.
+export function paneHeadTitle(session) {
+  const t = session && typeof session.title === 'string' ? session.title.trim() : '';
+  return t || 'New chat';
+}
+
 export function chatTabs(state, titles, activeId) {
   const known = titles && typeof titles === 'object' ? titles : {};
   return openIds(state).map((id) => {
@@ -351,6 +357,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       '.multi-chat-pane-body { flex:1; min-height:0; overflow-y:auto; }' +
       '.multi-chat-minis { flex:0 0 auto; max-width:100%; box-sizing:border-box; padding:0 12px; overflow:hidden; }' +
       '.mini-error { margin:4px 0; font-size:12px; opacity:0.85; }' +
+      '.chat-pane-title { min-width:0; flex:1 1 auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; }' +
       '.multi-chat-placeholder { border:2px dashed var(--border,#ccc); border-radius:8px; align-items:center; justify-content:center; background:transparent; }';
     document.head.appendChild(style);
   }

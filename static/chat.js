@@ -535,6 +535,7 @@ class ChatPane {
     this.titleText = typeof text === 'string' ? text : '';
     this.titleFor = this.sessionId;
     this.titleEl.textContent = this.titleText || (this.session ? fullTitle(this.session.title) : '');
+    this.titleEl.title = this.titleEl.textContent; // full title on hover when the header truncates it
   }
 
   syncProviderToggle() {
@@ -1278,6 +1279,7 @@ class ChatPane {
     }
     // A loaded session has no `title` (only the sessions list does), so the host page hands the real title in through setTitle(); it counts only while this pane still shows that chat.
     this.titleEl.textContent = this.titleText && this.titleFor === this.sessionId ? this.titleText : (session ? fullTitle(session.title) : '');
+    this.titleEl.title = this.titleEl.textContent; // full title on hover when the header truncates it
     this.renderProjectRow();
     if (session && session.provider && this.providerChoice !== session.provider) {
       this.providerChoice = session.provider;
