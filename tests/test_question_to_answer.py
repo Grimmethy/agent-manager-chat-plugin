@@ -69,6 +69,14 @@ class SelectForHolderTests(unittest.TestCase):
     def test_empty_item_holder_gets_nothing(self):
         self.assertEqual(self.ids(session(slug="s1"), "developer:"), [])
 
+    def test_item_holder_is_matched_exactly_not_by_prefix(self):
+        rows = [row("q2", "developer:s1"), row("q5", "developer:s10")]
+        self.assertEqual(self.ids(session(slug="s1"), "developer:s1", rows), ["q2"])
+
+    def test_rows_held_by_another_holder_are_withheld(self):
+        rows = [row("q2", "developer:s1"), row("q4", "ceo"), row("q1", "developer")]
+        self.assertEqual(self.ids(session(), "developer", rows), ["q1"])
+
     def test_age_is_never_negative(self):
         out = question_link.select_for_holder([row("q1", "developer")], session(), "developer")
         self.assertGreaterEqual(out[0]["age"], 0)
@@ -125,6 +133,19 @@ class QuestionsRouteTests(unittest.TestCase):
             body = self.get()
         self.assertFalse(body["toAnswerUnavailable"])
         self.assertEqual([r["id"] for r in body["toAnswer"]], ["q1"])
+
+    def test_route_reports_unavailable_as_flag_and_empty_list(self):
+        with mock.patch.object(question_ask, "open_questions", side_effect=question_ask.QuestionNotSent("down")), \
+                mock.patch.object(question_link, "to_answer", return_value=([], True)):
+            body = self.get()
+        self.assertTrue(body["toAnswerUnavailable"])
+        self.assertEqual(body["toAnswer"], [])
+
+    def test_route_returns_selected_rows_in_order(self):
+        rows = [row("q5", "developer"), row("q1", "developer"), row("q6", "developer")]
+        with mock.patch.object(question_ask, "open_questions", return_value=rows):
+            body = self.get()
+        self.assertEqual([r["id"] for r in body["toAnswer"]], ["q5", "q1", "q6"])
 
 
 if __name__ == "__main__":
