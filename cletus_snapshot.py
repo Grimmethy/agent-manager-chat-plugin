@@ -318,22 +318,26 @@ async def handle(message, owner_id, send, tripped):
     if not _privacy_ready():
         await send(message, outgoing_filter.UNAVAILABLE_NOTICE)
         return True
-    content = (message.content or '').strip()
-    if content and tripped(content, str(message.id)):
+    text = await message_text(message)
+    try:
+        blocked = bool(text) and tripped(text, str(message.id))
+    except Exception:
+        log.exception('Cletus privacy check failed on a !handoff; it was not passed on')
+        blocked = True
+    if blocked:
         await send(message, TRIPPED)
         return True
-    await send(message, await _hand_off(message, owner_id, title))
+    await send(message, await _hand_off(message, owner_id, title, words=text))
     return True
 
 
-async def _hand_off(message, owner_id, title):
+async def _hand_off(message, owner_id, title, words):
     '''Save the discussion and file it. Returns the fixed sentence that says what happened.'''
     try:
         history, problems = await _discussion(message, owner_id)
         files = await attachments(message)
         if not all(complete for _name, _text, complete in files):
             problems.append('part of an attachment')
-        words = f'{COMMAND} {title}'.strip()
         await asyncio.to_thread(file_request, message, words, history, files, title=title, problems=problems, need_context=True)
         waiting = cletus_requests.handler_waiting()
     except OSError:
