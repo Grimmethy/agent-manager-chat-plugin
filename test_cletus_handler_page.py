@@ -14,6 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+import test_000_sandbox_home  # noqa: F401,E402  (must run before any Cletus import)
 import app  # noqa: E402
 import chat_sessions  # noqa: E402
 import cletus_handler_page  # noqa: E402

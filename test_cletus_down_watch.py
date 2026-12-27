@@ -1,5 +1,6 @@
 import unittest
 
+import test_000_sandbox_home  # noqa: F401  (must run before any Cletus import)
 from cletus_down_watch import DownWatch
 
 

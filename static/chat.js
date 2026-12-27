@@ -50,7 +50,7 @@ import { attentionStep, shouldChime } from "./attention-view.js";
 import { paneState, needKey, connectedFromStatus, statusFromError } from "./pane-state.js";
 import { applyEffects, readReducedMotion, watchReducedMotion } from "./chat-effects.js";
 // Questions this chat sent up the chain: what to say about each, and the stream that says when an answer arrived.
-import { questionRows, answerRow, replyRole, createQuestionWatcher } from "./question-view.js";
+import { questionRows, answerRow, replyRole, answerWords, createQuestionWatcher } from "./question-view.js";
 import { ManagerLink } from "./manager-link.js";
 // The idle bound on the reply stream: a silent connection is aborted so the send cannot hang forever.
 import { createIdleGuard, STREAM_STALL_MESSAGE } from "./stream-idle.js";
@@ -89,6 +89,22 @@ function writeChimeSetting(on) {
 }
 
 let toastHideTimer = null;
+
+// Rows for the questions this chat's Developer holds (toAnswer): each row shows the sender, text and age, a text field, the answer and pass-up buttons, and the Open link last. sessionId is the chat's session id.
+function toAnswerRowsHtml(toAnswer, now, sessionId) {
+  const items = Array.isArray(toAnswer) ? toAnswer : [];
+  const sid = escapeHtml(sessionId == null ? '' : String(sessionId));
+  return items.filter((it) => it && typeof it === 'object').map((it) => {
+    const w = heldRowWords(it, now);
+    const qid = escapeHtml(typeof it.questionId === 'string' ? it.questionId : (typeof it.id === 'string' ? it.id : ''));
+    return `<div class="chat-question-row chat-held-row" data-question-id="${qid}" data-session-id="${sid}"><strong>${escapeHtml(w.sender)}</strong>`
+      + `<div>${escapeHtml(w.text)}</div>${w.age ? `<div class="chat-question-detail">${escapeHtml(w.age)}</div>` : ''}`
+      + `<input type="text" class="chat-held-field" placeholder="${escapeHtml(w.placeholder)}">`
+      + `<button type="button" class="secondary chat-held-answer">${escapeHtml(w.answer)}</button>`
+      + `<button type="button" class="secondary chat-held-pass-up">${escapeHtml(w.passUp)}</button>`
+      + `<a class="chat-held-open" href="/api/questions/page" target="_top">${escapeHtml(w.open)}</a></div>`;
+  });
+}
 
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -440,7 +456,7 @@ class ChatPane {
     const was = this.answering;
     this.questions = body.questions;
     this.setAnswering(body.busy === true && !this.isSending);
-    this.renderQuestions(body.note);
+    this.renderQuestions(body.note, body.toAnswer, body.toAnswerUnavailable);
     if (this.questions.length || this.answering) questionWatcher.watch(this);
     else questionWatcher.unwatch(this);
     const shown = ((this.session && this.session.transcript) || []).length;
@@ -454,7 +470,7 @@ class ChatPane {
     this.sendBtn.textContent = on ? 'Replying...' : 'Send';
   }
 
-  renderQuestions(note) {
+  renderQuestions(note, toAnswer, toAnswerUnavailable) {
     const strip = this.questionStrip;
     if (!strip) return;
     const rows = questionRows(this.questions);
@@ -465,6 +481,8 @@ class ChatPane {
       lines.push('<div class="chat-question-row">Replying to an answer. <button type="button" class="secondary chat-question-stop">Stop</button></div>');
     }
     if (rows.length && note) lines.push(`<div class="chat-question-detail">Who holds it could not be read: ${escapeHtml(note)}</div>`);
+    if (toAnswerUnavailable === true) lines.push(`<div class="chat-question-detail">Who holds it could not be read: ${escapeHtml(note || 'the dashboard cannot be reached')}</div>`);
+    else lines.push(...toAnswerRowsHtml(toAnswer, Date.now(), this.sessionId));
     strip.hidden = !lines.length;
     strip.innerHTML = lines.join('');
   }

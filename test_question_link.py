@@ -522,5 +522,45 @@ class EventsTest(Base):
         response.close()
 
 
+class HolderSelectionTest(unittest.TestCase):
+    ROWS = [
+        {"id": "question-a", "sender": "dev", "text": "Which port?", "holder": "developer", "since": "2026-12-20T12:00:00Z"},
+        {"id": "question-b", "sender": "dev", "text": "Other?", "holder": "developer:item-1", "since": "2026-12-20T12:00:00Z"},
+        {"id": "question-c", "sender": "ceo", "text": "Ship?", "holder": "owner", "since": "2026-12-20T12:00:00Z"},
+    ]
+
+    def test_developer_without_slug_gets_only_developer_rows_with_exact_keys(self):
+        session = {"id": "s1", "profession": "developer", "status": "active"}
+        got = question_link.select_for_holder(self.ROWS, session, "developer")
+        self.assertEqual([r["id"] for r in got], ["question-a"])
+        self.assertEqual(set(got[0].keys()), {"id", "sender", "text", "age"})
+        self.assertIsInstance(got[0]["age"], int)
+        self.assertGreaterEqual(got[0]["age"], 0)
+
+    def test_developer_with_slug_gets_nothing_for_plain_developer(self):
+        session = {"id": "s1", "profession": "developer", "status": "active", "itemSlug": "item-1"}
+        self.assertEqual(question_link.select_for_holder(self.ROWS, session, "developer"), [])
+
+    def test_slug_holder_matches_only_its_slug(self):
+        session = {"id": "s1", "profession": "developer", "status": "active", "itemSlug": "item-1"}
+        got = question_link.select_for_holder(self.ROWS, session, "developer:item-1")
+        self.assertEqual([r["id"] for r in got], ["question-b"])
+        self.assertEqual(question_link.select_for_holder(self.ROWS, session, "developer:item-2"), [])
+
+    def test_inactive_developer_session_gets_nothing(self):
+        session = {"id": "s1", "profession": "developer", "status": "ended"}
+        self.assertEqual(question_link.select_for_holder(self.ROWS, session, "developer"), [])
+
+    def test_wrapper_returns_unavailable_then_rows_and_caches_nothing(self):
+        session = {"id": "s1", "profession": "developer", "status": "active"}
+        with mock.patch.object(question_ask, "open_questions",
+                               mock.Mock(side_effect=question_ask.QuestionNotSent("down"))):
+            self.assertEqual(question_link.to_answer(session, "developer"), ([], True))
+        with mock.patch.object(question_ask, "open_questions", mock.Mock(return_value=self.ROWS)):
+            got, unavailable = question_link.to_answer(session, "developer")
+        self.assertFalse(unavailable)
+        self.assertEqual([r["id"] for r in got], ["question-a"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -4,11 +4,58 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { holderName, questionRows, answerRow, replyRole, createQuestionWatcher } from '../static/question-view.js';
+import { holderName, questionRows, answerRow, answerWords, heldRowWords, refusalWords, replyRole, createQuestionWatcher } from '../static/question-view.js';
 
 const read = (name) => readFileSync(new URL('../static/' + name, import.meta.url), 'utf8');
 const chatJs = read('chat.js');
 const chatCss = read('chat.css');
+
+test('an answer item becomes plain words and a link to the questions page', () => {
+  const now = Date.parse('2026-12-20T14:30:00Z');
+  const words = answerWords({ who: 'ceo', text: 'Use <b>7420</b> & go', iso: '2026-12-20T14:02:00Z' }, now);
+  assert.deepEqual(words, { sender: 'the CEO', text: 'Use <b>7420</b> & go', age: '28 min ago', href: '/api/questions/page' });
+});
+
+test('text with HTML markup comes back unchanged, not escaped', () => {
+  const words = answerWords({ who: 'owner', text: '<img src=x onerror=alert(1)>', iso: '2026-12-20T14:00:00Z' }, Date.parse('2026-12-20T14:00:30Z'));
+  assert.equal(words.text, '<img src=x onerror=alert(1)>');
+  assert.equal(words.age, 'just now');
+});
+
+test('a missing field gives empty words and a malformed timestamp gives an empty age, without throwing', () => {
+  const now = Date.parse('2026-12-20T14:30:00Z');
+  assert.doesNotThrow(() => {
+    assert.deepEqual(answerWords({}, now), { sender: '', text: '', age: '', href: '/api/questions/page' });
+    assert.deepEqual(answerWords(null, now), { sender: '', text: '', age: '', href: '/api/questions/page' });
+    assert.equal(answerWords({ who: 'owner', text: 't', iso: 'not a time' }, now).age, '');
+    assert.equal(answerWords({ who: 'owner', text: 't', iso: '2026-12-20T14:00:00Z' }, 'bad').age, '');
+  });
+});
+
+test('a refusal with a reason shows that reason unchanged', () => {
+  assert.equal(refusalWords('refused', 'Question not sent: down'), 'Question not sent: down');
+});
+
+test('a refusal with no reason says the typed text is kept', () => {
+  assert.equal(refusalWords('refused', ''), 'Not sent. Your text is kept.');
+  assert.equal(refusalWords('refused', undefined), 'Not sent. Your text is kept.');
+  assert.equal(refusalWords('refused', null), 'Not sent. Your text is kept.');
+});
+
+test('a held row has its labels, placeholder, and sender, text and age, and never throws', () => {
+  const now = Date.parse('2026-12-20T14:30:00Z');
+  const words = heldRowWords({ who: 'ceo', text: 'Use 7420.', iso: '2026-12-20T14:02:00Z' }, now);
+  assert.equal(words.sender, 'the CEO');
+  assert.equal(words.text, 'Use 7420.');
+  assert.equal(words.age, '28 min ago');
+  assert.equal(words.open, 'Open');
+  assert.equal(words.answer, 'Answer as developer');
+  assert.equal(words.passUp, 'Pass up');
+  assert.equal(typeof words.placeholder, 'string');
+  assert.ok(words.placeholder.length > 0);
+  assert.doesNotThrow(() => heldRowWords({}, now));
+  assert.doesNotThrow(() => heldRowWords(null, now));
+});
 
 test('holders are named as people read them', () => {
   assert.equal(holderName('dev-manager'), 'your manager');
@@ -29,6 +76,19 @@ test('a row says what is waited for and on whom, and a delivered question is gon
   assert.equal(rows[1].text, 'Which folder?');
   assert.equal(rows[1].detail, 'connection refused');
   assert.equal(rows[2].detail, 'Answer it on the Waiting questions page.');
+});
+
+test('the row words for a sending question, an unknown holder, an answer with no error, and a wait with no time', () => {
+  const [sending] = questionRows([{ localId: '1', state: 'sending', text: 'q' }]);
+  assert.equal(sending.title, 'Sending your question');
+  const [unknown] = questionRows([{ localId: '2', state: 'waiting', holder: 'auditor', since: '', text: 'q' }]);
+  assert.equal(unknown.title, 'Waiting on the auditor');
+  assert.equal(unknown.detail, '');
+  const [ok] = questionRows([{ localId: '3', state: 'answered', text: 'q' }]);
+  assert.equal(ok.title, 'Answer received, waiting for this chat');
+  assert.equal(ok.bad, false);
+  const [noSince] = questionRows([{ localId: '4', state: 'waiting', holder: 'ceo', since: '', text: 'q' }]);
+  assert.equal(noSince.title, 'Waiting on the CEO');
 });
 
 test('an answer that did not get into the chat says why', () => {

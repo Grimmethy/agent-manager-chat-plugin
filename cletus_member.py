@@ -37,7 +37,7 @@ def answer_member(message_text, generate, privacy_ok, file_task):
     '''
     try:
         if not privacy_ok(message_text):
-            log.error('Member reply blocked by privacy check: %s', message_text)
+            log.error('Member reply blocked by privacy check')
             return None
     except Exception:
         log.exception('Member reply privacy check failed')

@@ -2,6 +2,7 @@ import os
 import tempfile
 import unittest
 
+import test_000_sandbox_home  # noqa: F401  (must run before any Cletus import)
 import cletus_discord_config as cdc
 
 

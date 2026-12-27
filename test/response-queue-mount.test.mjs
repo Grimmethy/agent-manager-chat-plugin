@@ -108,3 +108,32 @@ test('mount: queued rows reach the page, and a toggle is remembered', async () =
   doc.node.listeners.toggle({ target: { tagName: 'DETAILS', open: false } });
   assert.equal(view.readOpenSetting(storage, desktop), false);
 });
+
+test('mount behind the plugin proxy asks the dashboard /api/response-queue', async () => {
+  const doc = fakeDoc();
+  const storage = memoryStorage();
+  const calls = [];
+  const fetchFn = async (url) => { calls.push(url); return { ok: true, status: 200, json: async () => ({ queue: [] }) }; };
+  const fakeWin = { location: { pathname: '/api/plugins/agent-manager-chat-plugin/proxy/chat' } };
+  await mountPanel({ doc, fetchFn, storage, matchMediaFn: desktop, loadView: async () => view, win: fakeWin });
+  assert.deepEqual(calls, ['/api/response-queue']);
+});
+
+test('mount on a plain page keeps the relative api/response-queue address', async () => {
+  const doc = fakeDoc();
+  const storage = memoryStorage();
+  const calls = [];
+  const fetchFn = async (url) => { calls.push(url); return { ok: true, status: 200, json: async () => ({ queue: [] }) }; };
+  const fakeWin = { location: { pathname: '/chat' } };
+  await mountPanel({ doc, fetchFn, storage, matchMediaFn: desktop, loadView: async () => view, win: fakeWin });
+  assert.deepEqual(calls, ['api/response-queue']);
+});
+
+test('mount: a failed fetch renders the unavailable state with Retry', async () => {
+  const doc = fakeDoc();
+  const fetchFn = async () => ({ ok: false, status: 500 });
+  await mountPanel({ doc, fetchFn, storage: memoryStorage(), matchMediaFn: phone, loadView: async () => view });
+  assert.ok(doc.node.innerHTML.includes('data-action="retry"'));
+  assert.ok(doc.node.innerHTML.includes('unavailable'));
+  assert.ok(!doc.node.innerHTML.includes(' open'));
+});

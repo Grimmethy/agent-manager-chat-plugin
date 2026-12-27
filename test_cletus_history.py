@@ -108,7 +108,7 @@ class HistoryTests(unittest.TestCase):
             prompts.append(prompt)
             return {'response': 'You said you have five.'}
         with mock.patch.object(of, 'check', return_value=types.SimpleNamespace(blocked=False)):
-            asyncio.run(cr.make_handler(str(OWNER), generate, lambda: 'Busy lanes: 0').reply(now(channel)))
+            asyncio.run(cr.make_handler(str(OWNER), generate, lambda: 'Busy lanes: 0').reply(now(channel, 'Cletus, what did I say about terminals?')))
         return prompts[0]
 
     def test_a_follow_up_reaches_the_model_with_the_earlier_messages_marked_as_context(self):
@@ -160,7 +160,7 @@ class DigestTests(unittest.TestCase):
     def test_an_empty_history_gives_an_empty_digest(self):
         self.assertEqual(ch.digest_own(''), '')
 
-    def prompt_for(self, earlier, words='what did I say about the plan?'):
+    def prompt_for(self, earlier, words='Cletus, what did I say about the plan?'):
         prompts = []
 
         def generate(prompt, num_predict=0):
@@ -177,7 +177,7 @@ class DigestTests(unittest.TestCase):
         self.assertNotIn('First I read the log', prompt)
 
     def test_a_message_asking_to_say_it_again_gets_the_full_earlier_post(self):
-        prompt = self.prompt_for([said(5, ME, PLAN)], 'say that again')
+        prompt = self.prompt_for([said(5, ME, PLAN)], 'Cletus, say that again')
         self.assertIn('First I read the log', prompt)
 
     def test_a_draft_repeating_the_full_earlier_post_is_still_refused(self):

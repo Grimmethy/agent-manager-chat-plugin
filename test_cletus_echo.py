@@ -38,6 +38,39 @@ def model(*replies):
     return generate
 
 
+class DropRepeatedCloserTests(unittest.TestCase):
+    def test_three_replies_in_order_keep_the_question_only_once(self):
+        r1 = "Good lunch. What's next on your mind?"
+        r2 = "Long walk. What's next on your mind?"
+        r3 = "Tea time. What's next on your mind?"
+        self.assertEqual(echo.drop_repeated_closer(r1, []), r1)
+        self.assertEqual(echo.drop_repeated_closer(r2, [r1]), 'Long walk.')
+        self.assertEqual(echo.drop_repeated_closer(r3, [r1, r2]), 'Tea time.')
+
+    def test_a_new_question_is_kept(self):
+        r1 = "Good lunch. What's next on your mind?"
+        text = 'Good lunch. Where next?'
+        self.assertEqual(echo.drop_repeated_closer(text, [r1]), text)
+
+    def test_a_match_only_in_an_entry_older_than_the_last_five_is_ignored(self):
+        recent = ["what's next on your mind"] + [f'Post {n}. Fine.' for n in range(5)]
+        text = "Baa. What's next on your mind?"
+        self.assertEqual(echo.drop_repeated_closer(text, recent), text)
+
+    def test_a_reply_that_is_only_the_repeated_question_is_unchanged(self):
+        q = "What's next on your mind?"
+        self.assertEqual(echo.drop_repeated_closer(q, [q]), q)
+
+    def test_matching_ignores_case_punctuation_and_emoji(self):
+        self.assertEqual(echo.drop_repeated_closer("Baa. What's next on your mind? 🙂", ["what's next on your mind"]), 'Baa.')
+
+    def test_no_recent_replies_or_a_statement_is_unchanged(self):
+        text = "Baa. What's next on your mind?"
+        self.assertEqual(echo.drop_repeated_closer(text, []), text)
+        statement = "Baa. What's next on your mind."
+        self.assertEqual(echo.drop_repeated_closer(statement, ["what's next on your mind"]), statement)
+
+
 class StripTests(unittest.TestCase):
     def test_a_copy_of_the_message_at_the_start_is_cut(self):
         for copy in (SAID, SAID.upper(), '"can you check what the queue is doing?"', '> can you check what the queue is doing?',
@@ -80,6 +113,57 @@ class GuardTests(unittest.TestCase):
         generate = model('All quiet.')
         self.assertEqual(self.ask(generate), 'All quiet.')
         self.assertEqual(len(generate.calls), 1)
+
+
+REPLAY_SENTENCE = 'We keep three things in a file outside the chat: the goal, what got decided and why, and the exact next step.'
+REPLAY_SECOND = 'Tool output gets dropped once its answer is written down.'
+REPLAY_OTHER = 'on a long job we keep three things in a file outside the chat: the goal, what got decided and why, and the exact next step.'
+CLEAN = 'Our pages say the chat history is kept in the channel, and I do not know more than that.'
+
+
+def block(speaker, words):
+    return f'[2026-12-26 21:54 UTC] {speaker} (https://discord.com/channels/1/2/3):\n{words}\n'
+
+
+OTHER_BOT = block('member botty', REPLAY_OTHER)
+
+
+class SpeechTests(unittest.TestCase):
+    def ask(self, generate, history=OTHER_BOT, said='how do we handle context outside of your frame?'):
+        return echo.guard(generate, said, history)('X\n\nCletus:', num_predict=5)['response']
+
+    def test_a_sentence_of_another_bot_is_asked_again_and_not_posted(self):
+        generate = model(f'{REPLAY_SENTENCE} {REPLAY_SECOND}', CLEAN)
+        with self.assertLogs('cletus_echo', 'WARNING'):
+            result = self.ask(generate)
+        self.assertNotIn(REPLAY_SENTENCE, result)
+        self.assertEqual(result, CLEAN)
+        self.assertEqual(len(generate.calls), 2)
+        self.assertIn('not facts about ours', generate.calls[1])
+
+    def test_a_copy_that_comes_back_is_cut_and_logged_once(self):
+        generate = model(f'{REPLAY_SENTENCE} Baa, all quiet.', f'{REPLAY_SENTENCE} Baa, all quiet.')
+        with self.assertLogs('cletus_echo', 'WARNING') as logs:
+            result = self.ask(generate)
+        self.assertEqual(result, 'Baa, all quiet.')
+        self.assertEqual(len(logs.records), 1)
+        self.assertEqual(len(generate.calls), 2)
+
+    def test_nothing_left_after_the_second_copy_gives_the_fixed_notice(self):
+        generate = model(REPLAY_SENTENCE, REPLAY_SENTENCE)
+        with self.assertLogs('cletus_echo', 'WARNING') as logs:
+            self.assertEqual(self.ask(generate), echo.NOTICE)
+        self.assertEqual(len(logs.records), 1)
+        self.assertEqual(len(generate.calls), 2)
+
+    def test_the_rule_catches_the_replay_and_leaves_the_exclusions_alone(self):
+        self.assertTrue(echo.restated_speech(REPLAY_SENTENCE, OTHER_BOT, SAID))
+        self.assertEqual(echo.restated_speech(f'> {REPLAY_SENTENCE}', OTHER_BOT, SAID), [])
+        self.assertEqual(echo.restated_speech(REPLAY_SENTENCE, block('owner', REPLAY_OTHER), SAID), [])
+        self.assertEqual(echo.restated_speech(REPLAY_SENTENCE, block('you (Cletus)', REPLAY_OTHER), SAID), [])
+        self.assertEqual(echo.restated_speech('Short sentence here, yes.', block('member botty', 'Short sentence here, yes.'), SAID), [])
+        self.assertEqual(echo.restated_speech(REPLAY_SENTENCE, OTHER_BOT, 'please repeat that'), [])
+        self.assertEqual(echo.restated_speech(REPLAY_SENTENCE, OTHER_BOT, 'quote the exact words you wrote'), [])
 
 
 class Channel:

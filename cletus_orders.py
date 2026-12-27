@@ -57,9 +57,22 @@ def split_pass(reply):
     return '\n'.join(kept).strip(), len(kept) != len(reply.split('\n'))
 
 
+_HANDLER_WORD = re.compile(r'\bhandler\b', re.I)
+_HANDLER_VERB = re.compile(r'\b(?:ask|tell|get|have|let|pass|send|call)\b', re.I)
+
+
+def _asks_handler(owner_text):
+    '''True when the owner words name the handler together with a verb of asking or telling. Questions about the handler
+    ("who is your handler?") have no such verb and do not count.'''
+    text = str(owner_text or '')
+    return bool(_HANDLER_WORD.search(text) and _HANDLER_VERB.search(text))
+
+
 def needs_pass(owner_text, reply):
     '''True when an owner request, or a promise to act, is answered without a PASS line, so the handler must be told.'''
     reply = str(reply or '')
+    if _asks_handler(owner_text):
+        return True
     if split_pass(reply)[1]:
         return False
     return bool(ACTION_RE.search(str(owner_text or '')) or PROMISE_RE.search(strip_pass_notes(reply)[0]))

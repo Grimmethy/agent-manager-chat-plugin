@@ -8,6 +8,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
+import test_000_sandbox_home  # noqa: F401,E402  (must run before any Cletus import)
 import cletus_profiles  # noqa: E402
 
 PROFILES_DIR = os.path.join(ROOT, 'profiles')

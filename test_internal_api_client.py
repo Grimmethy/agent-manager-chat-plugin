@@ -32,6 +32,14 @@ class TokenTest(unittest.TestCase):
             with self.assertRaises(iac.InternalApiError):
                 iac.get_roots()
             m_request.assert_not_called()
+    def test_preempt_and_reserve_missing_token_raise_before_any_request(self):
+        with mock.patch.dict("os.environ", {}, clear=True), \
+             mock.patch("requests.request") as m_request:
+            with self.assertRaises(iac.InternalApiError):
+                iac.preempt()
+            with self.assertRaises(iac.InternalApiError):
+                iac.reserve("s1", "m", True)
+            m_request.assert_not_called()
 
 
 class GetRootsTest(unittest.TestCase):
@@ -55,6 +63,11 @@ class GetRootsTest(unittest.TestCase):
         with mock.patch("requests.request", return_value=_fake_response(status=403)):
             with self.assertRaises(iac.InternalApiError):
                 iac.get_roots()
+    def test_get_roots_uses_get_on_roots_path(self):
+        with mock.patch("requests.request", return_value=_fake_response({"roots": []})) as m:
+            iac.get_roots()
+            self.assertEqual(m.call_args.args[0], "GET")
+            self.assertTrue(m.call_args.args[1].endswith("/api/internal/chat/roots"))
 
 
 class PreemptTest(unittest.TestCase):
@@ -72,6 +85,21 @@ class PreemptTest(unittest.TestCase):
         with mock.patch("requests.request", side_effect=requests.Timeout("slow")):
             with self.assertRaises(iac.InternalApiError):
                 iac.preempt()
+    def test_preempt_sends_internal_token_header(self):
+        with mock.patch("requests.request", return_value=_fake_response({"preempted": []})) as m:
+            iac.preempt()
+            self.assertEqual(m.call_args.kwargs["headers"]["X-Internal-Token"], "tok")
+
+    def test_preempt_403_raises_internal_api_error(self):
+        with mock.patch("requests.request", return_value=_fake_response(status=403)):
+            with self.assertRaises(iac.InternalApiError):
+                iac.preempt()
+
+    def test_preempt_uses_post_on_preempt_path(self):
+        with mock.patch("requests.request", return_value=_fake_response({"preempted": []})) as m:
+            iac.preempt()
+            self.assertEqual(m.call_args.args[0], "POST")
+            self.assertTrue(m.call_args.args[1].endswith("/api/internal/chat/preempt"))
 
 
 class ReserveTest(unittest.TestCase):
@@ -119,6 +147,55 @@ class ReserveTest(unittest.TestCase):
             with mock.patch("requests.request", return_value=_fake_response({"reservationId": "s1", "reserved": True})) as m:
                 iac.reserve("s1", on=True)
                 self.assertEqual(m.call_args.kwargs["json"], {"reservationId": "s1", "on": True, "model": "local-x"})
+    def test_reserve_sends_internal_token_header(self):
+        with mock.patch("requests.request", return_value=_fake_response({"reservationId": "s1", "reserved": True})) as m:
+            iac.reserve("s1", "m", True)
+            self.assertEqual(m.call_args.kwargs["headers"]["X-Internal-Token"], "tok")
+
+    def test_reserve_403_raises_internal_api_error(self):
+        with mock.patch("requests.request", return_value=_fake_response(status=403)):
+            with self.assertRaises(iac.InternalApiError):
+                iac.reserve("s1", "m", True)
+
+    def test_reserve_uses_post_on_reserve_path(self):
+        with mock.patch("requests.request", return_value=_fake_response({"reservationId": "s1", "reserved": True})) as m:
+            iac.reserve("s1", "m", True)
+            self.assertEqual(m.call_args.args[0], "POST")
+            self.assertTrue(m.call_args.args[1].endswith("/api/internal/chat/reserve"))
+
+
+class NonJsonBodyTest(unittest.TestCase):
+    # A 2xx response whose body is not JSON is a failed call: it must raise InternalApiError,
+    # not leak a raw decode error (r.json() runs outside _request's try block).
+    def setUp(self):
+        self._env = mock.patch.dict("os.environ", {"AGENT_MANAGER_INTERNAL_TOKEN": "tok"})
+        self._env.start()
+        self.addCleanup(self._env.stop)
+
+    def _bad_json_response(self):
+        r = _fake_response({})
+        r.json.side_effect = ValueError("Expecting value")
+        return r
+
+    def test_get_roots_non_json_raises_internal_api_error(self):
+        with mock.patch("requests.request", return_value=self._bad_json_response()):
+            with self.assertRaises(iac.InternalApiError):
+                iac.get_roots()
+
+    def test_preempt_non_json_raises_internal_api_error(self):
+        with mock.patch("requests.request", return_value=self._bad_json_response()):
+            with self.assertRaises(iac.InternalApiError):
+                iac.preempt()
+
+    def test_reserve_non_json_raises_internal_api_error(self):
+        with mock.patch("requests.request", return_value=self._bad_json_response()):
+            with self.assertRaises(iac.InternalApiError):
+                iac.reserve("s1", "m", True)
+
+    def test_run_command_non_json_raises_internal_api_error(self):
+        with mock.patch("requests.request", return_value=self._bad_json_response()):
+            with self.assertRaises(iac.InternalApiError):
+                iac.run_command(["ls"], "/repo", "p1", "t1")
 
 
 class StreamLocalTurnTest(unittest.TestCase):
@@ -147,6 +224,13 @@ class StreamLocalTurnTest(unittest.TestCase):
         with mock.patch("requests.request", return_value=self._fake_stream_response(lines)):
             events = list(iac.stream_local_turn(prompt="hi"))
             self.assertEqual(events, [{"type": "final", "response": "ok"}])
+
+    def test_missing_token_raises_internal_api_error_before_any_request(self):
+        with mock.patch.dict("os.environ", {}, clear=True), \
+             mock.patch("requests.request") as m_request:
+            with self.assertRaises(iac.InternalApiError):
+                list(iac.stream_local_turn(prompt="hi"))
+            m_request.assert_not_called()
 
     def test_request_failure_raises_internal_api_error(self):
         with mock.patch("requests.request", side_effect=requests.ConnectionError("refused")):

@@ -113,6 +113,7 @@ def load(path=None):
     transcript_dir = os.path.expanduser(str(section.get('transcript_dir') or os.path.join(state_dir, 'transcripts')))
     return {**ids, 'token': token, 'voice_file': os.path.expanduser(str(section.get('voice_file') or '')),
             'transcript_dir': transcript_dir,
+            'outcome_ledger_path': os.path.expanduser(str(section.get('outcome_ledger_path') or os.path.join(state_dir, 'outcome-ledger.jsonl'))),
             'history_chars': int(history) if history else None,
             'extra_channel_ids': [str(c).strip() for c in extra],
             'pools_dir': os.path.expanduser(str(section.get('pools_dir') or '')), 'channel_pools': dict(pools),
