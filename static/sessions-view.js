@@ -171,24 +171,29 @@ export function filterByHost(rows, host) {
   return rows.filter((r) => (r.host || '') === host);
 }
 
+// Shared body of the type-to-filter helpers: builds the trimmed, lowercased needle once and returns `rows`
+// itself for an empty or whitespace-only query. Otherwise it keeps each row where `test(row, has)` holds.
+// `has` coerces a null or missing value to '' and tests it for the needle as a case-insensitive substring.
+// A null row never matches.
+function filterWith(rows, query, test) {
+  const needle = String(query == null ? '' : query).trim().toLowerCase();
+  if (needle === '') return rows;
+  const has = (value) => String(value == null ? '' : value).toLowerCase().includes(needle);
+  return rows.filter((r) => !!r && test(r, has));
+}
+
 // Type-to-filter (HUB0010 8/10): case-insensitive substring match of the trimmed query
 // against a row's name, cwd and host (a missing field counts as empty). An empty or
 // whitespace-only query returns `rows` itself, in the order given.
 export function filterRows(rows, query) {
-  const needle = String(query == null ? '' : query).trim().toLowerCase();
-  if (needle === '') return rows;
-  const has = (value) => String(value == null ? '' : value).toLowerCase().includes(needle);
-  return rows.filter((r) => !!r && (has(r.name) || has(r.cwd) || has(r.host)));
+  return filterWith(rows, query, (r, has) => has(r.name) || has(r.cwd) || has(r.host));
 }
 
 // Same filter for the CHAT rows (the switcher box is labelled 'Filter chats'): case-insensitive substring of
 // the trimmed query against the full title and the provider/model label ('Local · qwen3'). An empty or
 // whitespace-only query returns `rows` itself; a null row or a missing field never throws.
 export function filterChats(rows, query) {
-  const needle = String(query == null ? '' : query).trim().toLowerCase();
-  if (needle === '') return rows;
-  const has = (value) => String(value == null ? '' : value).toLowerCase().includes(needle);
-  return rows.filter((r) => !!r && (has(r.title) || has(providerLabel(r)) || has(r.model)));
+  return filterWith(rows, query, (r, has) => has(r.title) || has(providerLabel(r)) || has(r.model));
 }
 
 // Ctrl+1..9 jump: the key of the nth row of the order GIVEN (the caller passes the order on
