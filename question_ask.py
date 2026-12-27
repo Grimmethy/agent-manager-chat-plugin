@@ -23,7 +23,16 @@ _LINE = re.compile(r"^\s*(?:[-*]\s+)?(?:\*\*)?QUESTION-UP:(?:\*\*)?[ \t]*(.*?)\s
 
 
 class QuestionNotSent(RuntimeError):
-    pass
+    """A question that did not reach the dashboard, or a role route that refused it.
+
+    status: the HTTP status the dashboard answered with, or None when it could not be reached.
+    reason: the text the chat is shown.
+    """
+
+    def __init__(self, message, status=None, reason=None):
+        super().__init__(message)
+        self.status = status
+        self.reason = reason or message
 
 
 def applies(session: dict) -> bool:
@@ -63,6 +72,61 @@ def send(chat_id: str, profession: str, text: str, context: str = "") -> dict:
         return {"id": str(reply["id"]), "holder": str(reply["holder"])}
     except (internal_api_client.InternalApiError, ValueError, KeyError, TypeError) as e:
         raise QuestionNotSent(str(e)) from e
+
+
+def _capture(seen: list):
+    """A response hook: keeps the response, so a refusal's body can be read after _request has raised on its status."""
+    def hook(response, *args, **kwargs):
+        seen.append(response)
+        return None
+    return hook
+
+
+def _refusal_reason(response) -> str:
+    """The dashboard's own 'reason' text, or the status alone. The raw body is never passed on."""
+    try:
+        reason = response.json().get("reason")
+    except (ValueError, AttributeError):
+        reason = None
+    if isinstance(reason, str) and reason.strip():
+        return reason.strip()
+    return f"Dashboard refused (HTTP {response.status_code})"
+
+
+def _role_route(route: str, question_id: str, session: dict, body: dict) -> dict:
+    """POSTs to a dashboard role route with the session's own identity. Returns the reply object; raises QuestionNotSent."""
+    import item_chats  # local import: chat_sessions imports question_ask, so a module-level import here is circular
+    seen = []
+    try:
+        response = internal_api_client._request(
+            "POST", f"{internal_api_client.CORE_DASHBOARD_URL}/api/questions/{question_id}/{route}",
+            headers=internal_api_client._headers(), timeout=TIMEOUT_S,
+            json={"profession": item_chats.PROFESSION, "itemSlug": session.get(item_chats.SLUG_FIELD) or "",
+                  "chatId": session["id"], **body},
+            hooks={"response": [_capture(seen)]})
+        reply = internal_api_client._json_body(response)
+        if not isinstance(reply, dict):
+            raise ValueError("the reply is not an object")
+        return reply
+    except (internal_api_client.InternalApiError, ValueError, KeyError, TypeError) as e:
+        status = seen[-1].status_code if seen else None
+        if status is not None and status >= 400:
+            raise QuestionNotSent(f"{route} refused (HTTP {status})", status=status,
+                                  reason=_refusal_reason(seen[-1])) from e
+        if status is not None:
+            raise QuestionNotSent(f"{route} answered HTTP {status} in an unexpected form", status=status,
+                                  reason="The dashboard answered in an unexpected form.") from e
+        raise QuestionNotSent(str(e), reason="The dashboard could not be reached.") from e
+
+
+def answer_held(question_id: str, session: dict, text: str) -> dict:
+    """Answers a question this chat holds, through the dashboard's role-answer route. Raises QuestionNotSent when refused or not sent."""
+    return _role_route("role-answer", question_id, session, {"text": text})
+
+
+def pass_up_held(question_id: str, session: dict) -> dict:
+    """Passes up a question this chat holds, through the dashboard's role-pass-up route. Raises QuestionNotSent when refused or not sent."""
+    return _role_route("role-pass-up", question_id, session, {})
 
 
 def open_questions() -> list:
