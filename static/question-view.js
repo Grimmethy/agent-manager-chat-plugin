@@ -65,6 +65,27 @@ export function answerWords(item, now) {
   return { sender, text, age, href: '/api/questions/page' };
 }
 
+// The words of a held question row: sender, text and age (as answerWords), the button labels and the field placeholder.
+// Pure: `now` is passed in; the function never reads the clock and never throws.
+export function heldRowWords(item, now) {
+  const words = answerWords(item, now);
+  return {
+    sender: words.sender,
+    text: words.text,
+    age: words.age,
+    open: 'Open',
+    answer: 'Answer as developer',
+    passUp: 'Pass up',
+    placeholder: 'Type your answer for the developer',
+  };
+}
+
+// The line under a held row after a refused answer: the reason when there is one, otherwise a fixed wording that says the typed text is kept.
+// `status` is accepted to match the contract; it is not branched on.
+export function refusalWords(status, reason) {
+  return typeof reason === 'string' && reason !== '' ? reason : 'Not sent. Your text is kept.';
+}
+
 // One event stream for the whole page, open only while some pane waits for something: a browser allows few connections to one host.
 // A pane is told to refresh when its chat is named, and once each time the stream (re)connects, so nothing is missed.
 export function createQuestionWatcher(openSource) {
