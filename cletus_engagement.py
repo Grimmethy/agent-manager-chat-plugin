@@ -122,16 +122,25 @@ class BrainDumpIntake:
         return entry
 
 
-def format_idea_for_intake(person, content, thread, project=None):
+# Single in-process owner of the default brain-dump intake queue, so entries
+# submitted through format_idea_for_intake persist for the process lifetime.
+_SHARED_BRAIN_DUMP_INTAKE = BrainDumpIntake()
+
+
+def format_idea_for_intake(person, content, thread, project=None, intake=None):
     """Format an idea for the brain-dump intake.
 
     This is a convenience function for the common case. For more control,
     use BrainDumpIntake.submit_idea() directly.
 
+    Args:
+        intake: Optional BrainDumpIntake to submit to. Defaults to the shared
+            module-level intake, so entries persist for the process lifetime.
+
     Returns:
         The formatted brain-dump entry dict.
     """
-    intake = BrainDumpIntake()
+    intake = intake if intake is not None else _SHARED_BRAIN_DUMP_INTAKE
     return intake.submit_idea(person, content, thread, project)
 
 

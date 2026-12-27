@@ -4,6 +4,7 @@ import cletus_voice
 import asyncio
 import os
 import tempfile
+import random
 import types
 import unittest
 from unittest import mock
@@ -43,6 +44,72 @@ class Channel:
             raise ConnectionError('send refused')
         self.sent.append(text)
         return types.SimpleNamespace(id=len(self.sent))
+
+
+class SplitForChannelTests(unittest.TestCase):
+
+    def test_short_text_is_one_unchanged_part(self):
+        text = 'a' * 2000
+        self.assertEqual(cr.split_for_channel(text), [text])
+
+    def test_cuts_at_last_line_end_first(self):
+        self.assertEqual(cr.split_for_channel('one line here\n' + 'x' * 1990), ['one line here', 'x' * 1990])
+
+    def test_cuts_at_sentence_end_when_no_line_end(self):
+        parts = cr.split_for_channel('b c ' * 300 + 'end. ' + 'd e ' * 400)
+        self.assertTrue(parts[0].endswith(' end.'))
+        self.assertTrue(all(len(p) <= 2000 for p in parts))
+
+    def test_an_early_line_end_does_not_leave_a_tiny_first_part(self):
+        text = 'Title\n' + 'word ' * 600
+        parts = cr.split_for_channel(text)
+        self.assertGreater(len(parts[0]), 1900)
+        self.assertEqual(' '.join(parts).split(), text.split())
+
+    def test_a_cut_in_code_keeps_the_indent_of_the_next_line(self):
+        parts = cr.split_for_channel('```python\n' + '    print(1)\n' * 300 + '```')
+        self.assertTrue(parts[1].startswith('```python\n    print(1)'))
+
+    def test_odd_fences_never_lose_the_reply(self):
+        for text in ('```' + 'a' * 5000, '```one``` ' + 'b c ' * 900, 'x' * 1998 + '```' + 'y' * 50, '```' * 900, '```\n' + 'q' * 4500 + '\n```'):
+            parts = cr.split_for_channel(text)
+            self.assertTrue(parts and all(p.strip() and len(p) <= 2000 for p in parts), text[:12])
+
+    def test_random_texts_keep_their_words(self):
+        rng = random.Random(7)
+        for _ in range(150):
+            text = ''.join(rng.choice(['word', 'x' * rng.randint(1, 900), ' ', '. ', '\n', '\n\n', '  - item', '! ']) for _ in range(rng.randint(1, 90))).strip()
+            parts = cr.split_for_channel(text)
+            self.assertTrue(all(p.strip() and len(p) <= 2000 for p in parts))
+            self.assertEqual(''.join(''.join(parts).split()), ''.join(text.split()))
+
+    def test_cuts_at_space_when_no_line_or_sentence_end(self):
+        text = 'word ' * 500
+        parts = cr.split_for_channel(text)
+        self.assertTrue(parts[0].endswith('word'))
+        self.assertTrue(all(len(p) <= 2000 for p in parts))
+        self.assertEqual(' '.join(parts).split(), text.split())
+
+    def test_unbroken_string_is_cut_at_limit(self):
+        self.assertEqual([len(p) for p in cr.split_for_channel('z' * 2005)], [2000, 5])
+
+    def test_joined_parts_keep_every_word_in_order(self):
+        text = ' '.join('w%d' % i for i in range(1000))
+        parts = cr.split_for_channel(text)
+        self.assertTrue(all(len(p) <= 2000 for p in parts))
+        self.assertEqual(' '.join(parts).split(), text.split())
+
+    def test_code_block_cut_is_closed_and_reopened(self):
+        text = 'intro\n```python\n' + 'print(1)\n' * 300 + '```\nafter'
+        parts = cr.split_for_channel(text)
+        self.assertTrue(parts[0].endswith('\n```'))
+        self.assertTrue(parts[1].startswith('```python\n'))
+        self.assertTrue(all(len(p) <= 2000 for p in parts))
+
+    def test_release_reply_posts_parts_in_order(self):
+        channel = Channel()
+        asyncio.run(cr._ChannelPoster(message(channel)).release_reply({'text': 'z' * 2005}))
+        self.assertEqual([len(p) for p in channel.sent], [2000, 5])
 
 
 def message(channel, author=OWNER, text='hello there', bot=False):
@@ -219,6 +286,144 @@ class LengthLimitTests(unittest.TestCase):
             asyncio.run(cr.answer_member_message(message(Channel(), author='333', text='cletus hello'), OWNER, '999', gen))
         self.assertEqual(sent, ['Member answer here.'])
         self.assertEqual(gen.calls, [900])
+
+
+def addressed_message(text='hello there', mentions=(), reference=None, author='333', bot=False):
+    return types.SimpleNamespace(id=1, content=text, mentions=list(mentions), reference=reference, webhook_id=None, channel=Channel(), author=types.SimpleNamespace(id=int(author), bot=bot))
+
+
+def reply_to_author(author_id):
+    return types.SimpleNamespace(resolved=types.SimpleNamespace(author=types.SimpleNamespace(id=author_id)), cached_message=None)
+
+
+class AddressingTests(unittest.TestCase):
+    '''Who Cletus answers: a mention of him, a reply to his own message, or his name as a whole word.'''
+    BOT = 99
+
+    def test_a_mention_of_the_bot_addresses_him(self):
+        self.assertTrue(cr.is_addressed_to_cletus(addressed_message(mentions=[types.SimpleNamespace(id=self.BOT)]), self.BOT))
+
+    def test_a_mention_of_someone_else_does_not(self):
+        self.assertFalse(cr.is_addressed_to_cletus(addressed_message(mentions=[types.SimpleNamespace(id=5)]), self.BOT))
+
+    def test_a_reply_to_his_own_message_addresses_him(self):
+        self.assertTrue(cr.is_addressed_to_cletus(addressed_message(reference=reply_to_author(self.BOT)), self.BOT))
+
+    def test_a_reply_to_another_member_does_not(self):
+        self.assertFalse(cr.is_addressed_to_cletus(addressed_message(reference=reply_to_author(5)), self.BOT))
+
+    def test_a_reply_to_a_deleted_message_does_not(self):
+        ref = types.SimpleNamespace(resolved=types.SimpleNamespace(), cached_message=None)
+        self.assertFalse(cr.is_addressed_to_cletus(addressed_message(reference=ref), self.BOT))
+
+    def test_his_name_as_a_whole_word_addresses_him_without_a_mention(self):
+        self.assertTrue(cr.is_addressed_to_cletus(addressed_message('hey cletus, you there'), self.BOT))
+        self.assertFalse(cr.is_addressed_to_cletus(addressed_message('Cletusville is nice'), self.BOT))
+
+    def test_no_bot_id_means_a_mention_or_a_reply_does_not_count(self):
+        self.assertFalse(cr.is_addressed_to_cletus(addressed_message(mentions=[types.SimpleNamespace(id='')], reference=reply_to_author('')), None))
+
+    def test_a_listed_bot_is_listed_only_when_the_turn_rule_lists_it(self):
+        bot_msg = addressed_message(author='444', bot=True)
+        self.assertTrue(cr._is_listed_bot(bot_msg, FakeTurns('answer', listed=True), self.BOT, None))
+        self.assertFalse(cr._is_listed_bot(bot_msg, FakeTurns('answer', listed=False), self.BOT, None))
+        self.assertFalse(cr._is_listed_bot(bot_msg, None, self.BOT, None))
+
+    def test_cletus_own_message_is_never_listed(self):
+        own = addressed_message(author=str(self.BOT), bot=True)
+        self.assertFalse(cr._is_listed_bot(own, FakeTurns('answer', listed=True), self.BOT, None))
+
+
+class FakeTurns:
+    def __init__(self, decision, listed=True):
+        self.decision = decision
+        self._listed = listed
+        self.asked = []
+
+    def listed(self, channel_id, parent_id, author_id):
+        return self._listed
+
+    def decide(self, channel_id):
+        self.asked.append(channel_id)
+        return self.decision
+
+
+def bot_message(text='cletus hi', author='444', **extra):
+    msg = message(Channel(), author=author, text=text, bot=True)
+    for key, value in extra.items():
+        setattr(msg, key, value)
+    return msg
+
+
+class BotTurnMemberTests(unittest.TestCase):
+    '''A listed bot that names, mentions or replies to Cletus follows the bot turn rule; its words are information, and it never reaches the request list.'''
+
+    def setUp(self):
+        allow = mock.patch.object(outgoing_filter, 'check', return_value=types.SimpleNamespace(blocked=False))
+        self.check = allow.start()
+        self.addCleanup(allow.stop)
+        filed = mock.patch.object(cr.cletus_snapshot, 'file_request')
+        self.file_request = filed.start()
+        self.addCleanup(filed.stop)
+        cdc.set_status('connected')
+
+    def tearDown(self):
+        self.file_request.assert_not_called()
+
+    def run_member(self, msg, decision, generate=None, listed=True):
+        turns = FakeTurns(decision, listed)
+        generate = generate or model('Member reply.')
+
+        def fake_member_answer(text, member_generate, privacy_ok, file_task):
+            file_task()  # a bot's request must not reach the list
+            return member_generate(text)
+        with mock.patch.object(cr.cletus_member, 'answer_member', fake_member_answer):
+            asyncio.run(cr.answer_member_message(msg, OWNER, '999', generate, bot_turns=turns))
+        return turns, generate
+
+    def test_named_listed_bot_gets_a_member_reply_through_the_filter(self):
+        msg = bot_message('cletus hi')
+        turns, _ = self.run_member(msg, 'answer')
+        self.assertEqual(msg.channel.sent, ['Member reply.'])
+        self.assertIn('Member reply.', [c.args[0] for c in self.check.call_args_list])
+        self.assertEqual(turns.asked, [111])
+
+    def test_mention_and_reply_count_as_addressed(self):
+        mention = bot_message('hello', mentions=[types.SimpleNamespace(id=999)])
+        reply = bot_message('hello', reference=types.SimpleNamespace(resolved=types.SimpleNamespace(author=types.SimpleNamespace(id=999))))
+        for msg in (mention, reply):
+            self.run_member(msg, 'answer')
+            self.assertEqual(msg.channel.sent, ['Member reply.'])
+
+    def test_close_posts_the_fixed_line_through_the_filter_and_calls_no_model(self):
+        msg = bot_message()
+        generate = model('should not be used')
+        self.run_member(msg, 'close', generate)
+        self.assertEqual(msg.channel.sent, [cr.BOT_CLOSE_LINE])
+        self.assertEqual(generate.calls, [])
+        self.assertIn(cr.BOT_CLOSE_LINE, [c.args[0] for c in self.check.call_args_list])
+
+    def test_silent_posts_nothing(self):
+        msg = bot_message()
+        generate = model()
+        self.run_member(msg, 'silent', generate)
+        self.assertEqual((msg.channel.sent, generate.calls), ([], []))
+
+    def test_bot_turns_none_unlisted_webhook_and_own_message_stay_silent(self):
+        for msg, turns in (
+            (bot_message(), None),
+            (bot_message(), FakeTurns('answer', listed=False)),
+            (bot_message(webhook_id='5'), FakeTurns('answer')),
+            (bot_message(author='999'), FakeTurns('answer')),
+        ):
+            generate = model()
+            asyncio.run(cr.answer_member_message(msg, OWNER, '999', generate, bot_turns=turns))
+            self.assertEqual((msg.channel.sent, generate.calls), ([], []))
+
+    def test_make_handler_exposes_bot_turns(self):
+        turns = FakeTurns('silent')
+        handler = cr.make_handler(OWNER, model(), lambda: 'Busy lanes: 0', bot_turns=turns)
+        self.assertIs(handler.bot_turns, turns)
 
 
 class AckTests(unittest.TestCase):

@@ -93,6 +93,34 @@ class EngagementTrackerTests(NoNetworkTestCase):
         tracker.record("idea", "Alice", "thread-1", content="test")
         self.assertEqual(len(tracker.events), 1)
 
+    def test_refused_event_leaves_events_and_queue_empty(self):
+        queue = []
+        tracker = ce.EngagementTracker(outreach_queue=queue)
+        with self.assertRaises(ValueError):
+            tracker.record("bogus", "Alice", "thread-1")
+        self.assertEqual(tracker.events, [])
+        self.assertEqual(queue, [])
+
+    def test_default_queues_are_not_shared(self):
+        first = ce.EngagementTracker()
+        second = ce.EngagementTracker()
+        first.record("idea", "Alice", "thread-1", content="test")
+        self.assertEqual(second.events, [])
+        self.assertEqual(second.outreach_queue, [])
+
+    def test_events_accumulate_in_order(self):
+        tracker = ce.EngagementTracker()
+        tracker.record("idea", "Alice", "thread-1", content="first")
+        tracker.record("reply", "Bob", "thread-1", content="second")
+        self.assertEqual(len(tracker.events), 2)
+        self.assertEqual([e["content"] for e in tracker.events], ["first", "second"])
+
+    def test_timestamp_is_nonempty_string(self):
+        tracker = ce.EngagementTracker()
+        event = tracker.record("thread_join", "Eve", "thread-5")
+        self.assertIsInstance(event["timestamp"], str)
+        self.assertTrue(event["timestamp"])
+
     def test_person_is_stringified(self):
         tracker = ce.EngagementTracker()
         event = tracker.record("idea", 123, "thread-1", content="test")
@@ -208,6 +236,24 @@ class FormatIdeaForIntakeTests(NoNetworkTestCase):
     def test_format_idea_with_project(self):
         entry = ce.format_idea_for_intake("Bob", "Idea", "thread-2", project="proj-1")
         self.assertEqual(entry["project"], "proj-1")
+
+    def setUp(self):
+        super().setUp()
+        ce._SHARED_BRAIN_DUMP_INTAKE.intake_queue.clear()
+
+    def test_default_calls_share_one_queue(self):
+        ce.format_idea_for_intake("Alice", "First", "thread-1")
+        ce.format_idea_for_intake("Bob", "Second", "thread-2")
+        queue = ce._SHARED_BRAIN_DUMP_INTAKE.intake_queue
+        self.assertEqual(len(queue), 2)
+        self.assertEqual([e["content"] for e in queue], ["First", "Second"])
+
+    def test_explicit_intake_does_not_touch_shared_queue(self):
+        own_queue = []
+        ce.format_idea_for_intake("Carol", "Mine", "thread-3", intake=ce.BrainDumpIntake(own_queue))
+        self.assertEqual(len(own_queue), 1)
+        self.assertEqual(own_queue[0]["person"], "Carol")
+        self.assertEqual(len(ce._SHARED_BRAIN_DUMP_INTAKE.intake_queue), 0)
 
 
 class RecordEngagementEventTests(NoNetworkTestCase):

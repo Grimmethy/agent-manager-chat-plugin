@@ -45,6 +45,30 @@ def refuse_placeholder(channel_id):
         raise RuntimeError('Discord gateway not started: the clankers channel ID is still the placeholder. The owner must set CLANKERS_CHANNEL_ID in cletus_community_profile.py.')
 
 
+async def check_extra_channels(client, channel_ids):
+    '''Return [(channel_id, exception class name)] for each configured extra channel the bot cannot read. One lookup per channel; never raises.'''
+    unreachable = []
+    for channel_id in channel_ids:
+        try:
+            if client.get_channel(int(channel_id)) is None:
+                await client.fetch_channel(int(channel_id))
+        except Exception as exc:
+            unreachable.append((channel_id, type(exc).__name__))
+    return unreachable
+
+
+async def refresh_connected_status(client, gateway):
+    '''Set the status after a connect or resume: connected only when every configured extra channel is readable, otherwise degraded, naming the channels.'''
+    unreachable = await check_extra_channels(client, gateway.place['channel_ids'])
+    if unreachable:
+        detail = 'cannot read channel(s): ' + ', '.join(f'{cid} ({reason})' for cid, reason in unreachable)
+        cdc.set_status('degraded', detail)
+        log.warning('Discord gateway connected, but %s', detail)
+    else:
+        cdc.set_status('connected')
+    return unreachable
+
+
 class CletusGateway:
     def __init__(self, channel_id, opt_in_role_id, on_allowed_event=None, extra_channel_ids=()):
         refuse_placeholder(channel_id)
@@ -178,7 +202,7 @@ class CletusGateway:
         log.warning('Discord gateway disconnected; discord.py will reconnect')
 
     def on_resumed(self):
-        cdc.set_status('connected')
+        # The status is set by refresh_connected_status, which checks the configured channels first.
         log.info('Discord gateway resumed after a drop')
 
 
@@ -199,7 +223,7 @@ def build_discord_client(gateway):
 
     class CletusClient(discord.Client):
         async def on_ready(self):
-            cdc.set_status('connected')
+            await refresh_connected_status(self, gateway)
             hook = getattr(self, '_on_ready_hook', None)
             if hook is not None:
                 await hook()
@@ -214,6 +238,7 @@ def build_discord_client(gateway):
             gateway.on_disconnect()
 
         async def on_resumed(self):
+            await refresh_connected_status(self, gateway)
             gateway.on_resumed()
 
     # No reply may ping anyone, whatever the model writes.

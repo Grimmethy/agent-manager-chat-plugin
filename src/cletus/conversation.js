@@ -60,9 +60,9 @@ function onMemberReply(conv, text, nowIso, privacyPassed) {
   });
 }
 
-function onOwnerStop(conv, word) {
+function onOwnerStop(conv, word, nowIso) {
   if (conv.state === STATES.stopped) return conv;
-  const history = [...conv.history, { from: 'owner', text: word, at: Date.now() }];
+  const history = [...conv.history, { from: 'owner', text: word, at: nowIso }];
   return Object.assign({}, conv, { state: STATES.stopped, history });
 }
 

@@ -65,7 +65,7 @@ async function onMemberMessage(event, deps) {
     }
     const conv = await deps.loadConversation(event.threadId);
     if (!conv) return { action: 'ignored', reason: 'no conversation' };
-    await deps.saveConversation(C.onOwnerStop(conv, event.text));
+    await deps.saveConversation(C.onOwnerStop(conv, event.text, event.at));
     return { action: 'stopped' };
   }
 

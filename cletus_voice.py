@@ -54,14 +54,22 @@ def split_note(reply):
 
 
 def add_note(path, note, today=None):
-    '''Append one dated line. A missing file is first written from the built-in voice.'''
+    '''Append one dated line. A missing or blank file is first written from the built-in voice. Any other file is only
+    appended to, as raw bytes, so the owner's original text is never lost, whatever its encoding.'''
     target = resolve(path)
-    text, missing = load(path)
+    try:
+        with open(target, 'rb') as f:
+            existing = f.read()
+    except FileNotFoundError:
+        existing = b''
     os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
-    with open(target, 'w' if missing else 'a', encoding='utf-8') as f:
-        if missing:
-            f.write(text + '\n')
-        f.write(f'\n- {(today or datetime.date.today()).isoformat()}: {note}')
+    line = f'\n- {(today or datetime.date.today()).isoformat()}: {note}'
+    if existing.strip():
+        with open(target, 'ab') as f:
+            f.write(line.encode('utf-8'))
+    else:
+        with open(target, 'wb') as f:
+            f.write((DEFAULT_VOICE + '\n' + line).encode('utf-8'))
 
 
 def _post_task(body):
