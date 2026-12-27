@@ -35,7 +35,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 
 ## response
 
-- `static/response-queue-mount.js` -- JavaScript module mounting a response queue panel above chat boxes with event-driven refresh logic.
+- `static/response-queue-mount.js` -- It exports a mountPanel function and auto-starts it when the document is ready.
 - `static/response-queue-view.css` -- CSS rules for response queue panel layout, spacing, and sizing.
 - `static/response-queue-view.js` -- Pure helpers for the response queue panel: URL selection, body parsing, rendering, and open-state storage.
 
