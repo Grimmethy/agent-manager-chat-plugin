@@ -204,5 +204,62 @@ class AckTextTests(unittest.TestCase):
         self.assertNotEqual(co.ACK_AHEAD_TEXT, co.ACK_FAILED_TEXT)
 
 
+class FreezeCommandSplitTests(unittest.TestCase):
+    '''The owner's !freeze freezes once and gets one confirmation; a member's !freeze freezes nothing and gets no answer.'''
+
+    def setUp(self):
+        cletus_freeze_test_support.unfrozen(self)
+        cletus_guard_test_support.hermetic_guard(self)  # the real outgoing filter runs, on temporary settings
+        patcher = mock.patch('cletus_freeze.freeze')
+        self.freeze = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def run_as(self, author):
+        channel = Channel()
+        msg = message('!freeze', author=author, channel=channel)
+        handler = cr.make_handler(OWNER, fake_model('Ok.'), lambda: 'Busy lanes: 0', bot_user_id='999')
+        asyncio.run(handler.reply(msg))
+        return channel.sent
+
+    def test_the_owner_freezes_once_and_gets_the_confirmation(self):
+        sent = self.run_as(OWNER)
+        self.assertEqual(self.freeze.call_count, 1)
+        self.assertEqual(sent, ['Frozen.'])
+
+    def test_a_member_does_not_freeze_and_gets_no_answer(self):
+        before = self.freeze.call_count
+        sent = self.run_as('333')
+        self.assertEqual(self.freeze.call_count, before)
+        self.assertEqual(sent, [])
+
+
+class FreezeGateMutantTests(unittest.TestCase):
+    '''While frozen, an owner's ordinary message gets the gate's one notice and nothing else: no reply and no model call.'''
+
+    def setUp(self):
+        cletus_guard_test_support.hermetic_guard(self)
+        frozen = {'frozen': True, 'reason': 'test freeze', 'timestamp': '2026-01-01T00:00:00+00:00', 'message_id': '5'}
+        self.start('cletus_freeze_gate._state', new=lambda: dict(frozen))
+        self.start('cletus_freeze_gate._noticed', new=None)
+        self.start('cletus_requests.add')
+        self.start('cletus_voice.load', new=lambda path='': (cletus_voice.DEFAULT_VOICE, False))
+        self.start('cletus_voice.add_note')
+        self.start('cletus_snapshot.attachments', new=no_files)
+
+    def start(self, target, **kwargs):
+        patcher = mock.patch(target, **kwargs)
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    def test_an_owner_message_while_frozen_gets_only_the_notice_and_no_model_call(self):
+        generate = mock.Mock(return_value={'response': 'Sure thing.'})
+        channel = Channel()
+        msg = message('talk about the weather', channel=channel)
+        handler = cr.make_handler(OWNER, generate, lambda: 'Busy lanes: 0', bot_user_id='999')
+        asyncio.run(handler.reply(msg))
+        self.assertEqual(channel.sent, ['Cletus is frozen.'])
+        generate.assert_not_called()
+
+
 if __name__ == '__main__':
     unittest.main()
