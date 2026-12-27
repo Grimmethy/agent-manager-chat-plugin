@@ -8,6 +8,7 @@ kept, so a request is still passed on.
 import difflib
 import logging
 import re
+import unicodedata
 
 import cletus_history
 import cletus_orders
@@ -23,6 +24,7 @@ POSTED_AGAIN = 'Your draft is one of your earlier replies again. Do not post it.
 REPEAT_NOTICE = '(I only had one of my earlier replies again, not an answer to this message, so I did not post it. Please try again.)'
 MIN_LINE_CHARS = 40  # shorter lines ("Yes.", "Thanks!") are common to any reply
 LINE_RATIO = 0.9  # a line of the same words with a few changed
+_CLOSER_WINDOW = 5  # the last this many replies are checked for a repeated closing question
 REPEAT_BLOCK_LINES = 4  # a run of this many long lines that each nearly match an earlier post counts as a repost
 
 _MENTION = re.compile(r'<@[!&]?\d+>')
@@ -53,6 +55,42 @@ def strip_echo(reply, said):
             + r'(?:[.?!…]+' + _WRAP + r'(?=\s|$)|(?=[ \t]*(?:\n|$)))')
     found = re.match(copy, reply, re.I)
     return reply[found.end():].strip() if found else reply
+
+
+def _closer_key(s):
+    '''`s` lowercased, with punctuation, symbols, emoji and joiners removed and whitespace collapsed.'''
+    kept = ''.join(ch for ch in s.lower() if unicodedata.category(ch)[0] not in 'PS' and unicodedata.category(ch) not in ('Cf', 'Mn', 'Cs'))
+    return ' '.join(kept.split())
+
+
+def _split_closer(text):
+    '''(head, tail): the last sentence of `text` and what comes before it, ignoring trailing emoji and spaces.'''
+    body = text.rstrip()
+    while body and unicodedata.category(body[-1]) in ('So', 'Sk', 'Mn', 'Cf', 'Zs'):
+        body = body[:-1].rstrip()
+    matches = list(re.finditer(r'(?<=[.!?])\s+', body))
+    if not matches:
+        return '', body
+    last = matches[-1]
+    return body[:last.start()], body[last.end():]
+
+
+def drop_repeated_closer(text, recent_replies):
+    '''`text` without its last sentence when that sentence is a question that is the final question of one of the last
+    _CLOSER_WINDOW entries of `recent_replies`. Otherwise `text` unchanged.'''
+    if not recent_replies:
+        return text
+    head, tail = _split_closer(text)
+    if not tail.endswith('?'):
+        return text
+    key = _closer_key(tail)
+    if not key:
+        return text
+    for entry in recent_replies[-_CLOSER_WINDOW:]:
+        _, entry_tail = _split_closer(entry)
+        if _closer_key(entry_tail) == key:
+            return head.rstrip() or text
+    return text
 
 
 def _words(text):

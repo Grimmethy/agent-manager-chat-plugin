@@ -38,6 +38,39 @@ def model(*replies):
     return generate
 
 
+class DropRepeatedCloserTests(unittest.TestCase):
+    def test_three_replies_in_order_keep_the_question_only_once(self):
+        r1 = "Good lunch. What's next on your mind?"
+        r2 = "Long walk. What's next on your mind?"
+        r3 = "Tea time. What's next on your mind?"
+        self.assertEqual(echo.drop_repeated_closer(r1, []), r1)
+        self.assertEqual(echo.drop_repeated_closer(r2, [r1]), 'Long walk.')
+        self.assertEqual(echo.drop_repeated_closer(r3, [r1, r2]), 'Tea time.')
+
+    def test_a_new_question_is_kept(self):
+        r1 = "Good lunch. What's next on your mind?"
+        text = 'Good lunch. Where next?'
+        self.assertEqual(echo.drop_repeated_closer(text, [r1]), text)
+
+    def test_a_match_only_in_an_entry_older_than_the_last_five_is_ignored(self):
+        recent = ["what's next on your mind"] + [f'Post {n}. Fine.' for n in range(5)]
+        text = "Baa. What's next on your mind?"
+        self.assertEqual(echo.drop_repeated_closer(text, recent), text)
+
+    def test_a_reply_that_is_only_the_repeated_question_is_unchanged(self):
+        q = "What's next on your mind?"
+        self.assertEqual(echo.drop_repeated_closer(q, [q]), q)
+
+    def test_matching_ignores_case_punctuation_and_emoji(self):
+        self.assertEqual(echo.drop_repeated_closer("Baa. What's next on your mind? 🙂", ["what's next on your mind"]), 'Baa.')
+
+    def test_no_recent_replies_or_a_statement_is_unchanged(self):
+        text = "Baa. What's next on your mind?"
+        self.assertEqual(echo.drop_repeated_closer(text, []), text)
+        statement = "Baa. What's next on your mind."
+        self.assertEqual(echo.drop_repeated_closer(statement, ["what's next on your mind"]), statement)
+
+
 class StripTests(unittest.TestCase):
     def test_a_copy_of_the_message_at_the_start_is_cut(self):
         for copy in (SAID, SAID.upper(), '"can you check what the queue is doing?"', '> can you check what the queue is doing?',
