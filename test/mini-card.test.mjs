@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   SWIPE_MIN_DISTANCE, SWIPE_MAX_VERTICAL_RATIO, MIN_TOUCH_TARGET,
-  cardModel, swipeDirection, nextActive, rowModel, renderMiniTile, renderMiniRow, attachSwipe,
+  cardModel, swipeDirection, nextActive, rowModel, renderMiniTile, renderMiniRow, renderMiniMount, attachSwipe,
 } from '../static/mini-card.js';
 
 const read = (rel) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
@@ -182,6 +182,41 @@ test('the preview page is phone-ready, relative, loads effects after the card CS
   assert.match(PREVIEW_JS, /fetch\('professions\.json'\)/);
   for (const word of ['needs you', 'critical, this chat', 'critical, another chat holds it', 'disconnected', 'ready']) assert.ok(PREVIEW_JS.includes(word), word);
   assert.match(PREVIEW_JS, /could not be read/);
+});
+
+test('renderMiniMount draws one tile per row, and the row without a profession gets no colour', () => {
+  const doc = fakeDoc();
+  const box = doc.createElement('div');
+  const rows = [{ id: 'a', title: 'A', profession: 'developer' }, { id: 'b', title: 'B', profession: null }];
+  const { tiles } = renderMiniMount({ box, rows, activeId: null, palette: PALETTE, reducedMotion: false, error: null, handlers: {}, doc });
+  assert.equal(tiles, 2);
+  const row = box.children[0];
+  assert.equal(row.children.length, 2);
+  assert.equal(row.children[0].style['--card-colour'], '#2F6FDE');
+  assert.equal(row.children[1].style['--card-colour'], undefined);
+});
+
+test('renderMiniMount keeps the active chat tile: tile count equals row count', () => {
+  const doc = fakeDoc();
+  const box = doc.createElement('div');
+  const rows = [{ id: 'a', title: 'A', profession: 'developer' }, { id: 'b', title: 'B', profession: 'developer' }, { id: 'c', title: 'C', profession: 'developer' }];
+  const { tiles } = renderMiniMount({ box, rows, activeId: 'b', palette: PALETTE, reducedMotion: false, error: null, handlers: {}, doc });
+  assert.equal(tiles, 3);
+  const row = box.children[0];
+  assert.equal(row.children.length, 3);
+  assert.equal(row.children[1].dataset.chat, 'b');
+});
+
+test('renderMiniMount with an error draws one reason line and no tiles', () => {
+  const doc = fakeDoc();
+  const box = doc.createElement('div');
+  const rows = [{ id: 'a', title: 'A', profession: 'developer' }];
+  const { tiles } = renderMiniMount({ box, rows, activeId: 'a', palette: PALETTE, reducedMotion: false, error: 'list failed', handlers: {}, doc });
+  assert.equal(tiles, 0);
+  assert.equal(box.children.length, 1);
+  assert.equal(box.children[0].tag, 'p');
+  assert.equal(box.children[0].className, 'mini-error');
+  assert.equal(box.children[0].textContent, 'list failed');
 });
 
 test('a profession whose colour in the palette is not a valid colour gets no colour and the note', () => {

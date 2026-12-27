@@ -151,17 +151,17 @@ export function renderMiniRow(root, minis, handlers, doc) {
   return row;
 }
 
-// Fills the mini row box for the live chat screen: the tiles for every chat except the active one, and one line naming the reason when the chat list
+// Fills the mini row box for the live chat screen: a tile for every chat, the active one included, and one line naming the reason when the chat list
 // could not be read. Redrawn by the caller when a chat or the list changes (an event), never on a timer. rows = null means the list is not loaded yet.
 export function renderMiniMount({ box, rows, activeId, palette, reducedMotion, error, handlers, run, doc }) {
   const d = doc || box.ownerDocument;
   box.textContent = '';
   let tiles = 0;
   if (!error && Array.isArray(rows)) {   // a list that could not be read draws no tiles, only the line
-    const model = rowModel(miniChatsFromRows(rows), activeId, palette, reducedMotion);
-    if (run) for (const card of model.minis) card.run = run.view(card.id);
-    renderMiniRow(box, model.minis, run ? { ...handlers, onStop: run.onStop, onEnd: run.onEnd } : handlers, d);
-    tiles = model.minis.length;
+    const minis = miniChatsFromRows(rows).map((c) => cardModel(c, palette, reducedMotion));
+    if (run) for (const card of minis) card.run = run.view(card.id);
+    renderMiniRow(box, minis, run ? { ...handlers, onStop: run.onStop, onEnd: run.onEnd } : handlers, d);
+    tiles = minis.length;
   }
   if (error) box.appendChild(el(d, 'p', 'mini-error', String(error)));
   return { tiles };
