@@ -683,6 +683,9 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
             return
         if not cletus_orders.is_owner(message, owner_id):
             return
+        if getattr(message, 'guild', None) is not None and not is_addressed_to_cletus(message, bot_user_id):
+            log.info('Cletus stayed quiet: an owner message in a server did not address him (channel %s)', message.channel.id)
+            return
         if getattr(getattr(message, 'flags', None), 'forwarded', False) and not (message.content or '').strip():
             return
         content = await cletus_snapshot.message_text(message)
