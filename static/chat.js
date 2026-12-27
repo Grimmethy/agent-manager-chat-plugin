@@ -90,13 +90,19 @@ function writeChimeSetting(on) {
 
 let toastHideTimer = null;
 
-// Rows for the questions this chat's Developer holds (toAnswer): each row is a link to the question page, with no answer or pass-up control.
-function toAnswerRowsHtml(toAnswer, now) {
+// Rows for the questions this chat's Developer holds (toAnswer): each row shows the sender, text and age, a text field, the answer and pass-up buttons, and the Open link last. sessionId is the chat's session id.
+function toAnswerRowsHtml(toAnswer, now, sessionId) {
   const items = Array.isArray(toAnswer) ? toAnswer : [];
+  const sid = escapeHtml(sessionId == null ? '' : String(sessionId));
   return items.filter((it) => it && typeof it === 'object').map((it) => {
-    const w = answerWords(it, now);
-    return `<a class="chat-question-row" href="${escapeHtml(w.href)}" target="_top"><strong>${escapeHtml(w.sender)}</strong>`
-      + `<div>${escapeHtml(w.text)}</div>${w.age ? `<div class="chat-question-detail">${escapeHtml(w.age)}</div>` : ''}</a>`;
+    const w = heldRowWords(it, now);
+    const qid = escapeHtml(typeof it.questionId === 'string' ? it.questionId : (typeof it.id === 'string' ? it.id : ''));
+    return `<div class="chat-question-row chat-held-row" data-question-id="${qid}" data-session-id="${sid}"><strong>${escapeHtml(w.sender)}</strong>`
+      + `<div>${escapeHtml(w.text)}</div>${w.age ? `<div class="chat-question-detail">${escapeHtml(w.age)}</div>` : ''}`
+      + `<input type="text" class="chat-held-field" placeholder="${escapeHtml(w.placeholder)}">`
+      + `<button type="button" class="secondary chat-held-answer">${escapeHtml(w.answer)}</button>`
+      + `<button type="button" class="secondary chat-held-pass-up">${escapeHtml(w.passUp)}</button>`
+      + `<a class="chat-held-open" href="/api/questions/page" target="_top">${escapeHtml(w.open)}</a></div>`;
   });
 }
 
@@ -476,7 +482,7 @@ class ChatPane {
     }
     if (rows.length && note) lines.push(`<div class="chat-question-detail">Who holds it could not be read: ${escapeHtml(note)}</div>`);
     if (toAnswerUnavailable === true) lines.push(`<div class="chat-question-detail">Who holds it could not be read: ${escapeHtml(note || 'the dashboard cannot be reached')}</div>`);
-    else lines.push(...toAnswerRowsHtml(toAnswer, Date.now()));
+    else lines.push(...toAnswerRowsHtml(toAnswer, Date.now(), this.sessionId));
     strip.hidden = !lines.length;
     strip.innerHTML = lines.join('');
   }
