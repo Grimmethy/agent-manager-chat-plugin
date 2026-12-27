@@ -294,5 +294,36 @@ class StreamLocalTurnTest(unittest.TestCase):
         self.assertNotIn("contextLogSessionId", captured)
 
 
+class RouteWrappingTest(unittest.TestCase):
+    def setUp(self):
+        self._env = mock.patch.dict("os.environ", {"AGENT_MANAGER_INTERNAL_TOKEN": "tok"})
+        self._env.start()
+        self.addCleanup(self._env.stop)
+
+    def _cases(self):
+        return [
+            (lambda: iac.get_roots(), "GET /api/internal/chat/roots failed:", 10),
+            (lambda: iac.preempt(), "POST /api/internal/chat/preempt failed:", 20),
+            (lambda: iac.reserve("s1", "m", True), "POST /api/internal/chat/reserve failed:", 300),
+        ]
+
+    def test_transport_errors_are_wrapped_with_route_label_and_timeout(self):
+        for call, label, timeout in self._cases():
+            with self.subTest(label=label):
+                with mock.patch("requests.request", side_effect=requests.ConnectionError("refused")) as m:
+                    with self.assertRaises(iac.InternalApiError) as ctx:
+                        call()
+                    self.assertTrue(str(ctx.exception).startswith(label), str(ctx.exception))
+                    self.assertEqual(m.call_args.kwargs["timeout"], timeout)
+
+    def test_non_2xx_is_wrapped_with_route_label(self):
+        for call, label, _timeout in self._cases():
+            with self.subTest(label=label):
+                with mock.patch("requests.request", return_value=_fake_response(status=500)):
+                    with self.assertRaises(iac.InternalApiError) as ctx:
+                        call()
+                    self.assertTrue(str(ctx.exception).startswith(label), str(ctx.exception))
+
+
 if __name__ == "__main__":
     unittest.main()
