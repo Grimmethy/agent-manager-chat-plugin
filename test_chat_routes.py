@@ -503,7 +503,7 @@ class ReconcileRouteTest(RouteTestBase):
         # Verify the call args: session_id, model, on=False (all positional)
         call_args = mock_reserve.call_args
         self.assertEqual(call_args[0][0], SID)  # reservation_id
-        self.assertEqual(call_args[0][2], False)  # on=False
+        self.assertIs(call_args.kwargs["on"], False)  # on=False
 
     def test_missing_session_returns_404(self):
         """404 when session does not exist."""

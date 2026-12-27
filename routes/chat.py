@@ -638,10 +638,10 @@ def api_chat_reserve(session_id):
     try:
         session = set_reserved(CHAT_STORAGE_DIR, session_id, want_on)
     except Exception as e:
-        import ollama_client
+        import os
         logger.error("AC4_DIVERGENCE session=%s model=%s want_on=%s error=%s: %s -- Server-side reservation is LIVE but local chat_sessions "
                      "state was NOT updated. Manual reconciliation required.",
-                     session_id, ollama_client.MODEL(), want_on, type(e).__name__, e)
+                     session_id, os.environ.get("LOCAL_MODEL"), want_on, type(e).__name__, e)
         raise
     return jsonify(session)
 
@@ -667,7 +667,6 @@ def api_chat_reserve_reconcile(session_id):
     Returns the updated session JSON on success so the operator can confirm the change.
     """
     from app import CHAT_STORAGE_DIR
-    import ollama_client
     from chat_sessions import get_session, set_reserved
     from internal_api_client import InternalApiError, reserve as internal_reserve
 
@@ -685,7 +684,7 @@ def api_chat_reserve_reconcile(session_id):
     else:  # trust-local
         set_reserved(CHAT_STORAGE_DIR, session_id, False)
         try:
-            internal_reserve(session_id, ollama_client.MODEL(), False)
+            internal_reserve(session_id, on=False)
         except InternalApiError as e:
             logger.warning("[chat-reconcile] best-effort reservation release failed (non-fatal): %s", e)
 
@@ -769,9 +768,8 @@ def _swap_chat(session, provider, model, account, effort=None):
     if session.get("reserved") and provider != PROVIDER_LOCAL:
         from chat_sessions import set_reserved
         from internal_api_client import InternalApiError, reserve as internal_reserve
-        import ollama_client
         try:
-            internal_reserve(session_id, ollama_client.MODEL(), False)
+            internal_reserve(session_id, on=False)
         except InternalApiError as e:  # noqa: BLE001 -- never block the swap on the release
             logger.warning("[chat-swap] reservation release failed (non-fatal): %s", e)
         set_reserved(CHAT_STORAGE_DIR, session_id, False)
