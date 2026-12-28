@@ -44,6 +44,7 @@ import claude_client
 import cletus_profiles
 import command_runs
 import handoff
+import limit_errors
 import local_tool_client
 import model_stats_client
 import ollama_client
@@ -561,7 +562,8 @@ def set_profession(storage_dir: Path, session_id: str, choice: dict, labels: dic
     if not session or session.get("status") != "active":
         return None
     before, after, persona = session.get("profession"), choice["profession"], choice["persona"]
-    if before == after and session.get("persona") == persona and not choice["note"]:
+    fallback = choice.get("fallbackProvider")
+    if before == after and session.get("persona") == persona and session.get("fallbackProvider") == fallback and not choice["note"]:
         return session
     iso = _now_iso()
     text = f"Profession changed from {labels.get(before, before or 'not set')} to {labels.get(after, after)}."
@@ -569,6 +571,7 @@ def set_profession(storage_dir: Path, session_id: str, choice: dict, labels: dic
         text += " " + choice["note"]
     session["profession"] = after
     session["persona"] = persona
+    session["fallbackProvider"] = fallback
     session["claudeSessionId"] = None
     session["transcript"].append({"role": "assistant", "text": text, "marker": True, "timestamp": iso})
     _touch(session)
@@ -1543,7 +1546,21 @@ def _stream_message_turn(storage_dir: Path, session: dict, message: str, clock=N
     reply_parts = []
     result_box = {}
     if session["provider"] == PROVIDER_CLAUDE:
-        reply = _send_claude(session, message, storage_dir, context)
+        try:
+            reply = _send_claude(session, message, storage_dir, context)
+        except claude_client.ClaudeClientError as e:
+            # A limit on Claude continues this same turn once on the local model when the profile names local as its fallback.
+            # The chat keeps its provider; the local run gets a copy with no model, so Claude's model name is not sent to local.
+            if session.get("fallbackProvider") != PROVIDER_LOCAL or limit_errors.classify(str(e))["kind"] is None:
+                raise
+            local_session = dict(session, provider=PROVIDER_LOCAL, model=None)
+            pieces = []
+            for item in _stream_local(local_session, message, result_box, context):
+                if isinstance(item, dict):
+                    yield item
+                else:
+                    pieces.append(item)
+            reply = "Claude hit its usage limit, so this turn continued on the local model.\n\n" + "".join(pieces)
         reply_parts.append(reply)
         session["transcript"][-1]["text"] = reply
         session["transcript"][-1]["paragraph_times"] = [clock()] * _paragraph_count(reply)
