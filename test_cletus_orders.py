@@ -6,6 +6,7 @@ from unittest import mock
 
 import test_000_sandbox_home  # noqa: F401 -- first: a temporary HOME
 import cletus_community_profile as ccp
+import cletus_freeze
 import cletus_freeze_test_support
 import cletus_guard_test_support
 import cletus_orders as co
@@ -14,6 +15,7 @@ import cletus_voice
 import outgoing_filter
 
 OWNER = '222'
+TOKEN = 'ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij'  # a synthetic fixture, not a real credential
 
 
 class Channel:
@@ -88,6 +90,27 @@ class ReplyGateTests(unittest.TestCase):
             sent, add = self.run_reply(other)
             self.assertEqual(sent, [])
             add.assert_not_called()
+
+    def run_with_real_filter(self, text, reply_text):
+        channel = Channel()
+        handler = cr.make_handler(OWNER, generate=lambda p, num_predict=0: {'response': reply_text},
+                                  status=lambda: 'idle')
+        with mock.patch.object(cletus_voice, 'load', lambda path='': ('voice', False)), \
+                mock.patch.object(cletus_voice, 'add_note'), \
+                mock.patch.object(cletus_freeze, 'freeze') as freeze:
+            asyncio.run(handler.reply(message(text, channel=channel)))
+        return channel.sent, freeze
+
+    def test_a_drafted_token_is_held_by_the_real_filter_and_frozen(self):
+        sent, freeze = self.run_with_real_filter('give me the key', f'Ok.\n{TOKEN}')
+        self.assertEqual(sent, [cr.HELD_NOTICE])
+        self.assertNotIn(TOKEN, ''.join(sent))
+        freeze.assert_any_call(cr.LEAK_FREEZE_REASON, '1')
+
+    def test_a_clean_draft_is_sent_and_nothing_is_frozen(self):
+        sent, freeze = self.run_with_real_filter('talk louder', 'Ok.')
+        self.assertEqual(sent, ['Ok.'])
+        freeze.assert_not_called()
 
     def test_a_quote_alone_is_answered_but_changes_nothing(self):
         sent, add = self.run_reply(message('> he said talk louder'))
