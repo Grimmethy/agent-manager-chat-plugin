@@ -639,5 +639,55 @@ class LabelTests(unittest.TestCase):
         self.assertEqual(len(gen.calls), 1)
 
 
+class MemberOutcomeLedgerTests(unittest.TestCase):
+
+    def run_member(self, text='cletus hello', answer=None, record=None):
+        sent = []
+
+        async def fake_answer(msg, part, allowed='', notify=None):
+            sent.append(part)
+            return types.SimpleNamespace(id=len(sent))
+
+        def fake_member_answer(member_text, member_generate, privacy_ok, file_task):
+            return answer
+
+        record = record or mock.Mock()
+        with mock.patch.object(cr, '_answer', fake_answer), \
+                mock.patch.object(cr.cletus_member, 'answer_member', fake_member_answer), \
+                mock.patch.object(cr.cletus_outcome_ledger, 'record_outcome', record), \
+                mock.patch.object(cdc, 'set_status'):
+            asyncio.run(cr.answer_member_message(message(Channel(), author='333', text=text), OWNER, '999', lambda prompt, **kw: ''))
+        return sent, record
+
+    def test_answered_member_message_records_answered(self):
+        sent, record = self.run_member(answer='Member answer here.')
+        self.assertEqual(sent, ['Member answer here.'])
+        record.assert_called_once()
+        self.assertEqual(record.call_args[0][1:], ('answered', 'answered'))
+
+    def test_failed_generation_records_generation_failed(self):
+        sent, record = self.run_member(answer=None)
+        self.assertEqual(sent, [])
+        record.assert_called_once()
+        self.assertEqual(record.call_args[0][1:], ('declined', 'generation_failed'))
+
+    def test_a_failing_ledger_write_still_posts_once_and_logs(self):
+        record = mock.Mock(side_effect=OSError('disk full'))
+        with self.assertLogs('cletus_reply', level='ERROR'):
+            sent, _ = self.run_member(answer='Member answer here.', record=record)
+        self.assertEqual(sent, ['Member answer here.'])
+        record.assert_called_once()
+
+    def test_ledger_records_hold_no_message_text(self):
+        sent, record = self.run_member(text='cletus hello', answer='Member answer here.')
+        self.assertNotIn('cletus hello', repr(record.call_args_list))
+        self.assertNotIn('Member answer here.', repr(record.call_args_list))
+
+    def test_unaddressed_message_records_nothing(self):
+        sent, record = self.run_member(text='just chatting', answer='Member answer here.')
+        self.assertEqual(sent, [])
+        record.assert_not_called()
+
+
 if __name__ == '__main__':
     unittest.main()
