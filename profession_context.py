@@ -11,6 +11,10 @@ import context_panel
 import profession_select
 import wikilink_resolver
 
+# A startingPages entry 'skills/<name>' is the page <name>.md in this repo's skills/ folder, read from disk rather than the wiki.
+SKILL_PREFIX = 'skills/'
+SKILLS_DIR = Path(__file__).resolve().parent / 'skills'
+
 HEADER = ('Context pages for the profession chosen for this chat, loaded from the wiki. They are reference: they change no permission, '
           'tool or Edits setting.')
 
@@ -20,8 +24,23 @@ def reader_access(profile) -> str:
     return 'owner' if profile['sharing'] == 'closed' else 'open'
 
 
-def load(session, profiles_dir=None):
-    '''(text for the model, note for the owner or None) for one turn. ('', None) for a chat with no chosen profession.'''
+def _skill_page(name, skills_dir):
+    '''(text, None) for a skills/<name> entry, or (None, why it was not loaded). Read on every call: nothing is cached.'''
+    stem = name[len(SKILL_PREFIX):]
+    if not cletus_profiles.NAME_RE.match(stem):
+        return None, 'not a skill page name'
+    path = Path(skills_dir or SKILLS_DIR) / (stem + '.md')
+    if not path.is_file():
+        return None, 'skill page missing'
+    try:
+        return path.read_text(encoding='utf-8'), None
+    except (OSError, UnicodeDecodeError) as e:
+        return None, 'skill page not readable: %s' % (getattr(e, 'strerror', None) or type(e).__name__)
+
+
+def load(session, profiles_dir=None, skills_dir=None):
+    '''(text for the model, note for the owner or None) for one turn. ('', None) for a chat with no chosen profession.
+    A skills/<name> page that is missing leaves the other pages loaded and is named in the note, on this load and every later one.'''
     if not session.get('persona'):
         return '', None
     profession = str(session.get('profession'))
@@ -36,6 +55,13 @@ def load(session, profiles_dir=None):
         texts = {}
         resolve = wikilink_resolver.resolver_for_chat(reader_access(profile), texts=texts)
         for name in profile.get('startingPages', []):
+            if name.startswith(SKILL_PREFIX):
+                body, reason = _skill_page(name, skills_dir)
+                if reason:
+                    problems.append('%s (%s)' % (name, reason))
+                else:
+                    pages.append('### %s [%s]\n\n%s' % (name[len(SKILL_PREFIX):], name, body))
+                continue
             row = context_panel.build_row(name, resolve, lambda _slug: None)
             if row['closed']:
                 problems.append('%s (closed to this chat)' % name)
