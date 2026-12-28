@@ -18,9 +18,9 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `tests/test_cletus_gateway_freeze_gate.py` -- It contains Python unit tests for a freeze gate module using mocks and async helpers.
 - `tests/test_cletus_handler.py` -- A Python unittest file containing seven test methods for a handler module's reword, privacy, frozen, ledger, escalation, and held-reply behaviors.
 - `tests/test_cletus_handler_page.py` -- Tests handler page logic with mocked profile loading, persona resolution, and request retrieval.
-- `tests/test_cletus_handler_profile.py` -- Tests the cletus-handler profile structure and persona text content.
+- `tests/test_cletus_handler_profile.py` -- Tests the cletus-handler profile loading, persona content, and skill page context.
 - `tests/test_cletus_listed_members.py` -- Tests the listed members rule for determining if a bot should answer a message.
-- `tests/test_cletus_member_branch.py` -- The file contains Python unit tests for the member branch of cletus_reply.make_handler.
+- `tests/test_cletus_member_branch.py` -- A Python test file for the member branch of cletus_reply.make_handler using unittest.
 - `tests/test_cletus_orders_handler_ask.py` -- Tests for cletus_orders.needs_pass when the owner asks the handler to reply.
 - `tests/test_cletus_ping_one_member.py` -- A Python test file with fake Discord objects and mock patches for testing a ping command.
 - `tests/test_cletus_profile_resolver.py` -- Tests for profile resolution, save validation, and folder access control in routes/cletus.py.
@@ -28,12 +28,15 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `tests/test_cletus_reply_ping.py` -- It contains Python unit tests for the handle_ping_command function with mock Discord objects.
 - `tests/test_cletus_timing.py` -- The file contains fake-clock timing tests for an acknowledgement window with no external service calls.
 - `tests/test_discord_ready_status.py` -- A Python unittest file containing ten tests verifying that a Discord gateway status function reports degraded when configured channels are unreadable.
+- `tests/test_held_questions.py` -- The file defines test cases for held question handling with a fake dashboard and session state in a temp folder.
+- `tests/test_local_tool_client_alias.py` -- Verifies that LocalToolClientError is an alias for InternalApiError and that stream errors propagate correctly.
 - `tests/test_manager_link_routes.py` -- Tests manager-link API routes for connection state and incoming manager messages in chat sessions.
 - `tests/test_manager_summary.py` -- A Python test file verifying manager_summary module behavior with stubbed HTTP calls.
 - `tests/test_node_client_util.py` -- Tests run_node_with_tempfile verifies argument construction, JSON payload writing, timeout propagation, and temp file cleanup.
 - `tests/test_outgoing_filter.py` -- It defines unit tests for an outgoing filter that blocks private code, secrets, and emails, rewrites replies, and logs blocks by hash.
 - `tests/test_outgoing_guard_routing.py` -- It defines a test class verifying that Discord sends in cletus_reply route through outgoing_filter.guard_and_send_async.
 - `tests/test_outgoing_private_topics.py` -- Tests for the outgoing filter choke point handling private topics, absolute paths, and send failures.
+- `tests/test_question_to_answer.py` -- The file contains unit tests for answer selection, question-to-answer conversion, and a questions API route.
 - `tests/test_security_profile.py` -- It contains a Python unittest class verifying a TOML file has nine specific keys, values, no absolute paths, and no model names.
 - `tests/test_wikilink_resolver.py` -- The file contains Python unit tests for a wikilink resolver using a fake command and temporary files.
 
@@ -43,4 +46,5 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `tests/chat-premium-css.test.js` -- A Node test file that reads static/chat.css and asserts four premium CSS selectors exist with correct amber color and no nowrap or fixed widths.
 - `tests/handback.test.js` -- A Node.js test file verifying the validateReason, buildHandback, and summarizeHandbacks functions from static/handback.js.
 - `tests/manager-link.test.js` -- Tests ManagerLink behavior and verifies chat.js calls loadManagerLink inside setSession's changed-chat block.
+- `tests/sessions-view-filter.test.js` -- Tests case-insensitive filtering of session rows and chat entries, handling nulls, whitespace, and missing fields.
 <!-- wiki-index:end -->
