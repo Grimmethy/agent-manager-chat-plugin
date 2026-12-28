@@ -20,7 +20,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 
 ## cletus
 
-- `profiles/cletus-handler.json` -- A JSON profile defining the cletus-handler persona, tools, sources, sharing, approval, provider, and access permissions.
+- `profiles/cletus-handler.json` -- JSON profile for the cletus-handler profession with closed sharing and skill pages.
 - `profiles/cletus-handler.persona.txt` -- A text file describing the Cletus handler's duties, decisions, restrictions, and escalation rules to the CEO.
 
 ## community
