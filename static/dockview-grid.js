@@ -6,9 +6,10 @@
 // The contract multi-chat.js uses (pinned by test/dockview-grid.test.mjs):
 //   const grid = new window.DockviewGrid(hostEl, {})
 //   grid.addPane({ position: { direction: 'first' | 'nextTo' | 'below' }, component: { id, render(el) } })
+//   grid.showPane(id)             the pane with that component id comes to the front; false when there is none
 //   grid.onClose((pane) => ...)   pane = { component } of the pane that was removed (the tab's close button, or removal through the API)
 //   grid.dispose()                multi-chat.js calls it before it redraws, so an old grid stops listening
-// dockview-core calls used (all present in 8.4.1): createDockview(element, { createComponent, className }) -> api; api.addPanel({ id, component, title, position });
+// dockview-core calls used (all present in 8.4.1): createDockview(element, { createComponent, className }) -> api; api.addPanel({ id, component, title, position }); api.getPanel(id).api.setActive();
 // api.onDidRemovePanel(listener) (an event FUNCTION you call with a listener); api.dispose().
 (function () {
   'use strict';
@@ -66,6 +67,13 @@
     this._api.addPanel(request);
     this._order.push(component.id);
     return component.id;
+  };
+
+  // Brings one pane's tab to the front. addPane activates each panel it adds, so without this the pane added last is the one on screen.
+  DockviewGrid.prototype.showPane = function (id) {
+    var panel = this._api.getPanel(id);
+    if (panel) panel.api.setActive();
+    return Boolean(panel);
   };
 
   DockviewGrid.prototype.onClose = function (callback) {

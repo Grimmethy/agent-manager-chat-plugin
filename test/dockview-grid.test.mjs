@@ -112,6 +112,25 @@ test('chat.html loads the vendored bundle, then the adapter, then the multi-chat
   assert.ok(!/type="module"[^>]*dockview-grid/.test(html), 'the adapter must not be a module script');
 });
 
+test('showPane brings the named panel to the front, and answers false for a pane that is not there', () => {
+  const f = fakeLib();
+  const active = [];
+  f.api.getPanel = (id) => (id === 'a' ? { api: { setActive() { active.push(id); } } } : undefined);
+  const grid = new (loadAdapter(f.lib))({}, {});
+  grid.addPane(pane('a', 'first'));
+  grid.addPane(pane('b', 'first'));
+  assert.equal(grid.showPane('a'), true);
+  assert.equal(grid.showPane('gone'), false);
+  assert.deepEqual(active, ['a']);
+});
+
+test('multi-chat.js shows the highlighted chat after it has added every pane', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'static', 'multi-chat.js'), 'utf8');
+  const body = src.slice(src.indexOf('function tryRenderDockview('), src.indexOf('function isMobile('));
+  assert.match(body, /open\.find\(\(o\) => o\.id === activeId\)/, 'the pane is chosen by the highlighted chat');
+  assert.ok(body.indexOf('grid.showPane(') > body.indexOf('grid.addPane('), 'showPane runs after the panes are added');
+});
+
 test('every grid.<method> that multi-chat.js calls exists on the adapter', () => {
   const src = fs.readFileSync(path.join(ROOT, 'static', 'multi-chat.js'), 'utf8');
   const used = [...new Set([...src.matchAll(/\bgrid\.(\w+)\(/g)].map((m) => m[1]))];
@@ -186,6 +205,17 @@ test('real bundle: the 2x2 preset gives a|b over c|d, and 2col puts two panes si
     assert.ok(d[0] > c[0] && d[1] === c[1], 'p3 is right of p2 on the same row');
     const cells = [a, b, c, d];
     assert.ok(cells.every((x) => Math.abs(x[2] - a[2]) <= 2 && Math.abs(x[3] - a[3]) <= 2), `four equal cells, got ${JSON.stringify(cells)}`);
+  });
+});
+
+test('real bundle: with tabs in one group the last pane is on screen until showPane names another', { skip: realSkip }, async () => {
+  await withPage(async (page) => {
+    await page.evaluate(mount(['first', 'first', 'first']));
+    const front = () => page.evaluate(() => document.querySelector('.dv-content-container').textContent);
+    assert.equal(await front(), 'pane-p2');
+    assert.equal(await page.evaluate(() => window.__g.showPane('p0')), true);
+    assert.equal(await front(), 'pane-p0');
+    assert.deepEqual(await page.evaluate(() => window.__closed), [], 'nothing was closed');
   });
 });
 
