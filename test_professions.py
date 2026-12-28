@@ -45,6 +45,14 @@ class ProfessionListTest(unittest.TestCase):
             self.assertTrue(p["label"].strip(), p["id"])
             self.assertRegex(p["colour"], re.compile(r"^#[0-9A-Fa-f]{6}$"), p["id"])
 
+    def test_the_cletus_handler_profession_is_listed_with_its_marker(self):
+        entry = next(p for p in self.data["professions"] if p["id"] == "cletus-handler")
+        self.assertEqual(entry["label"], "Cletus handler")
+        self.assertEqual(entry["colour"], "#4B1E4A")
+        self.assertEqual(entry["marker"], "Cletus-Handler-")
+        others = [p["id"] for p in self.data["professions"] if p["id"] != "cletus-handler" and "marker" in p]
+        self.assertEqual(others, [])
+
     def test_orange_red_and_grey_are_reserved(self):
         self.assertEqual(professions.reserved_colours(self.data), {"critical": "#F28C28", "edits-on": "#E5383B", "disconnected": "#808080"})
 

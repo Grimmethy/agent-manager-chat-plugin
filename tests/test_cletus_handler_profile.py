@@ -1,7 +1,9 @@
 '''Checks the cletus-handler profile and its persona text. Local files only: no network, no model call, no chat wiring.'''
 import os
 import re
+import shutil
 import sys
+import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -83,6 +85,48 @@ class CletusHandlerProfileTest(unittest.TestCase):
             profile_text = f.read()
         self.assertEqual(_scan(self.persona), [])
         self.assertEqual(_scan(profile_text), [])
+
+
+class CletusHandlerSkillPageTest(unittest.TestCase):
+    '''The handler's context loads skills/chat-handler; a missing page leaves the base page and names the reason on every load.'''
+
+    def setUp(self):
+        import profession_context  # noqa: E402  (imported after the sandbox home is set)
+        self.pc = profession_context
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.profiles = os.path.join(tmp.name, 'profiles')
+        self.skills = os.path.join(tmp.name, 'skills')
+        os.makedirs(self.profiles)
+        os.makedirs(self.skills)
+        shutil.copy(PROFILE_PATH, self.profiles)
+        shutil.copy(PERSONA_PATH, self.profiles)
+        with open(PERSONA_PATH, encoding='utf-8') as f:
+            self.session = {'profession': 'cletus-handler', 'persona': f.read()}
+
+    def load(self):
+        return self.pc.load(self.session, profiles_dir=self.profiles, skills_dir=self.skills)
+
+    def test_the_profile_names_the_chat_handler_skill_page_and_it_exists(self):
+        profile, why = cletus_profiles.load_profile(PROFILE_PATH)
+        self.assertIsNone(why)
+        self.assertIn('skills/chat-handler', profile['startingPages'])
+        self.assertTrue(os.path.isfile(os.path.join(ROOT, 'skills', 'chat-handler.md')))
+
+    def test_the_page_present_is_in_the_loaded_context(self):
+        with open(os.path.join(self.skills, 'chat-handler.md'), 'w', encoding='utf-8') as f:
+            f.write('HANDLER-SKILL-BODY')
+        text, note = self.load()
+        self.assertIsNone(note)
+        self.assertIn('HANDLER-SKILL-BODY', text)
+        self.assertIn('[skills/chat-handler]', text)
+
+    def test_the_page_missing_gives_the_base_page_only_and_the_reason_on_every_load(self):
+        for _ in range(2):
+            text, note = self.load()
+            self.assertEqual(note, 'Not loaded for the cletus-handler profession: skills/chat-handler (skill page missing).')
+            self.assertEqual(text, note)
+            self.assertNotIn(self.pc.HEADER, text)
 
 
 if __name__ == '__main__':
