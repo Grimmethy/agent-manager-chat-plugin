@@ -28,6 +28,12 @@ class InternalApiError(RuntimeError):
     to catch this the same way they catch ClaudeClientError/LocalToolClientError."""
 
 
+class StreamAbortedError(InternalApiError):
+    """Raised when an open local-turn SSE stream is cut off after it was established
+    (connection dropped, transfer error mid-stream). Subclasses InternalApiError, so existing
+    `except InternalApiError` handlers still catch it."""
+
+
 def _token() -> str:
     token = os.environ.get("AGENT_MANAGER_INTERNAL_TOKEN")
     if not token:
@@ -159,6 +165,6 @@ def stream_local_turn(*, messages: list = None, prompt: str = None, max_turns: i
     except InternalApiError:
         raise
     except Exception as e:
-        # Should not happen: _request already converts RequestException to InternalApiError.
-        # This catches any unexpected error (e.g., from iter_lines) and wraps it consistently.
-        raise InternalApiError(f"internal API local-turn call failed: {e}") from e
+        # Raised while iterating an already-open stream (e.g. iter_lines after a dropped
+        # connection). Only the exception type is reported -- never the URL or token.
+        raise StreamAbortedError(f"local-turn stream aborted mid-stream ({type(e).__name__})") from e
