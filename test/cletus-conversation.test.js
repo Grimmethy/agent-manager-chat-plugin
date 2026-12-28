@@ -220,10 +220,10 @@ test('blocked -> active on a privacy-passing reply clears since', () => {
   assert.strictEqual(active.since, null);
 });
 
-test('isStopWord matches prefixes case-insensitively and ignores surrounding whitespace', () => {
-  assert.strictEqual(isStopWord('ending'), true);
+test('isStopWord matches only whole messages, case-insensitively and ignoring surrounding whitespace', () => {
+  assert.strictEqual(isStopWord('ending'), false);
   assert.strictEqual(isStopWord('  QUIT  '), true);
-  assert.strictEqual(isStopWord('Stopping'), true);
+  assert.strictEqual(isStopWord('Stopping'), false);
   assert.strictEqual(isStopWord('the end'), false);
 });
 
