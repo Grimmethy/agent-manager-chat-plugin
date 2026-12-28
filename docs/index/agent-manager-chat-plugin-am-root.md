@@ -5,8 +5,8 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 
 ## agent
 
-- `agent_client.py` -- It defines a Python client that queries session agent hosts for terminal sessions, deduplicates empty results, and cleans up stale zero-turn sessions.
-- `agent_hosts.py` -- Defines Host namedtuple and functions to parse AGENT_MANAGER_SESSION_AGENT_URLS or AGENT_MANAGER_SESSION_AGENT_URL environment variables.
+- `agent_client.py` -- A Python client that queries session agent hosts for developer terminal sessions with multi-host support and stale session cleanup.
+- `agent_hosts.py` -- Defines a Host namedtuple and functions to parse session-agent URLs from environment variables.
 
 ## build
 
@@ -19,11 +19,11 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `chat_audit.py` -- It defines regex patterns, constants, and functions to audit chat tool usage and behavioral violations.
 - `chat_consult.py` -- The file defines a module that routes conversational requests to professions using keyword matching tables.
 - `chat_sandbox.py` -- It defines chat sandbox policy functions for deciding write permissions and change routes based on edit modes.
-- `chat_sessions.py` -- A Python module defining chat session constants, imports, and a docstring explaining the chat panel's design and behavior.
+- `chat_sessions.py` -- The file defines chat session logic with constants, imports, and a docstring explaining the design.
 
 ## claude
 
-- `claude_client.py` -- A Python wrapper that shells out to a Node.js CLI module for Claude Code, passing a JSON request file.
+- `claude_client.py` -- A Python wrapper shelling out to claude-client.js with auth-safety guarantees, watched sessions, and read-only mode.
 - `claude_read_only.sh` -- It defines a shell script that executes the Claude CLI with read-only mode and limited tools.
 
 ## cletus
@@ -36,7 +36,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `cletus_community_profile.py` -- A Python module defining a Cletus community profile with rules, sources, tools, and a class for handling Discord messages.
 - `cletus_discord_config.py` -- It defines Discord config loading, status tracking, and token reading for Cletus.
 - `cletus_down_watch.py` -- Implements a one-shot down-timer that fires one alert and one task after 300 seconds.
-- `cletus_echo.py` -- The file defines a Python module that prevents a chatbot from repeating messages or reposting earlier replies.
+- `cletus_echo.py` -- It defines functions and constants for detecting and preventing message repetition and reposting.
 - `cletus_engagement.py` -- It defines classes and functions for recording Discord engagement events and submitting ideas to a brain-dump intake.
 - `cletus_figures.py` -- It defines two functions that extract numbers from context and answer text using regex patterns.
 - `cletus_freeze.py` -- It defines freeze and release functions for a state file with atomic writes and owner verification.
@@ -45,12 +45,14 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `cletus_freeze_test_support.py` -- It defines test helpers to bypass a freeze gate for tests driving cletus_reply's reply function.
 - `cletus_gateway.py` -- The file defines a gateway module with signature verification, payload validation, a queue, a limiter, and a streaming function.
 - `cletus_greeting.py` -- It defines a Greeter class that sends a templated welcome message to new Discord members through a guarded send path.
-- `cletus_grill_round.py` -- The file defines a grill round generator with prompt building, reply parsing, and constants for numbered questions and recommended answers.
-- `cletus_grill_store.py` -- A Python module defining a JSON-based grill record store with atomic writes and state validation.
+- `cletus_grill_failures.py` -- A Python module defining constants and functions to append and count JSONL records of failed grill rounds.
+- `cletus_grill_flow.py` -- A Python module implementing a grill workflow with start, round, summary, and handover steps.
+- `cletus_grill_round.py` -- The file defines a grill round generator with functions to build prompts and parse replies.
+- `cletus_grill_store.py` -- The file defines a Python module for managing grill records with state transitions and file persistence.
 - `cletus_guard_test_support.py` -- It provides test helpers that replace the production denylist and fingerprint index with temporary files during tests.
 - `cletus_handler.py` -- It defines a function handling member requests with frozen checks, privacy gates, and escalation paths.
 - `cletus_handler_page.py` -- Defines a handler page function returning persona text, open requests, and errors for a cletus-handler chat.
-- `cletus_handoff_claim.py` -- Defines regex patterns and functions to detect handoff orders, claims, and load local model facts.
+- `cletus_handoff_claim.py` -- Regex checks for handoff orders and claims, plus notes about local models and setup.
 - `cletus_history.py` -- The file defines functions to parse Discord chat history, add message links to quotes, and digest Cletus's own replies.
 - `cletus_library.py` -- A Python module defining constants, regex patterns, and helper functions for a wikilink-based library system.
 - `cletus_listed.py` -- Loads a JSON channel-to-member table and decides whether to answer an unaddressed message.
@@ -66,7 +68,8 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `cletus_requests.py` -- It defines functions to manage a JSONL request queue with file locking and tiered priority ordering.
 - `cletus_role_button.py` -- It defines classes for an opt-in Discord role button that toggles membership and records engagement events.
 - `cletus_search.py` -- A Python module implementing a word-based search over a tab-separated page registry file.
-- `cletus_snapshot.py` -- A Python module defining constants and async functions for capturing Discord messages and attachments into a snapshot file.
+- `cletus_setup_page.py` -- Builds a page listing the model, GPU, CPU, and RAM from live system sources.
+- `cletus_snapshot.py` -- The file defines a Discord bot handler that saves message discussions to context files and processes attachments.
 - `cletus_status.py` -- It defines functions that query APIs and files to produce a plain text status report.
 - `cletus_transcripts.py` -- It defines functions to append events to JSONL transcript files and to request and confirm member removals.
 - `cletus_voice.py` -- A Python module managing Cletus's voice file, note splitting, and gap task filing.
@@ -78,7 +81,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 
 ## handoff
 
-- `handoff.py` -- It defines handoff helpers for swapping the model behind a live chat, including token estimation and transcript summarization.
+- `handoff.py` -- Defines hand-off helpers for swapping chat models, including token estimation and transcript filtering.
 - `handoff_titles.py` -- It defines a pure function that resolves slugs to titles with status labels and deduplication.
 
 ## manager
@@ -93,18 +96,23 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 
 ## profession
 
-- `profession_context.py` -- It defines a function that loads wiki pages for a chosen profession and returns context text with a note for any problems.
-- `profession_select.py` -- The file defines functions to read profession options, list available skills, and choose a profession based on a profile.
+- `profession_context.py` -- Loads context pages for a chosen profession from wiki or skills directory.
+- `profession_select.py` -- A Python module that reads a professions list and applies a chosen profile's persona, provider, and model to a chat.
 
 ## question
 
-- `question_ask.py` -- Defines a QUESTION-UP marker, parses it from replies, and posts questions to a dashboard API.
-- `question_link.py` -- A Python module managing chat questions with states, file saving, and threading for delivery coordination.
+- `question_ask.py` -- The file defines a Python module with constants, a regex, a custom exception class, and functions for parsing and sending questions.
+- `question_link.py` -- The file defines functions for recording, filing, and tracking chat questions with state management and thread safety.
 
 ## session
 
 - `session_agent.py` -- A Python module that discovers local Claude Code sessions and serves them over HTTP with Server-Sent Events.
 - `session_index.py` -- It defines functions to manage a JSON session index, archive sessions, and list or search session rows.
+
+## template
+
+- `template_parser.py` -- Defines regex-based parsing and validation for SAVE-TEMPLATE blocks with no I/O or HTTP dependencies.
+- `template_store.py` -- It contains Python code for saving reusable templates into PromptForge apps via a registry and HTTP API.
 
 ## test
 
@@ -115,59 +123,66 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `test_agent_client.py` -- Tests agent_client.py and terminal-sessions routes against a real session_agent server using synthetic fixtures.
 - `test_agent_client_events.py` -- Tests per-host SSE event streams with two stub servers asserting token isolation and event filtering.
 - `test_agent_client_multihost.py` -- A Python test file with multi-host stub HTTP agents and unittest cases for agent_client.
+- `test_agent_hosts.py` -- Tests resolve_host behavior for known names, single hosts, multiple hosts, unknown names, and no hosts.
 - `test_app_glue.py` -- Tests for app.py's read_env_file, read_json_safe, parse_hb_timestamp, and active project setting functions.
 - `test_app_integration.py` -- Integration tests for session-agent routes using a real HTTP server and Flask test client.
-- `test_chat_claude_timeout.py` -- Tests for Chat Claude timeout handling, mocking subprocess and generate to verify timeout propagation and error messages.
+- `test_chat_claude_timeout.py` -- It contains Python unittest test cases for claude_client timeout handling and chat session timeout configuration.
 - `test_chat_consult.py` -- A Python unittest file testing chat_consult module's action classification and consultation routing logic.
 - `test_chat_edits_enforcement.py` -- A Python test file that verifies chat edits enforcement behavior through mocked Claude and local tool interactions.
 - `test_chat_effects.py` -- It defines four unittest test cases verifying static chat-effects files, CSS colour variables, documentation content, and absence of timers.
+- `test_chat_limit_fallback.py` -- A Python unittest that verifies a Claude usage limit triggers a single local model fallback with no second retry on failure.
 - `test_chat_page.py` -- A Python unittest file verifying the chat page HTML contains a viewport meta tag, inline favicon, and a multi-panes flag script.
 - `test_chat_paragraphs.py` -- A test verifying that each streamed paragraph receives its own distinct arrival timestamp rather than a single shared stamp.
 - `test_chat_readonly.py` -- A Python test file defining three unittest classes that verify read-only chat session behavior.
 - `test_chat_routes.py` -- A Python test file containing three test classes for chat route endpoints with mocked session storage and streaming.
-- `test_chat_routes_preempt_stream.py` -- A Python unittest file testing SSE streaming ordering and preempt behavior for a chat API endpoint.
+- `test_chat_routes_preempt_stream.py` -- Tests that SSE streaming starts before preempt calls and that preempt failures are logged without error frames.
 - `test_chat_routes_reserve_divergence.py` -- Tests POST /api/chat/<id>/reserve for AC-4 divergence, happy path, and failing server call.
 - `test_chat_routes_reserve_timeout.py` -- A Python unit test file verifying default and explicit timeout values for API client reserve calls and chat route message handling.
-- `test_chat_routes_swap.py` -- The file contains Python unittest tests for a chat swap API endpoint with mocked dependencies.
+- `test_chat_routes_swap.py` -- A Python test file with docstring and unittest classes for POST /api/chat/<id>/swap route validation and reservation behavior.
 - `test_chat_sandbox.py` -- The file contains Python unit tests for chat_sandbox policy resolution, write checks, and change checks.
-- `test_chat_sessions.py` -- The file contains Python unit tests for chat_sessions footer logic and stream message cleaning.
+- `test_chat_sessions.py` -- The file contains Python unit tests for chat sessions stream footer logic and message store cleaning.
 - `test_chat_sessions_account.py` -- It is a Python unittest file testing account selection logic in chat_sessions._send_claude with mocked dependencies.
 - `test_chat_sessions_schema.py` -- It contains Python unit tests for a chat sessions schema migration function and session reading behavior.
 - `test_chat_sessions_swap.py` -- A Python unittest file testing the chat_sessions.swap_session function with fake data.
-- `test_chat_stop.py` -- It tests POST /api/chat/<id>/stop and the stop check in the message stream using faked chat_sessions.stream_message and internal_api_client.preempt.
+- `test_chat_stop.py` -- A Python test file containing unit tests for a chat stop feature with mocked dependencies.
 - `test_chat_turn_timings.py` -- It contains Python unit tests for per-turn chat timings with a scripted clock.
 - `test_chat_unfinished_turns.py` -- It is a Python unittest file testing chat session handling for unfinished assistant turns.
 - `test_chat_unrequested_writes.py` -- A Python test file containing unittest cases for chat audit unrequested write detection logic.
-- `test_claude_client_account.py` -- Tests claude_client.generate's token_file parameter behavior using mocked subprocess calls.
+- `test_claude_client_account.py` -- Python unittests verifying token_file behavior in claude_client.generate via mocked subprocess.run.
 - `test_claude_client_config_import.py` -- A Python unittest file testing that claude_client and config modules correctly resolve CORE_REPO_ROOT from environment variables and defaults.
 - `test_cletus_calendar.py` -- Unit tests for the calendar module checking business day math and context formatting.
 - `test_cletus_characters.py` -- A Python test file that verifies the character book loading, filtering, and private text removal logic.
 - `test_cletus_community.py` -- Tests for the community profile module including place checks, reply routing, and draft filtering.
 - `test_cletus_down_watch.py` -- Tests DownWatch with fake clock, timer factory, and alert/task collectors.
-- `test_cletus_echo.py` -- The file contains Python unit tests for a Discord bot echo prevention module.
+- `test_cletus_echo.py` -- The file contains Python unit tests for the cletus_echo module's reply deduplication, stripping, and guard functions.
 - `test_cletus_engagement.py` -- Tests for EngagementTracker's record method covering event types, validation, stringification, and queue behavior.
 - `test_cletus_gateway.py` -- It contains Python unittest tests for a Cletus gateway module covering signatures, payloads, queueing, and routing.
 - `test_cletus_greeting.py` -- The file contains Python unit tests for a greeting feature using fake Discord objects and mocks.
+- `test_cletus_grill_failures.py` -- A Python test file using unittest to verify failure recording, counting, and flow integration without external services.
+- `test_cletus_grill_reply.py` -- It contains Python unit tests for a grill flow and store using fakes for send, generate, and file_request.
 - `test_cletus_grill_round.py` -- It contains Python unit tests for a grill round module with a fake generator and temporary HOME.
 - `test_cletus_grill_store.py` -- Tests for cletus_grill_store verifying grill record creation, state transitions, and error handling in a temporary state folder.
 - `test_cletus_handler_handoff.py` -- Tests handler handoff logic for filing owner orders and redrafting non-requests.
 - `test_cletus_handler_page.py` -- Tests handler page generation and handler chat session handling with mocked state.
 - `test_cletus_handler_passthrough.py` -- Tests the handler handoff text and pass note stripping using mocked network and file request functions.
-- `test_cletus_history.py` -- It contains Python unit tests for the cletus_history module's chat reading and link formatting.
+- `test_cletus_handler_profile.py` -- A Python unittest that verifies the shipped cletus-handler profile loads and configures a new chat with claude, sonnet, and local fallback.
+- `test_cletus_history.py` -- It contains Python unittest tests for the cletus_history module's conversation history reading and link formatting.
 - `test_cletus_library.py` -- A Python unittest file testing a library's slug resolution, search, and conversation features with mocked wikilink commands.
 - `test_cletus_long_message.py` -- It contains Python unit tests for handling long Discord messages and reading message history.
 - `test_cletus_member_messages.py` -- Tests for the member reply module covering privacy checks, task filing, and error handling.
-- `test_cletus_orders.py` -- A Python test file containing unit tests for Cletus order handling, reply gating, pass rules, and reply list management.
+- `test_cletus_orders.py` -- A Python unittest file testing order handling, reply gating, pass rules, and reply list logic.
 - `test_cletus_outcome_ledger.py` -- A Python test file verifying the outcome ledger appends records correctly and handles failures.
+- `test_cletus_owner_address.py` -- Unit tests verifying Cletus replies only to owner messages that name, mention or reply to him.
 - `test_cletus_pools.py` -- It contains Python unit tests for the cletus_pools module including channel and audience test classes.
 - `test_cletus_profiles.py` -- The file defines unit tests for a cletus_profiles module covering profile loading, validation, and session offers.
 - `test_cletus_prompt.py` -- A Python test file containing unit tests for the Cletus gateway prompt and model stream functionality.
-- `test_cletus_reply.py` -- It contains Python unit tests for a Discord bot's reply splitting and posting logic.
+- `test_cletus_reply.py` -- The file contains Python unit tests for a Discord bot's reply functionality, including message splitting and channel posting logic.
 - `test_cletus_requests.py` -- The file contains Python unit tests for Cletus request handling, including reply, list, and history tests.
 - `test_cletus_role_button.py` -- It contains Python test code for an opt-in role button module with a fake Discord client and engagement tracker tests.
 - `test_cletus_search.py` -- A Python unittest file testing the word search function with various query and edge cases.
 - `test_cletus_send_routing.py` -- A Python test file that uses AST parsing to verify all Discord send calls are routed through a specific guard function.
-- `test_cletus_snapshot.py` -- A Python unittest file testing cletus_snapshot with helpers and test classes.
+- `test_cletus_setup_page.py` -- Tests that the setup page includes values and excludes private information.
+- `test_cletus_snapshot.py` -- A Python unittest file testing cletus_snapshot with helpers for messages, rooms, and request handling.
 - `test_cletus_status.py` -- A Python test file with mock API data, test classes, and a truncated final test method.
 - `test_cletus_thread.py` -- The file contains Python unittest tests for Cletus thread behavior including repeat detection and channel history simulation.
 - `test_cletus_transcript_dir.py` -- Tests loading Discord config and resolving transcript directory paths.
@@ -180,7 +195,8 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `test_developer_ceo_profiles.py` -- Tests for developer and CEO profiles including cloud rules and profession selection.
 - `test_discord_gateway.py` -- The file contains Python unit tests for a Discord gateway module, including config, connection, placeholder, and routing test classes.
 - `test_gitattributes.py` -- A Python test that builds git repos to verify VERIFY.md merge=union prevents conflicts when two branches append to the file.
-- `test_handoff.py` -- It contains unittest test cases for handoff.py functions including window_tokens, estimate_tokens, transcript_tokens, needs_summary, and build_handoff.
+- `test_handler_chat_mobile.py` -- Python unittest file testing a handler page's 375px CSS and JS without network access.
+- `test_handoff.py` -- It contains Python unittest test cases for handoff.py functions including window_tokens, estimate_tokens, transcript_tokens, needs_summary, build_handoff, and is_plain_row.
 - `test_handoff_titles.py` -- Tests for handoff_titles.resolve_handoff covering access control, invalid slugs, resolver errors, and deduplication.
 - `test_internal_api_client.py` -- It contains Python unittest test cases for an internal API client module.
 - `test_item_chats.py` -- A Python unittest file testing item_chats and chat_sessions functions with mocked busy sessions.
@@ -194,13 +210,13 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `test_outgoing_index.py` -- The file contains Python unit tests for a private-code index and filter using git repositories and SQLite.
 - `test_outreach_posting.py` -- A Python unittest file testing the outreach_posting module's daily summary, project thread, quiet update, and posted route functionality.
 - `test_profession_context.py` -- A Python unittest file testing profession context loading with mocked wikilink commands and temporary profiles.
-- `test_profession_select.py` -- A Python unittest file testing profession selection logic with mocked storage and file-based profiles.
-- `test_professions.py` -- Tests the profession colour list ensures distinct colours and no reserved colours are used by professions.
+- `test_profession_select.py` -- A Python unittest file testing profession selection logic with mocked storage and static profile data.
+- `test_professions.py` -- Tests profession colours for distinctness, reserved colour avoidance, and file serving.
 - `test_question_ask.py` -- Tests for parsing questions, checking applicability, and sending questions via an internal API client.
 - `test_question_ask_gate.py` -- Tests that sending a question raises QuestionNotSent when the chat is disconnected from its manager.
-- `test_question_link.py` -- A Python test file importing modules and defining test classes with setUp methods and test methods.
+- `test_question_link.py` -- The file defines unit tests for question linking, including a class with setUp methods, helper functions, and test cases.
 - `test_relay_service.py` -- The file defines test classes and methods for a relay service using stub browser and model.
-- `test_relay_service_safe_append.py` -- A Python test file verifying relay service transcript appending uses safe_append_event correctly.
+- `test_relay_service_safe_append.py` -- Unit tests for relay_service transcript appending, including failure and happy-path scenarios.
 - `test_restore_plan.py` -- A Python test file verifying restore_plan.build_plan behavior with mocked storage and session files.
 - `test_session_agent.py` -- The file contains Python unit tests for a session_agent module, including helper tests, row tests, and session tests.
 - `test_session_index.py` -- The file contains Python unit tests for session index rebuilding, listing, archiving, and unsafe ID refusal.
@@ -212,6 +228,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `test_spend_report.py` -- Tests for spend_report.build_report covering accounts, lanes, warnings, professions, and data sanitization.
 - `test_spend_report_routes.py` -- It contains Python unit tests for the GET /api/chat/spend-report Flask route.
 - `test_statusline_writer.py` -- A Python test file defining unittest cases for a statusline writer module's snapshot, extraction, and CLI functions.
+- `test_template_parser.py` -- Tests parsing, validation, isolation, and registry passing for the template parser module.
 - `test_template_store.py` -- Tests for template_store extract_proposals and save_proposal functions with mocked HTTP responses.
 - `test_tool_log.py` -- It contains Python unit tests for tool_log.summarize_tool_calls and chat_sessions.stream_message behavior.
 - `test_usage.py` -- Tests for usage.read_usage covering percent handling, reset boundaries, stale flags, and round-trip through the real writer.
@@ -227,7 +244,7 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `VERIFY.md` -- The file describes manual verification steps for a session agent, model swap, and multi-host terminal sessions.
 - `accounts.py` -- A Python module providing account registry functions with JSON persistence, validation, and secure file operations.
 - `adopt_fork.py` -- It defines a pure plan_fork function that validates inputs and returns a dictionary with command line arguments for forking a terminal session.
-- `app.py` -- Flask app with helper functions for env parsing, timestamp normalization, and directory resolution for a chat plugin.
+- `app.py` -- A Python module defining Flask routes, state directory setup, and utility functions for an agent-manager chat plugin.
 - `approval_flow.py` -- A Python class that tracks brief approval counts and rates, with methods to approve briefs and check if a threshold is reached for auto-approval.
 - `browser_client.py` -- It defines a BrowserClient interface and a StubBrowserClient subclass with type_into_chat, wait_for_reply, get_chat_content, and take_screenshot methods.
 - `config.py` -- Defines a shared path constant CORE_REPO_ROOT resolved from an environment variable or default media path.
@@ -254,7 +271,6 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `spend_report.py` -- A Python module defining a pure function that builds a spend report from accounts, usages, and lane counts.
 - `statusline_writer.py` -- It defines functions to extract session context and rate limits from a JSON payload and write snapshots atomically.
 - `stop_mechanism.py` -- A Python class defining a signal-based stop mechanism with attributes for stop state, reason, and listeners.
-- `template_store.py` -- It defines a Python module that parses SAVE-TEMPLATE blocks and saves them to a remote API.
 - `tool_log.py` -- It defines functions to summarize tool calls with scrubbed arguments and outcomes, plus a function to scrub output text.
 - `usage.py` -- It defines a Python function that reads a JSON file containing per-account usage limits and returns a processed snapshot.
 - `wikilink_resolver.py` -- It defines a wikilink resolver that reads a TOML config, calls a wikilink command, and returns page titles or Closed objects.
