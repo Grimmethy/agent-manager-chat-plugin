@@ -29,7 +29,7 @@ class ManagerSummaryTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
         self.sid = chat_sessions.start_new_conversation(self.dir, ["."])["id"]
-        self.fail = False
+        self.dashboard_down = False
         self.posts = []
         patcher = mock.patch.object(internal_api_client, "_request", side_effect=self._fake_request)
         patcher.start()
@@ -37,7 +37,7 @@ class ManagerSummaryTest(unittest.TestCase):
 
     def _fake_request(self, method, url, **kwargs):
         self.posts.append({"method": method, "url": url, **kwargs})
-        if self.fail:
+        if self.dashboard_down:
             raise internal_api_client.InternalApiError("dashboard down")
         return mock.Mock()
 
@@ -82,7 +82,7 @@ class ManagerSummaryTest(unittest.TestCase):
         self.assertEqual(out["noTimestamp"], 1)
 
     def test_keep_on_failure(self):
-        self.fail = True
+        self.dashboard_down = True
         told = manager_summary.on_reconnect(self.sid, CUT, self._session(self._row("user", "q?")), self.dir)
         self.assertIs(told, False)
         self.assertEqual(json.loads(self._pending().read_text(encoding="utf-8"))["lines"], ["Owner: q?"])
@@ -90,9 +90,9 @@ class ManagerSummaryTest(unittest.TestCase):
         self.assertFalse(manager_summary.told_for(self.sid, self.dir))
 
     def test_pending_sent_with_no_new_turns(self):
-        self.fail = True
+        self.dashboard_down = True
         manager_summary.on_reconnect(self.sid, CUT, self._session(self._row("assistant", "answer")), self.dir)
-        self.fail = False
+        self.dashboard_down = False
         told = manager_summary.on_reconnect(self.sid, CUT, self._session(), self.dir)
         self.assertIs(told, True)
         self.assertEqual(len(self.posts), 2)
@@ -100,9 +100,9 @@ class ManagerSummaryTest(unittest.TestCase):
         self.assertFalse(self._pending().exists())
 
     def test_archive_on_success(self):
-        self.fail = True
+        self.dashboard_down = True
         manager_summary.on_reconnect(self.sid, CUT, self._session(self._row("assistant", "answer")), self.dir)
-        self.fail = False
+        self.dashboard_down = False
         manager_summary.on_reconnect(self.sid, CUT, self._session(), self.dir)
         archived = self._archived()
         self.assertEqual(len(archived), 1)
