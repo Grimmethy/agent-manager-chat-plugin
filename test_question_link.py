@@ -516,6 +516,11 @@ class EventsTest(Base):
         question_link.notify(SID)
         self.assertEqual(json.loads(next(stream)[6:]), {"chats": [SID]})
 
+    def test_the_end_of_an_ordinary_turn_is_told_with_no_answer_waiting(self):
+        version, _ = question_link.wait_for_change(0, 0)
+        question_link._turn_ended(self.storage, SID)
+        self.assertEqual(question_link.wait_for_change(version, 0)[1], [SID])
+
     def test_the_route_is_an_event_stream(self):
         response = self.client.get("/api/chat/question-events", buffered=False)
         self.assertEqual(response.mimetype, "text/event-stream")

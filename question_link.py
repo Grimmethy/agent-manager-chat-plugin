@@ -277,6 +277,7 @@ def replying(chat_id: str) -> bool:
 
 
 def _turn_ended(storage_dir: Path, chat_id: str):
+    notify(chat_id)  # a screen that shows "Replying..." for a turn it did not start, or lost sight of, reads again
     if not getattr(_local, "answer_turn", False):  # an answer turn carries on by itself in _answer_turn
         deliver(storage_dir, chat_id)
 
