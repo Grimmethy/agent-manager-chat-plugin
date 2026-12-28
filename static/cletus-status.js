@@ -4,11 +4,15 @@ const showCletusStatus = (text) => {
   chip.type = 'button';
   chip.className = 'cletus-discord-status';
   chip.textContent = 'Cletus on Discord: ' + text;
-  chip.style.cssText = 'position:fixed;left:8px;right:8px;bottom:8px;z-index:1000;padding:8px 10px;'
+  chip.style.cssText = 'display:block;width:100%;box-sizing:border-box;margin:0 0 8px;padding:8px 10px;'
     + 'font:12px/1.4 sans-serif;text-align:left;overflow-wrap:anywhere;background:#3a2a10;color:#ffd98a;'
     + 'border:1px solid #7a5a1a;border-radius:6px;';
   chip.addEventListener('click', () => chip.remove());
-  document.body.appendChild(chip);
+  // Put the strip on its own row directly above the chat send row, so it never
+  // covers the message box or its buttons. Fall back to the body only if the row is absent.
+  const row = document.querySelector('.chat-send-row');
+  if (row && row.parentNode) row.parentNode.insertBefore(chip, row);
+  else document.body.appendChild(chip);
 };
 
 (async () => {
