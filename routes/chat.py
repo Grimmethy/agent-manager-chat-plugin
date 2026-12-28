@@ -1,8 +1,10 @@
-from flask import Blueprint, Response, abort, jsonify, request, session, stream_with_context
+from flask import Blueprint, Response, abort, copy_current_request_context, jsonify, request, session, stream_with_context
 
 import json
 import os
+import queue
 import sys
+import threading
 from pathlib import Path
 
 import requests
@@ -593,7 +595,29 @@ def api_chat_message(session_id):
         except InternalApiError as e:  # noqa: BLE001 -- best-effort refresh, never block the turn
             print(f"[chat-reserve] refresh failed (non-fatal): {e}", file=sys.stderr, flush=True)
 
-    return Response(stream_with_context(generate()), mimetype="text/event-stream")
+    return Response(_run_detached(generate()), mimetype="text/event-stream")
+
+
+def _run_detached(frames):
+    """Runs the turn's frame generator to its end in its own thread; the response only reads what it produces. A page that is closed, reloaded or
+    loses its signal ends the reading, not the turn: the answer is still stored, and the page shows it when it is opened again. Only Stop
+    (POST .../stop) ends a turn early."""
+    out = queue.Queue()
+    done = object()
+
+    @copy_current_request_context
+    def run():
+        try:
+            for frame in frames:
+                out.put(frame)
+        except Exception as e:  # noqa: BLE001 -- the page must never wait for a turn that is gone
+            print(f"[chat-turn] {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+            out.put(f"data: {json.dumps({'type': 'error', 'error': f'{type(e).__name__}: {e}'})}\n\n")
+        finally:
+            out.put(done)
+
+    threading.Thread(target=run, name="chat-turn", daemon=True).start()
+    return iter(out.get, done)
 
 
 @chat_bp.route("/api/chat/<session_id>/reserve", methods=["POST"])
