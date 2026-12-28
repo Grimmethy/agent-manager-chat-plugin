@@ -678,6 +678,19 @@ _EDITS_OFF_NOTE = ("Edits are off for this chat: from now on you can only Read, 
                    "command, so do not say you did.")
 
 
+STEP_LIMIT_NOTE = 'This reply reached its step limit, so only the text written before that point is shown. Ask the chat to go on to continue.'
+
+
+def _step_limit_partial_reply(session, error, size_before):
+    '''The text Claude wrote in this reply when it failed at the step limit, plus a note. None for any other failure, a missing or unreadable session file, or a reply with no text.'''
+    if not claude_client.is_step_limit(error):
+        return None
+    text = claude_client.assistant_text_since(session.get('claudeSessionId'), size_before)
+    if not text:
+        return None
+    return text + '\n\n' + STEP_LIMIT_NOTE
+
+
 def _send_claude(session: dict, message: str, storage_dir: Path, context: str = "") -> str:
     started = time.time()
     roots = session.get("roots") or [session["repoRoot"]]
@@ -1540,21 +1553,30 @@ def _stream_message_turn(storage_dir: Path, session: dict, message: str, clock=N
     reply_parts = []
     result_box = {}
     if session["provider"] == PROVIDER_CLAUDE:
+        # Size of the Claude session file before this reply: a step-limit failure keeps only the text this reply wrote after it.
+        session_size_before = claude_client.session_file_size(session.get("claudeSessionId"))
         try:
             reply = _send_claude(session, message, storage_dir, context)
         except claude_client.ClaudeClientError as e:
-            # A limit on Claude continues this same turn once on the local model when the profile names local as its fallback.
-            # The chat keeps its provider; the local run gets a copy with no model, so Claude's model name is not sent to local.
+            # A step limit keeps the text this reply already wrote, read from the session file, instead of only the error.
+            partial = None
             if session.get("fallbackProvider") != PROVIDER_LOCAL or limit_errors.classify(str(e))["kind"] is None:
-                raise
-            local_session = dict(session, provider=PROVIDER_LOCAL, model=None)
-            pieces = []
-            for item in _stream_local(local_session, message, result_box, context):
-                if isinstance(item, dict):
-                    yield item
-                else:
-                    pieces.append(item)
-            reply = "Claude hit its usage limit, so this turn continued on the local model.\n\n" + "".join(pieces)
+                partial = _step_limit_partial_reply(session, e, session_size_before)
+                if partial is None:
+                    raise
+            if partial is not None:
+                reply = partial
+            else:
+                # A limit on Claude continues this same turn once on the local model when the profile names local as its fallback.
+                # The chat keeps its provider; the local run gets a copy with no model, so Claude's model name is not sent to local.
+                local_session = dict(session, provider=PROVIDER_LOCAL, model=None)
+                pieces = []
+                for item in _stream_local(local_session, message, result_box, context):
+                    if isinstance(item, dict):
+                        yield item
+                    else:
+                        pieces.append(item)
+                reply = "Claude hit its usage limit, so this turn continued on the local model.\n\n" + "".join(pieces)
         reply_parts.append(reply)
         session["transcript"][-1]["text"] = reply
         session["transcript"][-1]["paragraph_times"] = [clock()] * _paragraph_count(reply)
