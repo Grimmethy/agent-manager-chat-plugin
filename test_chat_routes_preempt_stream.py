@@ -8,6 +8,7 @@ Run: .venv/bin/python -m unittest test_chat_routes_preempt_stream -v
 import json
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -62,14 +63,19 @@ class PreemptStreamTest(unittest.TestCase):
             self.addCleanup(p.stop)
         return self.client.post(f"/api/chat/{SID}/message", json={"message": "hi"}, buffered=False)
 
-    def test_the_first_bytes_go_out_before_preempt_is_called(self):
-        resp = self._post()
+    def test_the_first_bytes_do_not_wait_for_preempt(self):
+        read = threading.Event()
+
+        def preempt():
+            self.calls.append("after the first bytes" if read.wait(5) else "the first bytes waited for preempt")
+            return ["worker-1"]
+        resp = self._post(preempt=preempt)
         stream = iter(resp.response)
         first = next(stream)
+        read.set()
         self.assertTrue(bytes(first).startswith(b": working"), first)
-        self.assertEqual(self.calls, [], "preempt must not have run before the first chunk reached the client")
         rest = [bytes(c).decode() for c in stream]
-        self.assertEqual(self.calls, ["preempt"])
+        self.assertEqual(self.calls, ["after the first bytes"])
         self.assertEqual([f["type"] for f in _frames(rest)], ["preempt", "chunk", "final"])
 
     def test_a_failed_preempt_is_logged_not_sent_as_an_error_frame(self):
@@ -84,6 +90,13 @@ class PreemptStreamTest(unittest.TestCase):
         resp = self._post(preempt=lambda: [])
         chunks = [bytes(c).decode() for c in resp.response]
         self.assertEqual([f["type"] for f in _frames(chunks)], ["chunk", "final"])
+
+    def test_an_exception_outside_the_turn_still_sends_an_error_frame(self):
+        resp = self._post(preempt=mock.Mock(side_effect=ValueError("boom")))
+        chunks = [bytes(c).decode() for c in resp.response]
+        frames = _frames(chunks)
+        self.assertEqual([f["type"] for f in frames], ["error"])
+        self.assertIn("ValueError: boom", frames[0]["error"])
 
     def test_a_claude_turn_never_calls_preempt_and_sends_no_comment(self):
         resp = self._post(provider="claude")
