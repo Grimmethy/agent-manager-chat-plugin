@@ -56,6 +56,59 @@ test('a stalled stream is aborted after the idle window and the pending read rej
   idle.stop();
 });
 
+test('stop() before the window ends cancels the timer: nothing fires later', () => {
+  const sched = fakeScheduler();
+  const controller = new AbortController();
+  const idle = createIdleGuard(controller, { windowMs: STREAM_IDLE_MS, setTimer: sched.setTimer, clearTimer: sched.clearTimer });
+  idle.touch();
+  sched.advance(STREAM_IDLE_MS - 1);
+  assert.equal(sched.pending, 1, 'timer is armed before stop');
+  idle.stop();
+  assert.equal(sched.pending, 0, 'stop clears the armed timer');
+  sched.advance(STREAM_IDLE_MS * 2);
+  assert.equal(controller.signal.aborted, false, 'not aborted after stop');
+  assert.equal(idle.fired, false);
+});
+
+test('touch() re-arms the window from the latest chunk', () => {
+  const sched = fakeScheduler();
+  const controller = new AbortController();
+  const idle = createIdleGuard(controller, { windowMs: STREAM_IDLE_MS, setTimer: sched.setTimer, clearTimer: sched.clearTimer });
+  idle.touch();
+  sched.advance(STREAM_IDLE_MS - 1);
+  idle.touch();
+  sched.advance(STREAM_IDLE_MS - 1);
+  assert.equal(controller.signal.aborted, false, 'the second touch restarted the window');
+  sched.advance(1);
+  assert.equal(controller.signal.aborted, true, 'aborted one full window after the last touch');
+  assert.equal(idle.fired, true);
+});
+
+test('fired stays true after the abort and stop() keeps it true', () => {
+  const sched = fakeScheduler();
+  const controller = new AbortController();
+  const idle = createIdleGuard(controller, { windowMs: STREAM_IDLE_MS, setTimer: sched.setTimer, clearTimer: sched.clearTimer });
+  idle.touch();
+  sched.advance(STREAM_IDLE_MS);
+  assert.equal(idle.fired, true);
+  idle.stop();
+  assert.equal(idle.fired, true, 'fired is not reset by stop');
+  assert.equal(sched.pending, 0);
+});
+
+test('touch() after stop() does not re-arm: no timer, no abort, fired stays false', () => {
+  const sched = fakeScheduler();
+  const controller = new AbortController();
+  const idle = createIdleGuard(controller, { windowMs: STREAM_IDLE_MS, setTimer: sched.setTimer, clearTimer: sched.clearTimer });
+  idle.touch();
+  idle.stop();
+  idle.touch();
+  assert.equal(sched.pending, 0, 'touch after stop arms nothing');
+  sched.advance(STREAM_IDLE_MS * 2);
+  assert.equal(controller.signal.aborted, false, 'a finished request is never aborted');
+  assert.equal(idle.fired, false);
+});
+
 test('a steady stream that chunks faster than the window is never aborted', async () => {
   const sched = fakeScheduler();
   const controller = new AbortController();
