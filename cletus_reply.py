@@ -360,6 +360,8 @@ class _LocalModel:
         text = (f"{system}\n\nStatus report, read just now (use it only when the owner asks about the work):\n"
                 f"{report}{earlier}{notice}\n\nThe owner now says: {prompt['user']}\n\nCletus:")
         facts = await asyncio.to_thread(cletus_handoff_claim.facts_note, prompt['user'])
+        setup = await asyncio.to_thread(cletus_handoff_claim.setup_note, prompt['user'])  # the model and machine page, for a question about them
+        facts = '\n\n'.join(part for part in (facts, setup) if part)
         if facts:
             text = text.replace('\n\nThe owner now says: ', f'\n\n{facts}\n\nThe owner now says: ', 1)
         handoff = cletus_handoff_claim.is_handoff_order(self._order)  # an order to send it to the handler is always filed

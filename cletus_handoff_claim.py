@@ -6,6 +6,8 @@ phrase checks; cletus_reply does the filing and the redraft. It also finds the m
 import os
 import re
 
+import cletus_setup_page
+
 ORDER = re.compile(r"\b(?:tell|send|pass|forward|give|hand|relay|report)\b[^.?!\n]{0,100}?\b(?:your|the|my)\s+handler\b", re.I)
 CLAIM = re.compile(r"\b(?:passing|passed|pass(?:ing|ed)? on|sending|sent|forwarding|forwarded|handing|handed|filed|filing|queued|queuing)\b"
                    r"[^.\n]{0,60}\bhandler\b", re.I)
@@ -27,6 +29,17 @@ def is_handoff_order(order):
 def claims_handoff(reply):
     '''True when the reply says it passed, sent, filed or queued something for the handler.'''
     return CLAIM.search(reply or '') is not None
+
+
+_SETUP_WORDS = re.compile(r'\b(?:model|hardware|gpu|graphics card|vram|cpu|processor|machine|ram)\b', re.I)
+
+
+def setup_note(question, readers=None):
+    '''The page of the model and machine Cletus runs on, for a question about them, or '' for any other question.'''
+    text = question or ''
+    if not (_MODEL_WORDS.search(text) or _SETUP_WORDS.search(text)):
+        return ''
+    return cletus_setup_page.build_page(**(readers or {}))
 
 
 def facts_note(question):
