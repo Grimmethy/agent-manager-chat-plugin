@@ -732,9 +732,7 @@ def _send_claude(session: dict, message: str, storage_dir: Path, context: str = 
         if (earlier and earlier[-1].get("role") == "user"
                 and earlier[-1].get("text") == message):
             earlier.pop()
-        plain_earlier = [row for row in earlier
-                         if isinstance(row, dict) and not row.get("error")
-                         and row.get("marker") is not True]
+        plain_earlier = [row for row in earlier if handoff.is_plain_row(row)]
         if plain_earlier:
             summary = session.get("summary") or {}
             handoff_text = handoff.build_handoff(
@@ -1039,13 +1037,10 @@ def _build_local_messages(session: dict, message: str, context: str = "") -> lis
             })
     recent = transcript[len(transcript) - CHAT_RECENT_TURNS_KEPT:] if trimmed_count else transcript
     for turn in recent:
-        if turn.get("error"):
-            continue  # recorded failure notices are for the human, never replayed to the model
-        if turn.get("marker") is True:
-            # swap_session()'s audit rows are for the human (and the swaps log), never
-            # re-sent to the model -- keyed strictly on the boolean flag, exactly like
-            # the error-row skip above; a real row whose text merely contains the word
-            # "marker" has no marker key and is replayed normally.
+        if not handoff.is_plain_row(turn):
+            # failure notices (truthy "error") and swap_session() audit rows ("marker" is
+            # True) are for the human, never re-sent to the model. The skip rule lives in
+            # handoff.is_plain_row, shared with the hand-off builder, so the two cannot drift.
             continue
         role = "assistant" if turn["role"] == "assistant" else "user"
         messages.append({"role": role, "content": turn["text"] + command_runs.context_note(turn)})
@@ -1098,9 +1093,7 @@ def summarize_older(storage_dir: Path, session_id: str, summarizer=None):
     if not handoff.needs_summary(transcript, session.get("provider") or PROVIDER_LOCAL):
         return session  # transcript fits the current provider's window: skip
     older = transcript[:up_to]
-    plain = [row for row in older
-             if isinstance(row, dict) and not row.get("error")
-             and row.get("marker") is not True]
+    plain = [row for row in older if handoff.is_plain_row(row)]
     if not plain:
         return session  # older rows exist but hold nothing summarisable
     text = "\n".join(

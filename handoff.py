@@ -3,7 +3,7 @@
 No I/O here: transcript rows are the same dicts `chat_sessions.py` stores --
 `{"role": "user"|"assistant", "text": ...}` -- where a failure notice row carries a
 truthy `"error"` key and `swap_session`'s audit row carries `"marker": True` (both
-skips mirror `_build_local_messages` in chat_sessions.py). No environment access
+skips are applied by `is_plain_row`, which `chat_sessions._build_local_messages` calls). No environment access
 except `window_tokens`, and no file/network access at all.
 
 New environment variables (read per call, by `window_tokens` only):
@@ -49,7 +49,7 @@ def estimate_tokens(text):
     return math.ceil(len(text or "") / 4)
 
 
-def _is_plain_row(row):
+def is_plain_row(row):
     """True for a normal user/assistant turn -- not a failure notice and not a
     swap_session audit marker (the exact two skips chat_sessions._build_local_messages uses)."""
     if not isinstance(row, dict):
@@ -65,7 +65,7 @@ def transcript_tokens(transcript):
     """Sum of estimate_tokens over every non-error, non-marker row."""
     total = 0
     for row in transcript or []:
-        if _is_plain_row(row):
+        if is_plain_row(row):
             total += estimate_tokens(row.get("text") or "")
     return total
 
@@ -82,7 +82,7 @@ def build_handoff(transcript, summary_text, keep_turns, max_tokens):
     dropping the oldest kept rows until the whole thing fits `max_tokens`, and one line
     stating how many earlier rows are not included. An empty transcript returns the
     header line only and never raises."""
-    plain = [row for row in (transcript or []) if _is_plain_row(row)]
+    plain = [row for row in (transcript or []) if is_plain_row(row)]
     if keep_turns and keep_turns > 0:
         kept = plain[-keep_turns:]
     else:
