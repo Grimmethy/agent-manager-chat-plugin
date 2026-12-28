@@ -90,7 +90,8 @@ def _speaker(author, owner_id, own_id, by_handler=False):
         return 'owner'
     if own_id is not None and str(author.id) == str(own_id):
         return 'you (Cletus), checked result from your handler' if by_handler else 'you (Cletus)'
-    return f"member {getattr(author, 'display_name', author.id)}"
+    name = re.sub(r'[\x00-\x1f\x7f]', ' ', str(getattr(author, 'display_name', '') or '')).strip()  # a name is data: no line breaks or control characters
+    return f'member {name or author.id}'
 
 
 def _digest_words(words):

@@ -287,8 +287,9 @@ def _with_sentence(prompt, sentence):
 class _LocalModel:
     '''The model_client the Community profile expects. Local only: its second-chance cloud model is refused.'''
 
-    def __init__(self, generate, status, history='', voice_file='', order='', message=None, pools=None, book=None, persona=''):
+    def __init__(self, generate, status, history='', voice_file='', order='', message=None, pools=None, book=None, persona='', owner_id=None):
         self._persona = persona
+        self._owner_id = owner_id  # to label the owner's message the way the history does
         self._book = book  # the character book settings, or None without one
         self.book_note = ''
         self._pools = pools  # (channel id, pools folder, {channel id: pool}), or None with no pools
@@ -356,9 +357,12 @@ class _LocalModel:
             shown = cletus_history.digest_own(shown)  # his earlier replies as topics only, unless the owner asks to hear them again
         earlier = f'\n\n{cletus_history.HEADING}\n\n{shown}\n\n{cletus_history.ENDING}' if self._history else ''
         self.attached = f'{report}\n{self._history}{book}'
-        notice = await cletus_snapshot.attachment_notice(self._message)  # the files on the message: named, and text given as data
+        notice = await cletus_snapshot.attachment_notice(self._message)
+        speaker = cletus_history._speaker(self._message.author, self._owner_id, None) if self._message is not None else 'owner'  # the label the history uses
+        ref_author = getattr(getattr(getattr(self._message, 'reference', None), 'resolved', None), 'author', None)
+        target = f' (replying to {cletus_history._speaker(ref_author, self._owner_id, None)})' if ref_author is not None else ''  # the files on the message: named, and text given as data
         text = (f"{system}\n\nStatus report, read just now (use it only when the owner asks about the work):\n"
-                f"{report}{earlier}{notice}\n\nThe owner now says: {prompt['user']}\n\nCletus:")
+                f"{report}{earlier}{notice}\n\nFrom: {speaker}{target}\n\nThe owner now says: {prompt['user']}\n\nCletus:")
         facts = await asyncio.to_thread(cletus_handoff_claim.facts_note, prompt['user'])
         if facts:
             text = text.replace('\n\nThe owner now says: ', f'\n\n{facts}\n\nThe owner now says: ', 1)
@@ -560,6 +564,9 @@ async def answer_member_message(message, owner_id, bot_user_id, generate, voice_
             shown = cletus_history.digest_own(shown)
         return f'\n\n{cletus_history.HEADING}\n\n{shown}\n\n{MEMBER_HISTORY_END}'
 
+    speaker = cletus_history._speaker(message.author, owner_id, bot_user_id)  # the same label the history uses
+    ref_author = getattr(getattr(getattr(message, 'reference', None), 'resolved', None), 'author', None)
+    target = f' (replying to {cletus_history._speaker(ref_author, owner_id, bot_user_id)})' if ref_author is not None else ''
     held_seen = []  # member_generate appends here when the held notice is the reply it returns
 
     def member_generate(member_text):
@@ -569,7 +576,7 @@ async def answer_member_message(message, owner_id, bot_user_id, generate, voice_
         if pools:
             known = cletus_pools.load(pools[0], pools[1], pools[2], member=True)[0]
         written = cletus_characters.load(member_text, history, book)[0] if book else ''
-        prompt = f'{voice}\n\n{persona}\n\n{ccp.RULES}\n\n{known}\n\n{written}{member_earlier(member_text)}{notice}\n\n{MEMBER_INSTRUCTION}\n\nMember: {member_text}\n\nCletus:'
+        prompt = f'{voice}\n\n{persona}\n\n{ccp.RULES}\n\n{known}\n\n{written}{member_earlier(member_text)}{notice}\n\n{MEMBER_INSTRUCTION}\n\nFrom: {speaker}{target}\n\nMember: {member_text}\n\nCletus:'
         reply, raw = _clean_answer(cletus_echo.guard(generate, member_text, history)(prompt, num_predict=REPLY_TOKENS))
         if not reply and raw:
             # Only the copied label was written: ask once more, with one added sentence.
@@ -729,7 +736,7 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
                                                                                           message,
                                                                                           # a thread reads its channel's pool
                                                                                           (getattr(channel, 'parent_id', None) or channel.id, pools_dir, channel_pools) if use_pools else None,
-                                                                                          book, persona))
+                                                                                          book, persona, owner_id=owner_id))
         thread = {'id': str(channel.id), 'name': getattr(channel, 'name', ''),
                   'parent_id': getattr(channel, 'parent_id', None), 'channel_id': str(channel.id)}
         try:
