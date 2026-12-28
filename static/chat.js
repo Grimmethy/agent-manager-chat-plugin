@@ -821,7 +821,9 @@ class ChatPane {
     this.onSessionChange(session); // lets the switcher show this chat as busy
     // Idle bound on the reply: aborts the request if nothing arrives for the window (static/stream-idle.js).
     const controller = new AbortController();
-    const idle = createIdleGuard(controller);
+    const idle = createIdleGuard(controller, {
+      stillRunning: async () => (await fetchJson(`api/chat/${encodeURIComponent(session.id)}/questions`)).busy === true,
+    });
     try {
       // Accept: text/event-stream is REQUIRED here, not cosmetic -- the host dashboard's
       // generic plugin proxy (routes/plugin_proxy.py) only takes its true streaming

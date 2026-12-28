@@ -152,3 +152,31 @@ test('the stall message is a plain sentence, not a raw AbortError string', () =>
   assert.match(STREAM_STALL_MESSAGE, /stalled/);
   assert.doesNotMatch(STREAM_STALL_MESSAGE, /AbortError|aborted/);
 });
+
+test('a silent turn the server still runs is not cut off; once it no longer runs, or cannot be asked, it is', async () => {
+  for (const last of [async () => false, async () => { throw new Error('offline'); }]) {
+    const sched = fakeScheduler();
+    const controller = new AbortController();
+    const answers = [async () => true, last];
+    const idle = createIdleGuard(controller, { setTimer: sched.setTimer, clearTimer: sched.clearTimer, stillRunning: () => answers.shift()() });
+    idle.touch();
+    sched.advance(STREAM_IDLE_MS);
+    await new Promise((done) => setImmediate(done));
+    assert.deepEqual([controller.signal.aborted, idle.fired, sched.pending], [false, false, 1]);
+    sched.advance(STREAM_IDLE_MS);
+    await new Promise((done) => setImmediate(done));
+    assert.deepEqual([controller.signal.aborted, idle.fired], [true, true]);
+  }
+});
+
+test('a request that ends while the server is being asked is left alone', async () => {
+  const sched = fakeScheduler();
+  const controller = new AbortController();
+  const idle = createIdleGuard(controller, { setTimer: sched.setTimer, clearTimer: sched.clearTimer, stillRunning: async () => false });
+  idle.touch();
+  sched.advance(STREAM_IDLE_MS);
+  idle.stop();
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual([controller.signal.aborted, idle.fired, sched.pending], [false, false, 0]);
+});
+
