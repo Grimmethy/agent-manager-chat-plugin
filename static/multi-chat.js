@@ -798,6 +798,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           /* one slot failed: the rest already rendered, which is acceptable */
         }
       });
+      const front = open.find((o) => o.id === activeId); // the highlighted chat is the one on screen, not the pane added last
+      if (front) grid.showPane(front.drawnId);
       // Dockview panes get their own close button; closing a pane there must be
       // DOM unmount + layout state only, never POST api/chat/<id>/close.
       if (grid && typeof grid.onClose === 'function' && open.length) {
