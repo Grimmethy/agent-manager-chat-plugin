@@ -765,6 +765,7 @@ def _send_claude(session: dict, message: str, storage_dir: Path, context: str = 
         max_turns=CHAT_CLAUDE_MAX_TURNS, resume=session.get("claudeSessionId"),
         add_dirs=roots[1:], allow_amplification=True,
         token_file=token_file, timeout_s=CHAT_CLAUDE_TIMEOUT_S,
+        watch_session_file=claude_client.claude_session_file(session.get("claudeSessionId")),
     )
     if result.get("sessionId"):
         session["claudeSessionId"] = result["sessionId"]

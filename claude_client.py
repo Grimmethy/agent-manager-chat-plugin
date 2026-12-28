@@ -13,6 +13,7 @@ of the dangerous part, called from two languages.
 """
 import json
 import os
+import signal
 import subprocess
 import tempfile
 import uuid
@@ -41,6 +42,83 @@ READ_ONLY_CLAUDE_BIN = Path(__file__).resolve().parent / "claude_read_only.sh"
 # subprocess; this is the outer bound on the `node` process wrapping it.
 SUBPROCESS_TIMEOUT_S = 330
 
+# Node's largest timer value (2**31-1 ms). A watched Chat turn sends this as timeoutMs so the Node side's own
+# timer cannot fire first: a watched turn can legitimately run longer than any fixed bound, and the Python silence
+# check decides when it stops. claude-client.js uses timeoutMs as given when present (`timeout: timeoutMs || REQUEST_TIMEOUT_MS`).
+WATCHED_NODE_TIMEOUT_MS = 2147483647
+
+
+def claude_session_file(claude_session_id):
+    """Locator for a watched Chat turn: returns the path of the Claude CLI session file for `claude_session_id`
+    (under the Claude projects folder), or None when it cannot be found. Only ever stat'd, never opened for content."""
+    def locate():
+        if not claude_session_id:
+            return None
+        base = Path(os.environ.get("CLAUDE_CONFIG_DIR") or (Path.home() / ".claude")) / "projects"
+        matches = sorted(base.glob(f"*/{claude_session_id}.jsonl"))
+        return str(matches[0]) if matches else None
+    return locate
+
+
+def _session_size(session_file):
+    """Size of the watched session file right now, or None if there is none (or it cannot be stat'd)."""
+    try:
+        path = session_file()
+        if not path:
+            return None
+        return os.stat(path).st_size
+    except OSError:
+        return None
+
+
+def _stop_process_group(proc, grace_s):
+    """Stop the watched claude process group only (the node process and the claude it started, which node waits for).
+    SIGTERM first, SIGKILL after `grace_s`, then reap."""
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    try:
+        proc.wait(timeout=grace_s)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.wait()
+
+
+def _run_watched(argv, child_env, silence_s, session_file):
+    """Run node in its own session and keep it while its Claude session file keeps growing. It is stopped only after
+    `silence_s` with no growth (or straight after `silence_s` when no session file exists: the flat limit). Output goes
+    to temp files so a long run cannot block on a full pipe."""
+    out = tempfile.TemporaryFile("w+", encoding="utf-8")
+    err = tempfile.TemporaryFile("w+", encoding="utf-8")
+    try:
+        popen_kwargs = {"stdout": out, "stderr": err, "text": True, "start_new_session": True}
+        if child_env is not None:
+            popen_kwargs["env"] = child_env
+        proc = subprocess.Popen(argv, **popen_kwargs)
+        last = _session_size(session_file)
+        while True:
+            try:
+                proc.wait(timeout=silence_s)
+                break
+            except subprocess.TimeoutExpired:
+                now = _session_size(session_file)
+                if now is not None and (last is None or now > last):
+                    last = now
+                    continue
+                _stop_process_group(proc, silence_s)
+                raise ClaudeClientError(
+                    f"claude -p (via claude-client.js) went silent for {silence_s:g}s and was stopped")
+        out.seek(0)
+        err.seek(0)
+        return subprocess.CompletedProcess(argv, proc.returncode, out.read(), err.read())
+    finally:
+        out.close()
+        err.close()
+
 
 class ClaudeClientError(RuntimeError):
     """Raised when claude-client.js itself fails or refuses to run (e.g. missing
@@ -52,7 +130,8 @@ def generate(prompt: str, model: str = None, effort: str = None, think: bool = F
              temperature: float = None, num_predict: int = None,
              cwd: str = None, allowed_tools: str = None, max_turns: int = None,
              resume: str = None, add_dirs: list = None, allow_amplification: bool = False,
-             token_file: str = None, timeout_s: float = None, read_only: bool = False) -> dict:
+             token_file: str = None, timeout_s: float = None, read_only: bool = False,
+             watch_session_file=None) -> dict:
     """Same return shape as ollama_client.generate(): {"response": str, "thinking": str}.
     `think`/`temperature`/`num_predict` are accepted but ignored -- they're Ollama sampling
     knobs with no Claude Code CLI equivalent; kept in the signature only so callers built
@@ -110,7 +189,8 @@ def generate(prompt: str, model: str = None, effort: str = None, think: bool = F
     # wrapper bounds the node process 30 s beyond that. None keeps today's 330 s behaviour exactly.
     subprocess_timeout = SUBPROCESS_TIMEOUT_S
     if timeout_s:
-        request["timeoutMs"] = int(timeout_s * 1000)
+        # A watched turn sends the Node timer maximum, so the Python silence check (not Node) decides when it stops.
+        request["timeoutMs"] = WATCHED_NODE_TIMEOUT_MS if watch_session_file is not None else int(timeout_s * 1000)
         subprocess_timeout = timeout_s + 30
 
     # HUB0008 2/11: optional per-call Claude account. Read at call time and injected
@@ -154,9 +234,12 @@ def generate(prompt: str, model: str = None, effort: str = None, think: bool = F
             _run_kwargs = {"capture_output": True, "text": True, "timeout": subprocess_timeout}
             if child_env is not None:
                 _run_kwargs["env"] = child_env
-            result = subprocess.run(
-                ["node", str(CLAUDE_CLIENT_JS), str(tmp_path)], **_run_kwargs
-            )
+            if watch_session_file is not None and timeout_s:
+                result = _run_watched(["node", str(CLAUDE_CLIENT_JS), str(tmp_path)], child_env, timeout_s, watch_session_file)
+            else:
+                result = subprocess.run(
+                    ["node", str(CLAUDE_CLIENT_JS), str(tmp_path)], **_run_kwargs
+                )
         except subprocess.TimeoutExpired as e:
             # 2026-08-24 -- caught live via the Chat panel's sibling module
             # (local_tool_client.py had the identical gap): subprocess.TimeoutExpired
