@@ -17,8 +17,8 @@ test('the bar draws one button per open chat from chatTabs, selects a chat on cl
 });
 
 test('the open-chat buttons are redrawn when the layout, the active chat or a chat title changes', () => {
-  assert.match(multiJs, /onSessionChange: \(\) => refreshSwitcher\(\)/);
-  assert.match(multiJs, /switcher\.refresh\(\)\.then\(renderTabs/);
+  assert.match(multiJs, /const onSessionChange = \(session\) => \{[\s\S]*?refreshSwitcher\(\);\n      \};/);
+  assert.match(multiJs, /switcher\.refresh\(\)\.then\(\(\) => \{[^}]*renderTabs\(\)/);
   assert.match(multiJs, /activeId = open\.id; renderTabs\(\)/);
   assert.match(multiJs, /activeId = landed/);
 });
@@ -35,6 +35,7 @@ test('+ new chat renders the whole strip (so every open chat stays mounted) with
   assert.match(fn, /render\(\);/);
   assert.doesNotMatch(fn, /Open chat/, 'openNewChat no longer builds "Open chat…" placeholders for the other panes');
   assert.match(multiJs, /id === null && i === pendingNewAt/);
+  assert.match(multiJs, /if \(pendingNewAt < 0 && tryRenderDockview\(mountedOpen\)/, 'the grid never swallows the slot of a new chat');
 });
 
 test('+ new chat moves the strip to the new chat and highlights its button', () => {

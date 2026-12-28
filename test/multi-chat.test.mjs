@@ -4,7 +4,7 @@ import {
   applyPreset, closePane, serialize, deserialize, firstOpenPane, layoutForWidth,
   stripVisibleCount, clampStripIndex, stepStrip, stripLabel, stripButtons, indexFromScroll, shouldHandleArrowKey, placeChatInStrip, chatTabs,
   DEFAULT_TEMPLATES, saveTemplate, applyTemplate, serializeTemplates, deserializeTemplates,
-  dockviewPlan,
+  dockviewPlan, keepLivePanes, followPane,
 } from '../static/multi-chat.js';
 
 test('dockviewPlan: an empty list with no pending slot falls back to the flexbox strip', () => {
@@ -206,6 +206,23 @@ test('applyTemplate never mutates its inputs and returns fresh arrays', () => {
   assert.equal(JSON.stringify([state, open, templates]), snap);
   out.panes.push('z');
   assert.deepEqual(state.panes, ['a']);
+});
+
+test('keepLivePanes: a saved chat that has ended or is gone leaves an empty slot, live ones stay in place', () => {
+  const saved = { preset: '2col', panes: ['ended', 'live'] };
+  assert.deepEqual(keepLivePanes(saved, ['newer', 'live']), { preset: '2col', panes: [null, 'live'] });
+  assert.deepEqual(keepLivePanes({ preset: '1', panes: ['ended'] }, ['live']), { preset: '1', panes: [null] });
+  assert.deepEqual(saved.panes, ['ended', 'live'], 'the saved layout is not changed in place');
+});
+
+test('keepLivePanes: a chat list that could not be read drops nothing', () => {
+  assert.deepEqual(keepLivePanes({ preset: '1', panes: ['a'] }, null), { preset: '1', panes: ['a'] });
+});
+
+test('followPane: the pane slot takes the id of the chat it now shows', () => {
+  assert.deepEqual(followPane({ preset: '2col', panes: ['a', 'b'] }, 'a', 'new'), { preset: '2col', panes: ['new', 'b'] });
+  assert.deepEqual(followPane({ preset: '2col', panes: ['a', 'b'] }, 'a', 'b'), { preset: '2col', panes: [null, 'b'] }, 'never the same chat twice');
+  assert.deepEqual(followPane({ preset: '1', panes: ['a'] }, 'a', null), { preset: '1', panes: ['a'] });
 });
 
 test('serializeTemplates and deserializeTemplates round-trip', () => {

@@ -175,6 +175,20 @@ export function placeChatInStrip(state, id, activeId) {
   return { state: { preset, panes }, activeId: id };
 }
 
+// The saved layout without the chats that have ended or are gone: each pane whose id is not in `liveIds` becomes an empty slot. Without a list (it could not
+// be read) nothing is dropped.
+export function keepLivePanes(state, liveIds) {
+  if (!Array.isArray(liveIds)) return state;
+  return { preset: state.preset, panes: state.panes.map((id) => (liveIds.includes(id) ? id : null)) };
+}
+
+// A pane that now shows another chat (a provider switch starts a new one): its slot takes the new id, or empties when that chat already has a pane.
+export function followPane(state, fromId, toId) {
+  if (typeof toId !== 'string' || !toId || fromId === toId) return state;
+  const next = state.panes.includes(toId) ? null : toId;
+  return { preset: state.preset, panes: state.panes.map((id) => (id === fromId ? next : id)) };
+}
+
 // Which pane is first on screen after the user scrolls or swipes the strip: the first pane whose left edge is at or past the scroll position (4px of slack for
 // sub-pixel snapping), clamped to the last pane; 0 when there are no panes. `paneLefts` are the panes' left offsets inside the strip, in order.
 export function indexFromScroll(scrollLeft, paneLefts) {
@@ -677,8 +691,19 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     let pickedId = null; // the chat picked from a button or a tile whose pane has not loaded yet
     let pendingNewAt = -1; // the slot index the next render() fills with a brand-new chat (set by openNewChat), else -1
     let showToast = (msg) => console.error(msg);
-    function mountPane(id, bodyEl, isNew) {
-      const pane = new ChatPane(bodyEl, { onSessionChange: () => refreshSwitcher(), onRunChange: refreshSwitcher, onEnd: closeChat }); // a new title or a busy flag shows up on the chat's button
+    // `slot` is the object the pane's close button and highlight read their id from; it follows the chat the pane really shows.
+    function mountPane(id, bodyEl, isNew, slot = { id }) {
+      const onSessionChange = (session) => {
+        const to = session && session.id;
+        if (!isNew && to && to !== slot.id) {
+          state = followPane(state, slot.id, to);
+          if (activeId === slot.id) activeId = to;
+          slot.id = to;
+          saveLayout(state);
+        }
+        refreshSwitcher();
+      };
+      const pane = new ChatPane(bodyEl, { onSessionChange, onRunChange: refreshSwitcher, onEnd: closeChat }); // a new title or a busy flag shows up on the chat's button
       livePanes.push(pane);
       const opener = isNew ? pane.startNew() : pane.loadSession(id);
       // After startNew the pane knows its fresh session id -- record it so the
@@ -761,10 +786,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           grid.addPane({
             position,
             component: {
-              id: o.id, // keyed by session id so close events can map back
+              id: (o.drawnId = o.id), // keyed by the session id it was drawn with, so close events can map back
               render(el) {
                 el.style.overflow = 'auto';
-                mountPane(o.id, el, false);
+                mountPane(o.id, el, false, o);
                 el.addEventListener('focusin', () => { activeId = o.id; });
               },
             },
@@ -777,7 +802,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       // DOM unmount + layout state only, never POST api/chat/<id>/close.
       if (grid && typeof grid.onClose === 'function' && open.length) {
         grid.onClose((pane) => {
-          const id = pane && pane.component && pane.component.id;
+          const drawn = pane && pane.component && pane.component.id;
+          const id = (open.find((o) => o.drawnId === drawn) || {}).id; // the chat the pane shows now
           if (typeof id !== 'string' || !state.panes.includes(id)) return;
           const result = closePane(state, id);
           state = result.state;
@@ -822,7 +848,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 
       // One row of panes: Dockview when available, otherwise the flexbox strip.
       const mountedOpen = open.filter((o) => !o.placeholder);
-      if (tryRenderDockview(mountedOpen) && mountedOpen.length === open.length) return;
+      // A new chat's slot is drawn only by the strip below, so the strip is used while one is waiting.
+      if (pendingNewAt < 0 && tryRenderDockview(mountedOpen) && mountedOpen.length === open.length) return;
       disposeDockGrid();
       if (host.firstChild) host.removeChild(host.firstChild); // remove the abandoned dockview container
 
@@ -831,8 +858,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       const allOpen = open.map((o) => {
         const body = document.createElement('div');
         body.className = 'multi-chat-pane-body';
-        mountPane(o.id, body, false);
-        return { id: o.id, nodes: body };
+        const slot = { id: o.id, nodes: body };
+        mountPane(o.id, body, false, slot);
+        return slot;
       });
 
       const flex = document.createElement('div');
@@ -951,14 +979,22 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     });
 
     // The page is never empty: with no chat open, show the most recent one, or start a new chat when there are none.
+    // A saved chat that has ended meanwhile is not opened again: the list holds only live chats.
     async function ensureOnePane() {
-      if (openIds(state).length > 0) return;
       let rows = null;
       try {
         const resp = await fetch('api/chat/sessions');
         if (resp.ok) rows = await resp.json();
       } catch (e) { /* the list could not be read */ }
       if (!Array.isArray(rows)) return; // keep the '+ New chat' placeholder rather than start a stray chat on a failed read
+      const kept = keepLivePanes(state, rows.map((r) => r && r.id));
+      if (openIds(kept).length < openIds(state).length) {
+        state = kept;
+        activeId = firstOpenPane(state);
+        saveLayout(state);
+        if (activeId) render();
+      }
+      if (openIds(state).length > 0) return;
       const latest = rows.length && typeof rows[0].id === 'string' ? rows[0].id : null;
       if (latest) { selectChat(latest); pickedId = null; } // shown by the page, not picked by the owner
       else openNewChat();
