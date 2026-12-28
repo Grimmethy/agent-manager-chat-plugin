@@ -22,6 +22,7 @@ import cletus_history
 import cletus_library
 import cletus_member
 import cletus_orders
+import cletus_outcome_ledger
 import cletus_persona
 import cletus_pools
 import cletus_requests
@@ -430,6 +431,14 @@ def _log_guard_unavailable(reason):
     log.error('Cletus outgoing guard: reply not sent: %s', reason)
 
 
+def _record_outcome(message_id, outcome, reason):
+    '''Write one outcome line to the ledger. A write that fails is logged and never changes the reply.'''
+    try:
+        cletus_outcome_ledger.record_outcome(message_id, outcome, reason)
+    except Exception:
+        log.exception('Cletus could not record the outcome of member message %s (%s, %s)', message_id, outcome, reason)
+
+
 async def _answer(message, text, allowed='', notify=None):
     '''Post `text` as a Discord reply to `message`, which pings its author and nobody else (the client allows no other
     mention). A message deleted meanwhile still gets the text, just not as a reply.'''
@@ -525,7 +534,9 @@ async def answer_member_message(message, owner_id, bot_user_id, generate, voice_
         if decision != 'answer':
             return True
     if len(text) > (history_chars or ollama_client.pinned_num_ctx()):
-        await _ChannelPoster(message, '').release_reply({'text': TOO_LONG})
+        sent = await _ChannelPoster(message, '').release_reply({'text': TOO_LONG})
+        if sent is not None:
+            _record_outcome(str(message.id), 'declined', 'too_long')
         return True
 
     def privacy_ok(_text):
@@ -549,6 +560,8 @@ async def answer_member_message(message, owner_id, bot_user_id, generate, voice_
             shown = cletus_history.digest_own(shown)
         return f'\n\n{cletus_history.HEADING}\n\n{shown}\n\n{MEMBER_HISTORY_END}'
 
+    held_seen = []  # member_generate appends here when the held notice is the reply it returns
+
     def member_generate(member_text):
         # Runs in the worker thread that answer_member runs in, so the model call blocks only that thread.
         voice, _missing = cletus_voice.load(voice_file)
@@ -567,6 +580,7 @@ async def answer_member_message(message, owner_id, bot_user_id, generate, voice_
             raise RuntimeError('empty reply')
         held = held_notice(reply, str(message.id))
         if held:
+            held_seen.append(True)
             return held
         if outgoing_filter.check(reply).blocked:
             raise RuntimeError('member reply blocked by the privacy check')
@@ -583,8 +597,14 @@ async def answer_member_message(message, owner_id, bot_user_id, generate, voice_
     reply = await asyncio.to_thread(cletus_member.answer_member, text, member_generate, privacy_ok, file_task)
     if reply is None:
         cdc.set_status('error', 'a member reply could not be sent')
+        _record_outcome(str(message.id), 'declined', 'generation_failed')
         return True
-    await _ChannelPoster(message, note).release_reply({'text': reply})
+    sent = await _ChannelPoster(message, note).release_reply({'text': reply})
+    if sent is not None:
+        if held_seen:
+            _record_outcome(str(message.id), 'declined', 'held_by_safety_check')
+        else:
+            _record_outcome(str(message.id), 'answered', 'answered')
     return True
 
 
