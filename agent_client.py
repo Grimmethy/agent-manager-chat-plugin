@@ -227,22 +227,6 @@ def _dedup_empty_sessions(sessions: list) -> list:
     return out
 
 
-def _resolve_host(name=None):
-    """The Host to talk to. name=None means 'the only configured host' and raises
-    AgentError when more than one is configured (the caller must say which);
-    an unknown name raises AgentError."""
-    hosts = agent_hosts.hosts()
-    if name is None:
-        if len(hosts) == 1:
-            return hosts[0]
-        raise AgentError(
-            f"{len(hosts)} session agents are configured; pass host=<name> to pick one")
-    for host in hosts:
-        if host.name == name:
-            return host
-    raise AgentError(f"unknown session agent host '{name}'")
-
-
 def open_events(host=None):
     """An open streaming response for the named host's /events SSE. The caller must
     close it. host is a host NAME (agent_hosts.hosts()); None means the only
@@ -250,7 +234,10 @@ def open_events(host=None):
     The request goes to that host's url + '/events' with THAT host's own bearer
     token only (same rule as list_all). Read timeout 60s: the agent sends a
     keepalive comment every 15s."""
-    target = _resolve_host(host)
+    try:
+        target = agent_hosts.resolve_host(host)
+    except ValueError as exc:
+        raise AgentError(str(exc)) from exc
     headers = _auth_headers(target)
     try:
         r = requests.get(target.url + "/events", headers=headers, params={"types": "session"},
