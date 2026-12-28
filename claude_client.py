@@ -60,6 +60,58 @@ def claude_session_file(claude_session_id):
     return locate
 
 
+STEP_LIMIT_MARKERS = ('Reached maximum number of turns', 'Draft turn limit exceeded')
+
+
+def is_step_limit(message):
+    '''True when a ClaudeClientError message is one of the step-limit strings the client already produces.'''
+    text = str(message or '')
+    return any(marker in text for marker in STEP_LIMIT_MARKERS)
+
+
+def session_file_size(claude_session_id):
+    '''Size of the Claude session file for claude_session_id right now, or None when there is none.'''
+    return _session_size(claude_session_file(claude_session_id))
+
+
+def assistant_text_since(claude_session_id, offset):
+    '''Text the assistant wrote to the Claude session file for claude_session_id from byte offset on, in order, joined by blank
+    lines. Tool calls and other rows are skipped. Returns '' when there is no session file, it cannot be read, or no text was
+    written. Read only; never writes. offset None means the file did not exist before the reply, so it is read from the start.'''
+    if not claude_session_id:
+        return ''
+    path = claude_session_file(claude_session_id)()
+    if not path:
+        return ''
+    try:
+        with open(path, 'rb') as f:
+            f.seek(offset or 0)
+            data = f.read()
+    except OSError:
+        return ''
+    parts = []
+    for raw in data.decode('utf-8', errors='replace').splitlines():
+        try:
+            row = json.loads(raw)
+        except ValueError:
+            continue
+        message = row.get('message') if isinstance(row, dict) else None
+        if not isinstance(message, dict) or row.get('type') != 'assistant':
+            continue
+        content = message.get('content')
+        blocks = [content] if isinstance(content, str) else (content if isinstance(content, list) else [])
+        for block in blocks:
+            if isinstance(block, str):
+                text = block
+            elif isinstance(block, dict) and block.get('type') == 'text':
+                text = block.get('text')
+            else:
+                text = None
+            if text and text.strip():
+                parts.append(text.strip())
+    return '\n\n'.join(parts)
+
+
 def _session_size(session_file):
     """Size of the watched session file right now, or None if there is none (or it cannot be stat'd)."""
     try:
