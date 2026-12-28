@@ -10,6 +10,7 @@ from unittest import mock
 import test_000_sandbox_home  # noqa: F401 -- first: a temporary HOME
 import cletus_freeze_gate
 import cletus_reply as cr
+import cletus_transcripts
 import cletus_requests as rq
 import cletus_snapshot as cs
 import outgoing_filter
@@ -390,6 +391,75 @@ class FileRequestOrderTests(SnapshotBase):
         self.assertNotIn('His reading', text)
         self.assertNotIn('Not said by the owner', text)
 
+
+
+class HandoffEventTests(Base):
+    def test_t4_a_short_typed_handoff_with_a_secret_is_blocked_and_recorded(self):
+        msg = sent('!handoff use key sk-TESTSECRET123')
+        send = mock.AsyncMock()
+        tripped = mock.Mock(return_value=True)
+        before = cs._handoff_event_count
+        with mock.patch.object(cs, '_privacy_ready', return_value=True), mock.patch.object(cs, 'file_request') as filed, mock.patch.object(cletus_transcripts, 'safe_append_event', return_value=cletus_transcripts.STATUS_OK) as append:
+            result = asyncio.run(cs.handle(msg, OWNER, send, tripped))
+        self.assertTrue(result)
+        self.assertEqual(tripped.call_count, 1)
+        filed.assert_not_called()
+        send.assert_awaited_once_with(msg, cs.TRIPPED)
+        self.assertEqual(append.call_count, 1)
+        event = append.call_args[0][1]
+        self.assertEqual((event['content'], event['path'], event['reason']), ('handoff_blocked', 'typed', 'check_rejected'))
+        self.assertNotIn('sk-TESTSECRET123', repr(event))
+        self.assertEqual(cs._handoff_event_count, before + 1)
+
+    def test_t5_an_unreadable_message_txt_is_said_and_recorded_once(self):
+        msg = sent('', files=[attached('long text', broken=True)])
+        send = mock.AsyncMock()
+        tripped = mock.Mock(return_value=False)
+        before = cs._handoff_event_count
+        with self.assertLogs('cletus_snapshot', 'ERROR'), mock.patch.object(cs, 'file_request') as filed, mock.patch.object(cletus_transcripts, 'safe_append_event', return_value=cletus_transcripts.STATUS_OK) as append:
+            result = asyncio.run(cs.handle(msg, OWNER, send, tripped))
+        self.assertTrue(result)
+        send.assert_awaited_once_with(msg, cs.UNREAD_LONG)
+        filed.assert_not_called()
+        tripped.assert_not_called()
+        self.assertEqual(append.call_count, 1)
+        event = append.call_args[0][1]
+        self.assertEqual((event['content'], event['message_id']), ('handoff_unreadable', '1000'))
+        self.assertEqual(cs._handoff_event_count, before + 1)
+
+    def test_t6_a_failed_history_write_on_a_block_is_logged_and_still_refused(self):
+        msg = sent('!handoff use key sk-TESTSECRET123')
+        send = mock.AsyncMock()
+        tripped = mock.Mock(return_value=True)
+        with self.assertLogs('cletus_snapshot', 'ERROR') as logs, mock.patch.object(cs, '_privacy_ready', return_value=True), mock.patch.object(cs, 'file_request') as filed, mock.patch.object(cletus_transcripts, 'safe_append_event', side_effect=RuntimeError('history down')):
+            result = asyncio.run(cs.handle(msg, OWNER, send, tripped))
+        self.assertTrue(result)
+        filed.assert_not_called()
+        send.assert_awaited_once_with(msg, cs.TRIPPED)
+        self.assertTrue(any('handoff_blocked' in line for line in logs.output))
+
+    def test_t7_a_check_that_raises_on_a_file_handoff_is_a_block(self):
+        msg = sent('', files=[attached('!handoff big idea\n' + 'detail ' * 50)])
+        send = mock.AsyncMock()
+        tripped = mock.Mock(side_effect=RuntimeError('check broke'))
+        with self.assertLogs('cletus_snapshot', 'ERROR'), mock.patch.object(cs, '_privacy_ready', return_value=True), mock.patch.object(cs, 'file_request') as filed, mock.patch.object(cletus_transcripts, 'safe_append_event', return_value=cletus_transcripts.STATUS_OK) as append:
+            result = asyncio.run(cs.handle(msg, OWNER, send, tripped))
+        self.assertTrue(result)
+        tripped.assert_called_once()
+        filed.assert_not_called()
+        send.assert_awaited_once_with(msg, cs.TRIPPED)
+        self.assertEqual(append.call_count, 1)
+        event = append.call_args[0][1]
+        self.assertEqual((event['content'], event['path'], event['reason']), ('handoff_blocked', 'file', 'check_error'))
+
+    def test_a_readable_handoff_that_passes_the_check_is_filed_and_records_no_block(self):
+        send = mock.AsyncMock()
+        tripped = mock.Mock(return_value=False)
+        with mock.patch.object(cs, '_privacy_ready', return_value=True), mock.patch.object(cs, 'file_request') as filed, mock.patch.object(cletus_transcripts, 'safe_append_event') as append:
+            result = asyncio.run(cs.handle(sent('!handoff ore market'), OWNER, send, tripped))
+        self.assertTrue(result)
+        filed.assert_called_once()
+        append.assert_not_called()
 
 if __name__ == '__main__':
     unittest.main()
