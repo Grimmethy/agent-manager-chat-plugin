@@ -221,6 +221,39 @@ class MemberBranchTests(unittest.TestCase):
         imported = [a.name for n in top if isinstance(n, ast.Import) for a in n.names] + [n.module for n in top if isinstance(n, ast.ImportFrom)]
         self.assertNotIn('discord', imported)
 
+    def test_privacy_refusal_gives_no_reply_and_runs_nothing_after_the_check(self):
+        generate, file_task = mock.Mock(return_value='Howdy.'), mock.Mock()
+        with self.assertLogs('cletus_reply', level='ERROR'):
+            reply = cm.answer_member('Cletus, hi', generate, lambda text: False, file_task)
+        self.assertIsNone(reply)
+        generate.assert_not_called()
+        file_task.assert_not_called()
+
+    def test_member_text_goes_to_generate_and_its_reply_comes_back(self):
+        seen = []
+
+        def generate(text):
+            seen.append(text)
+            return 'Howdy there.'
+        reply = cm.answer_member('Cletus, what is up?', generate, lambda text: True, mock.Mock())
+        self.assertEqual(seen, ['Cletus, what is up?'])
+        self.assertEqual(reply, 'Howdy there.')
+
+    def test_each_successful_member_reply_files_one_same_day_task(self):
+        file_task = mock.Mock()
+        cm.answer_member('Cletus, hi', lambda text: 'Howdy.', lambda text: True, file_task)
+        file_task.assert_called_once_with(description='Reply to member', due_date=datetime.date.today())
+
+    def test_privacy_check_error_gives_no_reply_and_files_nothing(self):
+        def broken(text):
+            raise RuntimeError('check down')
+        generate, file_task = mock.Mock(return_value='Howdy.'), mock.Mock()
+        with self.assertLogs('cletus_reply', level='ERROR'):
+            reply = cm.answer_member('Cletus, hi', generate, broken, file_task)
+        self.assertIsNone(reply)
+        generate.assert_not_called()
+        file_task.assert_not_called()
+
 
 class AnswerMemberTests(unittest.TestCase):
     '''answer_member on its own: the privacy check, generation and task filing each fail silently.'''
