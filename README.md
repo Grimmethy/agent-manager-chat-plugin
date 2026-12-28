@@ -171,7 +171,7 @@ A live chat can change the model behind it without losing the conversation. Noth
 
 **Hand-off.** On the first Claude turn after a swap, `handoff.build_handoff` prepends a hand-off: a header, the stored local summary if there is one, the last `CHAT_RECENT_TURNS_KEPT` plain rows verbatim (oldest first), and a line saying how many earlier rows are not included. The original rows are never removed or edited. When the transcript would overflow the target provider's window (`handoff.needs_summary`), the swap also asks the local model for a summary of the older rows (`summarize_older`); a summarizer error is logged and the swap carries on with the verbatim hand-off.
 
-**New environment variables.** `AGENT_MANAGER_CHAT_CLAUDE_WINDOW_TOKENS` (default 200000) and `AGENT_MANAGER_CHAT_LOCAL_WINDOW_TOKENS` (default 16384) set the context window `handoff.window_tokens` uses per provider. A value that is not a positive integer falls back to the default. Token counts are a coarse estimate (characters / 4), only good enough to decide whether a summary is needed.
+**New environment variables.** `AGENT_MANAGER_CHAT_CLAUDE_WINDOW_TOKENS` (default 200000) and `AGENT_MANAGER_CHAT_LOCAL_WINDOW_TOKENS` (default 49152) set the context window `handoff.window_tokens` uses per provider. A value that is not a positive integer falls back to the default. Token counts are a coarse estimate (characters / 4), only good enough to decide whether a summary is needed.
 
 **A swap to local never takes the GPU.** Only the existing `/reserve` flow acquires the local reservation; `POST /api/chat/<id>/swap` with `provider: 'local'` never does.
 

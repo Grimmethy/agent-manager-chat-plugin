@@ -8,7 +8,7 @@ except `window_tokens`, and no file/network access at all.
 
 New environment variables (read per call, by `window_tokens` only):
   AGENT_MANAGER_CHAT_CLAUDE_WINDOW_TOKENS -- context window for 'claude' (default 200000)
-  AGENT_MANAGER_CHAT_LOCAL_WINDOW_TOKENS  -- context window for 'local'  (default 16384)
+  AGENT_MANAGER_CHAT_LOCAL_WINDOW_TOKENS  -- context window for 'local'  (default 49152)
 A value that is not a positive integer falls back to the default.
 
 Token math is deliberately coarse (`estimate_tokens` = ceil(chars/4)) -- good enough
@@ -20,7 +20,11 @@ import os
 HANDOFF_HEADER = "HANDOFF: this conversation is continuing under a new model; " \
                  "here is what happened before."
 
-_DEFAULT_WINDOWS = {"claude": 200000, "local": 16384}
+# "local" copies ollama_client.pinned_num_ctx()'s default (DEFAULT_PINNED_NUM_CTX = 49152).
+# The two must match: a mismatch makes the hand-off budget disagree with the num_ctx the
+# resident Ollama model is loaded at. handoff.py does not import ollama_client (it is pure);
+# test_handoff_window.py is the guard that fails when the pinned value changes.
+_DEFAULT_WINDOWS = {"claude": 200000, "local": 49152}
 _ENV_VARS = {
     "claude": "AGENT_MANAGER_CHAT_CLAUDE_WINDOW_TOKENS",
     "local": "AGENT_MANAGER_CHAT_LOCAL_WINDOW_TOKENS",
