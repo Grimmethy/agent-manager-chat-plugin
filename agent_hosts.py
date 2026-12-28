@@ -83,3 +83,22 @@ def get_host(name: str):
         if h.name == name:
             return h
     return None
+
+
+def resolve_host(name=None) -> Host:
+    """The Host to talk to. name=None means 'the only configured host'.
+
+    Raises ValueError (never AgentError: agent_hosts cannot import agent_client) when
+    name is None and the configured count is not exactly one, or when a name is given
+    that matches no configured host. The caller translates the ValueError.
+    """
+    configured = hosts()
+    if name is None:
+        if len(configured) == 1:
+            return configured[0]
+        raise ValueError(
+            f"{len(configured)} session agents are configured; pass host=<name> to pick one")
+    for h in configured:
+        if h.name == name:
+            return h
+    raise ValueError(f"unknown session agent host '{name}'")
