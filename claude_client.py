@@ -130,6 +130,11 @@ def generate(prompt: str, model: str = None, effort: str = None, think: bool = F
             raise ClaudeClientError("account token file is not readable")
         child_env = {**os.environ, "CLAUDE_CODE_OAUTH_TOKEN": _token}
 
+    if max_turns:
+        # claude-client.js cuts every call at DRAFT_MAX_TURNS (20 by default, sized for drafts). A caller that asks for more gets what it asked for.
+        child_env = dict(child_env if child_env is not None else os.environ)
+        child_env["DRAFT_MAX_TURNS"] = str(int(max_turns))
+
     if read_only:
         # Fail closed: a core client that no longer takes CLAUDE_CLI_BIN would run the turn with every tool, so the turn is refused.
         try:

@@ -85,6 +85,17 @@ class TokenFileAccountTests(unittest.TestCase):
         for call in run.call_args_list:
             self.assertNotIn("env", call[1])  # no env keyword at all -- child inherits, as today
 
+    def test_the_turns_asked_for_reach_the_client_as_its_ceiling(self):
+        before = dict(os.environ)
+        with mock.patch("claude_client.subprocess.run", return_value=_ok_result()) as run:
+            claude_client.generate("hello", max_turns=30)
+            claude_client.generate("hello", max_turns=30, token_file=self._token_file())
+        plain, with_account = (call[1]["env"] for call in run.call_args_list)
+        self.assertEqual(plain["DRAFT_MAX_TURNS"], "30")
+        self.assertEqual(with_account["DRAFT_MAX_TURNS"], "30")
+        self.assertEqual(with_account["CLAUDE_CODE_OAUTH_TOKEN"], FAKE_TOKEN)
+        self.assertEqual(dict(os.environ), before)
+
     def test_unreadable_token_file_raises_without_path(self):
         missing = "/nonexistent/claude-account-token-file-xyz"
         with self.assertRaises(ClaudeClientError) as ctx:
