@@ -18,6 +18,7 @@ export function createIdleGuard(controller, {
   windowMs = STREAM_IDLE_MS,
   setTimer = (fn, ms) => setTimeout(fn, ms),
   clearTimer = (id) => clearTimeout(id),
+  stillRunning = null, // asks the server whether the turn runs; a turn that works in silence (a long tool call) is not cut off
 } = {}) {
   let timer = null;
   let fired = false;
@@ -33,7 +34,21 @@ export function createIdleGuard(controller, {
     }
   }
 
-  return {
+  function giveUp() {
+    fired = true;
+    controller.abort();
+  }
+
+  async function onSilence() {
+    timer = null;
+    let running = false;
+    try { running = stillRunning ? (await stillRunning()) === true : false; } catch (e) { /* no answer: treat the request as stalled */ }
+    if (stopped || timer !== null) return; // it ended, or a chunk arrived while asking
+    if (running) guard.touch();
+    else giveUp();
+  }
+
+  const guard = {
     // Re-arm: cancel any pending timer and start a fresh window. Call before the request
     // and after every chunk that arrives. A no-op after stop().
     touch() {
@@ -41,9 +56,9 @@ export function createIdleGuard(controller, {
       stop();
       stopped = false;
       timer = setTimer(() => {
+        if (stillRunning) return onSilence();
         timer = null;
-        fired = true;
-        controller.abort();
+        return giveUp();
       }, windowMs);
     },
     // Clear any pending timer. Call on every exit path so no timer outlives the request.
@@ -53,4 +68,5 @@ export function createIdleGuard(controller, {
       return fired;
     },
   };
+  return guard;
 }
