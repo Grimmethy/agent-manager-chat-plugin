@@ -91,6 +91,6 @@ test('the page keeps what is typed, forgets it when it is sent or asked up, and 
 
 test('a pane built by render() with an existing chat id gets its text back at construction', () => {
   assert.ok(src.includes('initialSessionId = null } = {}) {'));
-  assert.ok(src.includes("this.input.value = typedText.open(initialSessionId, null, '');"));
+  assert.ok(src.includes("this.input.value = typedText.open(this.initialSessionId, null, '');"));
   assert.ok(multi.includes('initialSessionId: isNew ? null : id'));
 });
