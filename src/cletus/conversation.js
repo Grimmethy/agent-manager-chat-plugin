@@ -13,8 +13,8 @@ const STOP_WORDS = Object.freeze(['stop', 'end', 'quit', 'cancel', 'halt']);
 
 function isStopWord(text) {
   if (typeof text !== 'string') return false;
-  const trimmed = text.trim().toLowerCase();
-  return STOP_WORDS.some((word) => trimmed.startsWith(word));
+  const normalised = text.trim().toLowerCase().replace(/[.!?,;:]+$/, '');
+  return STOP_WORDS.includes(normalised);
 }
 
 function createConversation(threadId, memberName, nowIso) {
