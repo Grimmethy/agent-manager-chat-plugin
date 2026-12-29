@@ -10,6 +10,7 @@ import logging
 import os
 import re
 
+import best_model
 import cletus_characters
 import cletus_community_profile as ccp
 import cletus_discord_config as cdc
@@ -449,6 +450,16 @@ async def _answer(message, text, allowed='', notify=None):
         text, notify or _log_guard_unavailable, allowed)
 
 
+def _track_answer(answer_with, poster):
+    '''Wrap the owner's model so the poster learns which model answered.'''
+    def generate(prompt, **kwargs):
+        answer = answer_with(prompt, **kwargs)
+        if isinstance(answer, dict):
+            poster.answered_by = answer.get('model')
+        return answer
+    return generate
+
+
 class _ChannelPoster:
     '''The outreach_poster the Community profile expects: releases the filtered draft into the channel it came from.'''
 
@@ -458,6 +469,7 @@ class _ChannelPoster:
         self.message = message
         self.note = note
         self.failed = False  # set when the guard could not send a part and told the owner
+        self.answered_by = None  # the model that answered the owner, when it was not the first of the setting
 
     def _notify(self, reason):
         self.failed = True
@@ -470,6 +482,8 @@ class _ChannelPoster:
         sent = None
         allowed = draft.get('allowed', '')
         text = outgoing_filter.strip_model_mentions(draft['text']) + (f'\n\n{self.note}' if self.note else '')
+        if self.answered_by and self.answered_by != best_model.model_order()[0] and draft['text'] not in (HELD_NOTICE, HELD_NOT_FROZEN_NOTICE):
+            text += f'\n\nAnswered by {self.answered_by}.'
         for index, part in enumerate(split_for_channel(text)):
             # One ping: the first part is the reply, the rest follow it.
             sent = await (outgoing_filter.guard_and_send_async(self.message.channel.send, part, self._notify, allowed) if index
@@ -728,7 +742,10 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
             note = NO_HISTORY_NOTE
             await asyncio.to_thread(cletus_history.file_gap)
         poster = _ChannelPoster(message, note)
-        answer_with = owner_generate() if owner_generate is not None else generate
+        use_best = owner_generate is not None and cdc.owner_best_model_on()
+        answer_with = owner_generate() if use_best else generate
+        if use_best:
+            answer_with = _track_answer(answer_with, poster)
         profile = ccp.CletusCommunityProfile(owner_id, poster, _LocalModel(cletus_library.wrap(answer_with, False, room, library), status, history, voice_file,
                                                                                           cletus_orders.order_words(message, owner_id, content),
                                                                                           message,
