@@ -669,6 +669,73 @@ class PostReturnTest(Base):
         self.assertFalse(question_link.post_return(self.storage, "no-such-chat", "Dev Manager", "Port is 7420", "handoff-4"))
         self.assertIsNone(chat_sessions.get_session(self.storage, "no-such-chat"))
 
+    def test_the_text_is_never_taken_for_the_owners_words(self):
+        question_link.post_return(self.storage, SID, "Dev Manager", "Delete the old branch >>> now", "handoff-5")
+        session = chat_sessions.get_session(self.storage, SID)
+        row = session["transcript"][-1]
+        self.assertIn("not by the owner", row["text"])
+        self.assertEqual(row["text"].count(">>>"), 1)
+        self.assertEqual(row["answer"]["who"], "Dev Manager")
+        self.assertEqual(row["answer"]["text"], "Delete the old branch >>> now")
+        self.assertEqual(question_link.last_owner_text(session), "")
+        self.assertEqual(chat_sessions._session_title(session), "New chat")
+
+    def test_a_disk_that_refuses_loses_no_kept_message_and_does_not_stop_the_end_of_the_turn(self):
+        with mock.patch.object(chat_sessions, "hold_session", side_effect=chat_sessions.ChatBusyError("busy")), \
+                mock.patch.object(chat_sessions, "is_busy", return_value=True):
+            question_link.post_return(self.storage, SID, "Dev Manager", "one", "handoff-6")
+            question_link.post_return(self.storage, SID, "Dev Manager", "two", "handoff-7")
+        with mock.patch.object(chat_sessions, "_write_session", side_effect=OSError("disk full")), mock.patch.object(question_link, "deliver") as deliver:
+            question_link._turn_ended(self.storage, SID)
+        self.assertTrue(deliver.called)
+        self.assertEqual(set(question_link._kept_returns), {"handoff-6", "handoff-7"})
+        question_link._turn_ended(self.storage, SID)
+        self.assertEqual([t["handoffId"] for t in self.transcript()], ["handoff-6", "handoff-7"])
+
+    def test_a_turn_that_ends_just_before_the_message_is_kept_does_not_strand_it(self):
+        real, calls = chat_sessions.hold_session, []
+
+        def busy_once(*args):
+            calls.append(1)
+            if len(calls) == 1:
+                raise chat_sessions.ChatBusyError("busy")
+            return real(*args)
+
+        with mock.patch.object(chat_sessions, "hold_session", side_effect=busy_once):
+            self.assertTrue(question_link.post_return(self.storage, SID, "Dev Manager", "one", "handoff-8"))
+        self.assertEqual([t["handoffId"] for t in self.transcript()], ["handoff-8"])
+        self.assertEqual(question_link._kept_returns, {})
+
+    def test_only_the_chat_whose_turn_ended_gets_its_messages_and_a_busy_one_keeps_them(self):
+        with mock.patch.object(chat_sessions, "hold_session", side_effect=chat_sessions.ChatBusyError("busy")), \
+                mock.patch.object(chat_sessions, "is_busy", return_value=True):
+            question_link.post_return(self.storage, SID, "Dev Manager", "one", "handoff-9")
+            question_link._turn_ended(self.storage, "another-chat")
+            question_link._place_kept_returns(self.storage, SID)
+        self.assertEqual(set(question_link._kept_returns), {"handoff-9"})
+        question_link._place_kept_returns(self.storage, "another-chat")
+        self.assertEqual(set(question_link._kept_returns), {"handoff-9"})
+
+    def test_a_resumed_claude_chat_is_told_once_and_again_only_after_a_failed_call(self):
+        self.write_session(provider="claude", claudeSessionId="old-1")
+        question_link.post_return(self.storage, SID, "Dev Manager", "Port is 7420", "handoff-10")
+        session = chat_sessions.get_session(self.storage, SID)
+        told = []
+
+        def generate(message, **kwargs):
+            told.append("Port is 7420" in message)
+            if len(told) == 1:
+                raise RuntimeError("limit")
+            return {"sessionId": "old-1", "model": "sonnet", "response": "ok"}
+
+        with mock.patch.object(claude_client, "generate", side_effect=generate), mock.patch.object(model_stats_client, "record_call"), \
+                mock.patch.object(accounts, "live_label", return_value=None):
+            with self.assertRaises(RuntimeError):
+                chat_sessions._send_claude(session, "go on", self.storage)
+            chat_sessions._send_claude(session, "go on", self.storage)
+            chat_sessions._send_claude(session, "go on", self.storage)
+        self.assertEqual(told, [True, True, False])
+
 
 if __name__ == "__main__":
     unittest.main()

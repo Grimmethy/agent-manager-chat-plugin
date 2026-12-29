@@ -807,6 +807,10 @@ def _send_claude(session: dict, message: str, storage_dir: Path, context: str = 
     told_writes = session.get("claudeWrites", not session.get("readOnly"))
     if session.get("claudeSessionId") and told_writes != writes:
         message = (_EDITS_ON_NOTE if writes else _EDITS_OFF_NOTE) + "\n\n---\n\n" + message
+    # What another chat returned is a stored row that started no reply (question_link.post_return): a resumed CLI session has not read it yet.
+    returned = [row for row in session.get("transcript") or [] if row.get("handoffId") and not row.get("told")]
+    if session.get("claudeSessionId") and returned:
+        message = "\n\n".join(row["text"] for row in returned) + "\n\n---\n\n" + message
     if not session.get("claudeSessionId"):
         preamble_parts = []
         if not writes:
@@ -887,6 +891,8 @@ def _send_claude(session: dict, message: str, storage_dir: Path, context: str = 
     if result.get("sessionId"):
         session["claudeSessionId"] = result["sessionId"]
     session["claudeWrites"] = writes
+    for row in returned:  # only after a reply: a failed call tells it again
+        row["told"] = True
     model_stats_client.record_call(session["id"], result["model"], int((time.time() - started) * 1000),
                                     stage="chat", result=result, source="chat",
                                     instance_id="chat")
