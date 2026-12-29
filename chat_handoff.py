@@ -49,8 +49,8 @@ def _now():
 
 def _rows(folder):
     try:
-        with open(os.path.join(folder, FILE_NAME), encoding='utf-8') as f:
-            lines = f.read().splitlines()
+        with open(os.path.join(folder, FILE_NAME), encoding='utf-8', errors='replace', newline='\n') as f:
+            lines = f.read().split('\n')  # not splitlines(): a piece may hold other line separators
     except FileNotFoundError:
         return []
     rows = []
@@ -74,9 +74,14 @@ def _latest(rows):
 
 def _append(folder, row):
     row = dict(row, at=_now())
-    fd = os.open(os.path.join(folder, FILE_NAME), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-    with os.fdopen(fd, 'a', encoding='utf-8') as f:
-        f.write(json.dumps(row, ensure_ascii=False) + '\n')
+    fd = os.open(os.path.join(folder, FILE_NAME), os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, 'ab+') as f:
+        size = f.seek(0, os.SEEK_END)
+        cut_off = False
+        if size:
+            f.seek(size - 1)
+            cut_off = f.read(1) != b'\n'  # a crash cut the last line: start on a new one, or both are lost
+        f.write((('\n' if cut_off else '') + json.dumps(row, ensure_ascii=False) + '\n').encode('utf-8', 'replace'))
     return row
 
 

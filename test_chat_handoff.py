@@ -41,6 +41,21 @@ class ChatHandoffTest(unittest.TestCase):
         mode = stat.S_IMODE(os.stat(os.path.join(self.folder, ch.FILE_NAME)).st_mode)
         self.assertEqual(mode, 0o600)
 
+    def test_a_piece_with_unusual_line_separators_is_kept_whole(self):
+        text = 'one\u2028two\u0085three\r\nfour\nfive'
+        ch.enqueue('A', 'B', text, 'h1')
+        got = []
+        ch.drain('B', lambda record: got.append(record['text']))
+        self.assertEqual(got, [text])
+
+    def test_a_line_cut_off_by_a_crash_does_not_take_the_next_piece_with_it(self):
+        ch.enqueue('A', 'B', 'first', 'h1')
+        with open(os.path.join(self.folder, ch.FILE_NAME), 'ab') as f:
+            f.write('{"id": "h2", "text": "\u00e9'.encode('utf-8')[:-1])  # cut inside a character
+        ch.enqueue('A', 'B', 'third', 'h3')
+        ch.drain('B', self.send)
+        self.assertEqual(self.sent, ['h1', 'h3'])
+
     def test_same_id_is_sent_once(self):
         ch.enqueue('A', 'B', 'hello', 'h1')
         second = ch.enqueue('A', 'B', 'other text', 'h1')
