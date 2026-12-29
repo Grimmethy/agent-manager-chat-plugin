@@ -366,10 +366,11 @@ class _LocalModel:
         if facts:
             text = text.replace('\n\nThe owner now says: ', f'\n\n{facts}\n\nThe owner now says: ', 1)
         handoff = cletus_handoff_claim.is_handoff_order(self._order)  # an order to send it to the handler is always filed
+        recent = cletus_history.own_posts(self._history or '')[-5:]  # Cletus's last five replies, for the closer check in guard
         nudge = ''
         for _attempt in range(2):
             try:
-                answer = await asyncio.to_thread(cletus_echo.guard(self._generate, prompt['user'], self._history), text + nudge, num_predict=REPLY_TOKENS)  # max_tokens is accepted for the callers but the reply budget is always REPLY_TOKENS
+                answer = await asyncio.to_thread(cletus_echo.guard(self._generate, prompt['user'], self._history, recent_replies=recent), text + nudge, num_predict=REPLY_TOKENS)  # max_tokens is accepted for the callers but the reply budget is always REPLY_TOKENS
             except Exception:
                 log.exception('Cletus model call failed')
                 raise
@@ -377,7 +378,7 @@ class _LocalModel:
             if not reply and raw:
                 # Only the copied label was written: ask once more, with one added sentence.
                 log.warning('Cletus reply was only the topic label; asking once more')
-                answer = await asyncio.to_thread(cletus_echo.guard(self._generate, prompt['user'], self._history), _with_sentence(text + nudge, NO_LABEL_SENTENCE), num_predict=REPLY_TOKENS)
+                answer = await asyncio.to_thread(cletus_echo.guard(self._generate, prompt['user'], self._history, recent_replies=recent), _with_sentence(text + nudge, NO_LABEL_SENTENCE), num_predict=REPLY_TOKENS)
                 reply, raw = _clean_answer(answer)
             if not reply:
                 log.error('Cletus model call returned no text')
