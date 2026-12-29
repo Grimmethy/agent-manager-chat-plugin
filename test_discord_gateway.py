@@ -9,6 +9,7 @@ from unittest import mock
 import test_000_sandbox_home  # noqa: F401 -- first: a temporary HOME
 import cletus_community_profile as ccp
 import cletus_discord_config as cdc
+import cletus_bot_turns as cbt
 import discord_gateway as dg
 
 CHANNEL = '111'
@@ -212,3 +213,90 @@ class StartTests(unittest.TestCase):
         thread = dg.start_in_background(fake, 'tok')
         thread.join(timeout=5)
         self.assertEqual(fake.started_with, 'tok')
+
+
+class FakeAuthor:
+    def __init__(self, author_id, bot):
+        self.id = author_id
+        self.bot = bot
+
+
+class FakeChannel:
+    def __init__(self, channel_id, parent_id=None):
+        self.id = channel_id
+        self.parent_id = parent_id
+
+
+class FakeMessage:
+    def __init__(self, author, channel, content, webhook_id=None):
+        self.id = 'm1'
+        self.author = author
+        self.channel = channel
+        self.content = content
+        self.webhook_id = webhook_id
+
+
+class ListedBotTests(unittest.TestCase):
+    LISTED = '555'
+    OWN = '999'
+
+    def setUp(self):
+        self.seen = []
+        self.gw = dg.CletusGateway(CHANNEL, '9', on_allowed_event=lambda kind, payload: self.seen.append(kind))
+        self.gw.owner_user_id = '222'
+        self.gw.bot_turns = cbt.BotTurns({CHANNEL: [self.LISTED]}, clock=lambda: 0)
+
+    def msg(self, author_id, content='Cletus, hi', bot=False, webhook_id=None):
+        return FakeMessage(FakeAuthor(author_id, bot), FakeChannel(CHANNEL), content, webhook_id)
+
+    def run_msg(self, message):
+        asyncio.run(self.gw.on_discord_message(message, self.OWN))
+
+    def test_listed_bot_addressed_to_cletus_is_routed_and_recorded(self):
+        with mock.patch.object(dg.cletus_reply, 'is_addressed_to_cletus', return_value=True), \
+                mock.patch.object(self.gw, 'record') as record:
+            self.run_msg(self.msg(self.LISTED, bot=True))
+        self.assertEqual(self.seen, ['message'])
+        record.assert_called_once_with(CHANNEL, {'direction': 'in', 'content': 'Cletus, hi', 'user': self.LISTED, 'kind': 'message'})
+
+    def test_unlisted_bot_is_not_routed(self):
+        with mock.patch.object(dg.cletus_reply, 'is_addressed_to_cletus', return_value=True):
+            self.run_msg(self.msg('777', bot=True))
+        self.assertEqual(self.seen, [])
+
+    def test_webhook_is_not_routed_even_with_a_listed_id(self):
+        with mock.patch.object(dg.cletus_reply, 'is_addressed_to_cletus', return_value=True):
+            self.run_msg(self.msg(self.LISTED, bot=True, webhook_id='wh1'))
+        self.assertEqual(self.seen, [])
+
+    def test_own_message_is_recorded_and_never_routed(self):
+        self.gw.bot_turns = cbt.BotTurns({CHANNEL: [self.LISTED, self.OWN]}, clock=lambda: 0)
+        with mock.patch.object(dg.cletus_reply, 'is_addressed_to_cletus', return_value=True), \
+                mock.patch.object(self.gw, 'record') as record:
+            self.run_msg(self.msg(self.OWN, content='Done.', bot=True))
+        self.assertEqual(self.seen, [])
+        record.assert_called_once_with(CHANNEL, {'direction': 'out', 'content': 'Done.', 'user': self.OWN, 'kind': 'reply'})
+
+    def test_person_unaddressed_message_resets_the_count(self):
+        with mock.patch.object(dg.cletus_reply, 'is_addressed_to_cletus', return_value=False), \
+                mock.patch.object(self.gw.bot_turns, 'note_human') as note:
+            self.run_msg(self.msg('333', content='just chatting'))
+        note.assert_called_once_with(CHANNEL)
+        self.assertEqual(self.seen, [])
+
+    def test_missing_bots_json_routes_no_bot(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.gw.bot_turns = dg.load_bot_turns(os.path.join(d, 'bots.json'))
+        self.assertEqual(self.gw.bot_turns.table, {})
+        with mock.patch.object(dg.cletus_reply, 'is_addressed_to_cletus', return_value=True):
+            self.run_msg(self.msg(self.LISTED, bot=True))
+        self.assertEqual(self.seen, [])
+
+    def test_bad_bots_json_gives_an_empty_table(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'bots.json')
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write('not json')
+            with self.assertLogs('cletus_reply', level='ERROR'):
+                table = dg.load_bot_turns(path).table
+        self.assertEqual(table, {})
