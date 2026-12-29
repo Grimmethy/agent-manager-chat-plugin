@@ -1893,7 +1893,16 @@ def _stream_message_turn(storage_dir: Path, session: dict, message: str, clock=N
 
 
 def get_session(storage_dir: Path, session_id: str):
-    return _read_session(storage_dir, session_id)
+    """Loads one session. This is the load path: a session that has ended settles its pending command proposals (they become 'ended'),
+    and the settled copy is written back once, only when something changed. No timer runs this; the load itself is the trigger."""
+    session = _read_session(storage_dir, session_id)
+    if session is None:
+        return None
+    before = json.dumps(session.get("transcript") or [], sort_keys=True)
+    command_runs.reconcile_on_load(session, session_ended=session.get("status") == "ended")
+    if json.dumps(session.get("transcript") or [], sort_keys=True) != before:
+        _write_session(storage_dir, session)
+    return session
 
 
 def inject_user_message(storage_dir: Path, session_id: str, text: str):

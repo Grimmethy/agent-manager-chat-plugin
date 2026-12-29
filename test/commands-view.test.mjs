@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { renderCommandsHtml } from '../static/commands-view.js';
 
-const proposal = (extra = {}) => ({ proposalId: 'cmd-1', repo: '/media/model-cache/github/inventory-plugin', argv: ['python3', '-m', 'inventory', 'sales', 'email'], why: 'ingest the newest eBay sale emails', status: 'pending', decidedAt: null, ...extra });
+const proposal = (extra = {}) => ({ proposalId: 'cmd-1', repo: '/media/model-cache/github/inventory-plugin', argv: ['python3', '-m', 'inventory', 'sales', 'email'], why: 'ingest the newest eBay sale emails', status: 'pending', decidedAt: null, digest: 'd1g', ...extra });
 const run = (extra = {}) => ({ proposalId: 'cmd-1', argv: ['python3', '-m', 'inventory', 'sales', 'email'], repo: '/r', confirmedAt: '2026-10-25T10:00:00+00:00', exitCode: 0, ok: true, stdout: 'ingested 2 sales', stderr: '', durationMs: 2500, ...extra });
 const read = (rel) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
 
@@ -14,7 +14,7 @@ test('nothing to show gives an empty string', () => {
 
 test('a pending proposal shows the exact command, repo and why with Confirm and Deny buttons and says nothing has run', () => {
   const html = renderCommandsHtml({ commandProposals: [proposal()] });
-  assert.match(html, /<div class="cmd-card cmd-pending" data-proposal="cmd-1" data-status="pending">/);
+  assert.match(html, /<div class="cmd-card cmd-pending" data-proposal="cmd-1" data-status="pending" data-digest="d1g">/);
   assert.match(html, /<code class="cmd-argv">python3 -m inventory sales email<\/code>/);
   assert.match(html, /in \/media\/model-cache\/github\/inventory-plugin/);
   assert.match(html, /ingest the newest eBay sale emails/);
@@ -63,7 +63,7 @@ test('chat.js imports the renderer, shows it after the tools block, and wires th
   assert.match(src, /\$\{renderToolsHtml\(t\.tools\)\}\$\{renderCommandsHtml\(t\)\}\$\{cards\}/);
   assert.match(src, /e\.target\.closest\('\.cmd-confirm, \.cmd-deny'\)/);
   assert.match(src, /api\/chat\/\$\{encodeURIComponent\(this\.session\.id\)\}\/command\/\$\{encodeURIComponent\(card\.dataset\.proposal\)\}\/\$\{confirm \? 'confirm' : 'deny'\}/);
-  assert.match(src, /method: 'POST' \}\);\s*\n\s*const body = await resp\.json/);
+  assert.match(src, /body: JSON\.stringify\(\{ digest \}\),\s*\n\s*\}\);\s*\n\s*const body = await resp\.json/);
 });
 
 test('the cards are styled with the palette tokens and Confirm / Deny have 44px touch targets on coarse pointers', () => {

@@ -173,11 +173,36 @@ class CommandRouteTest(unittest.TestCase):
         base["transcript"] = session_with()["transcript"]
         chat_sessions._write_sessions(self.storage, {SID: base})
 
-    def post(self, pid, action, sid=SID):
-        return self.client.post(f"/api/chat/{sid}/command/{pid}/{action}")
+    def post(self, pid, action, sid=SID, digest=None):
+        if digest is None:
+            found = command_runs.find_proposal(chat_sessions.get_session(self.storage, sid) or {"transcript": []}, pid)[1]
+            digest = found["digest"] if found else ""
+        return self.client.post(f"/api/chat/{sid}/command/{pid}/{action}", json={"digest": digest})
 
     def stored_entry(self):
         return chat_sessions.get_session(self.storage, SID)["transcript"][1]
+
+    def test_a_confirm_with_the_current_digest_runs_once_and_a_second_confirm_answers_409(self):
+        with mock.patch.object(internal_api_client, "run_command", return_value={"ok": True, "exitCode": 0, "stdout": "", "stderr": "", "durationMs": 1}) as run:
+            self.assertEqual(self.post("cmd-1", "confirm").status_code, 200)
+            self.assertEqual(self.post("cmd-1", "confirm").status_code, 409)
+        self.assertEqual(run.call_count, 1)
+
+    def test_a_press_without_the_current_digest_is_refused_and_nothing_decides_or_runs(self):
+        with mock.patch.object(internal_api_client, "run_command", return_value={"ok": True, "exitCode": 0}) as run:
+            for action in ("confirm", "deny"):
+                missing = self.client.post(f"/api/chat/{SID}/command/cmd-1/{action}")
+                old = self.post("cmd-1", action, digest="0" * 64)
+                self.assertEqual((missing.status_code, old.status_code), (409, 409))
+        self.assertEqual(run.call_count, 0)
+        self.assertEqual(self.stored_entry()["commandProposals"][0]["status"], "pending")
+
+    def test_a_reload_keeps_a_pending_proposal_pending_and_ends_it_when_the_session_ended(self):
+        self.assertEqual(chat_sessions.get_session(self.storage, SID)["transcript"][1]["commandProposals"][0]["status"], "pending")
+        session = chat_sessions.get_session(self.storage, SID)
+        session["status"] = "ended"
+        chat_sessions._write_sessions(self.storage, {SID: session})
+        self.assertEqual(chat_sessions.get_session(self.storage, SID)["transcript"][1]["commandProposals"][0]["status"], "ended")
 
     def test_a_press_while_a_reply_is_running_changes_nothing_and_works_afterwards(self):
         codes = []
@@ -249,8 +274,10 @@ class CommandRouteTest(unittest.TestCase):
             runs.append(1)
             return {"ok": True, "exitCode": 0, "stdout": "", "stderr": "", "durationMs": 1}
 
+        digest = self.stored_entry()["commandProposals"][0]["digest"]
+
         def press():
-            codes.append(app.app.test_client().post(f"/api/chat/{SID}/command/cmd-1/confirm").status_code)
+            codes.append(app.app.test_client().post(f"/api/chat/{SID}/command/cmd-1/confirm", json={"digest": digest}).status_code)
 
         with mock.patch.object(chat_sessions, "get_session", side_effect=slow_get), \
                 mock.patch.object(internal_api_client, "run_command", side_effect=fake_run):

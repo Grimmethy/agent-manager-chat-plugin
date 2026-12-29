@@ -835,6 +835,14 @@ def api_chat_command_decide(session_id, proposal_id, action):
             session = get_session(CHAT_STORAGE_DIR, session_id)
             if not session or session.get("status") != "active":
                 abort(404)
+            # The owner must confirm the wording they saw: the page echoes the proposal's digest, checked here before anything is decided.
+            _, shown = command_runs.find_proposal(session, proposal_id)
+            if shown is None:
+                abort(404, description="no such command proposal")
+            current = shown.get("digest") or command_runs.compute_digest(shown.get("kind"), shown["repo"], shown["argv"], shown["why"])
+            sent = (request.get_json(silent=True) or {}).get("digest")
+            if not isinstance(sent, str) or sent != current:
+                abort(409, description="the wording changed, reload and read it again")
             try:
                 proposal = command_runs.decide(session, proposal_id, action)
             except LookupError:
