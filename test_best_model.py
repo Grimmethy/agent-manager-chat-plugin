@@ -48,6 +48,16 @@ class BestModelTests(unittest.TestCase):
         self.assertEqual([a['model'] for a in asked], ['opus', 'sonnet', 'sonnet', 'sonnet'])
         self.assertEqual(answer['model'], 'sonnet')
 
+    def test_two_replies_do_not_share_what_failed(self):
+        def fake(prompt, model, **kwargs):
+            if prompt == 'fail' and model == 'opus':
+                raise claude_client.ClaudeClientError('limit')
+            return {'response': model}
+        with mock.patch.object(bm.claude_client, 'generate', fake), mock.patch.object(bm, 'live_token_file', return_value=None), \
+                self.assertLogs('best_model', 'WARNING'):
+            one, two = bm.for_reply(), bm.for_reply()
+            self.assertEqual([one('fail')['model'], two('hello')['model'], one('hello')['model']], ['sonnet', 'opus', 'sonnet'])
+
     def test_it_signs_in_with_the_live_account_of_the_chat_page(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {'AGENT_MANAGER_CHAT_STORAGE_DIR': folder}):
             self.assertIsNone(bm.live_token_file())
@@ -79,7 +89,8 @@ class BestModelTests(unittest.TestCase):
             os.chmod(cli, stat.S_IRWXU)
             out = subprocess.run([str(claude_client.TEXT_ONLY_CLAUDE_BIN), '-p', '--tools', 'Bash'], capture_output=True, text=True,
                                  env={**os.environ, 'CHAT_REAL_CLAUDE_BIN': cli}).stdout.split()
-        self.assertEqual(out, ['[-p]', '[--tools]', '[Bash]', '[--tools]', '[]', '[--strict-mcp-config]', '[--setting-sources]', '[]'])
+        self.assertEqual(out, ['[-p]', '[--tools]', '[Bash]', '[--tools]', '[]', '[--strict-mcp-config]', '[--setting-sources]', '[]',
+                               '[--restricted]', '[--disallowedTools]', '[mcp__*]'])  # --restricted: no @/path in the text is attached
 
     def test_each_fault_moves_on_to_the_next_model(self):
         for fault in (claude_client.ClaudeClientError('usage limit reached'), FileNotFoundError('node'), '  '):
