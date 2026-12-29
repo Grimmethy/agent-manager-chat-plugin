@@ -58,6 +58,9 @@ def summary(session, since) -> dict:
         if not isinstance(text, str) or not text.strip():
             continue
         who = "Owner" if row["role"] == "user" else "Reply"
+        answer = row.get("answer")
+        if row["role"] == "user" and isinstance(answer, dict):  # it came from another chat or role (question_link.py), not from the owner
+            who, text = f"Answer from {answer.get('who') or 'another chat'}", str(answer.get("text") or text)
         lines.append(f"{who}: {question_ask.title_of(text)}")
     return {"lines": lines, "noTimestamp": no_time}
 
