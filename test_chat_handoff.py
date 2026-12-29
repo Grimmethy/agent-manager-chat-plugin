@@ -1,0 +1,100 @@
+import os
+import shutil
+import stat
+import tempfile
+import unittest
+
+import chat_handoff as ch
+
+
+class ChatHandoffTest(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.saved = {k: os.environ.get(k) for k in (ch.SWITCH, ch.DIR_VAR)}
+        os.environ[ch.DIR_VAR] = self.folder
+        os.environ[ch.SWITCH] = '1'
+        ch._loaded.clear()
+        self.sent = []
+
+    def tearDown(self):
+        for k, v in self.saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+    def send(self, record):
+        self.sent.append(record['id'])
+
+    def state(self, handoff_id):
+        return ch._latest(ch._rows(self.folder))[handoff_id]['state']
+
+    def test_piece_is_sent_once_and_only_to_its_chat(self):
+        ch.enqueue('A', 'B', 'hello', 'h1')
+        self.assertEqual(ch.drain('A', self.send), [])
+        self.assertEqual(self.sent, [])
+        self.assertEqual(len(ch.drain('B', self.send)), 1)
+        self.assertEqual(ch.drain('B', self.send), [])
+        self.assertEqual(self.sent, ['h1'])
+        self.assertEqual(self.state('h1'), ch.SENT)
+        mode = stat.S_IMODE(os.stat(os.path.join(self.folder, ch.FILE_NAME)).st_mode)
+        self.assertEqual(mode, 0o600)
+
+    def test_same_id_is_sent_once(self):
+        ch.enqueue('A', 'B', 'hello', 'h1')
+        second = ch.enqueue('A', 'B', 'other text', 'h1')
+        self.assertEqual(second['text'], 'hello')
+        ch.drain('B', self.send)
+        ch.drain('B', self.send)
+        self.assertEqual(self.sent, ['h1'])
+
+    def test_reload_does_not_resend(self):
+        ch.enqueue('A', 'B', 'one', 'h1')
+        ch.drain('B', self.send)
+        ch.enqueue('A', 'B', 'two', 'h2')
+        ch._append(self.folder, {'id': 'h2', 'from_chat': 'A', 'to_chat': 'B', 'text': 'two', 'state': ch.SENDING})
+        ch._loaded.clear()  # simulate a restart
+        ch.drain('B', self.send)
+        self.assertEqual(self.sent, ['h1'])
+        self.assertEqual(self.state('h2'), ch.FAILED)
+
+    def test_switch_off_records_and_sends_nothing(self):
+        del os.environ[ch.SWITCH]
+        self.assertIsNone(ch.enqueue('A', 'B', 'hello', 'h1'))
+        self.assertFalse(os.path.exists(os.path.join(self.folder, ch.FILE_NAME)))
+        self.assertEqual(ch.drain('B', self.send), [])
+        self.assertEqual(self.sent, [])
+
+    def test_switch_values(self):
+        self.assertTrue(ch.handoff_enabled({ch.SWITCH: ' YES '}))
+        self.assertTrue(ch.handoff_enabled({ch.SWITCH: 'on'}))
+        self.assertFalse(ch.handoff_enabled({ch.SWITCH: 'maybe'}))
+        self.assertFalse(ch.handoff_enabled({}))
+
+    def test_cancel_all_stops_queued_pieces(self):
+        ch.enqueue('A', 'B', 'one', 'h1')
+        ch.enqueue('A', 'B', 'two', 'h2')
+        self.assertEqual(ch.cancel_all(), 2)
+        self.assertEqual(ch.drain('B', self.send), [])
+        self.assertEqual(self.sent, [])
+        self.assertEqual(self.state('h1'), ch.CANCELLED)
+
+    def test_failed_send_does_not_stop_the_next_piece(self):
+        ch.enqueue('A', 'B', 'one', 'h1')
+        ch.enqueue('A', 'B', 'two', 'h2')
+
+        def flaky(record):
+            if record['id'] == 'h1':
+                raise RuntimeError('down')
+            self.sent.append(record['id'])
+
+        handled = ch.drain('B', flaky)
+        self.assertEqual(len(handled), 2)
+        self.assertEqual(self.state('h1'), ch.FAILED)
+        self.assertEqual(self.state('h2'), ch.SENT)
+        self.assertEqual(self.sent, ['h2'])
+
+
+if __name__ == '__main__':
+    unittest.main()
