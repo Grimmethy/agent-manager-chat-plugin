@@ -41,6 +41,8 @@ def _load(roles_path):
                 return None
             if not all(isinstance(item, str) for item in allow + ask):
                 return None
+            if set(allow) & set(ask):
+                return None
             out[name] = {"allow": set(allow), "ask_owner": set(ask)}
         return out
     except (OSError, ValueError, KeyError, TypeError):

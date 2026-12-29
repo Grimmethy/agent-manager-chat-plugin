@@ -84,6 +84,12 @@ class RoleCommandsTest(unittest.TestCase):
         self.assertEqual(result['decision'], 'refuse')
         self.assertEqual(result['reason'], 'role list unreadable')
 
+    def test_overlapping_lists_refuse_every_command(self):
+        overlap = json.dumps({'roles': {'ceo': {'allow': ['manager-act answer'], 'ask_owner': ['manager-act answer']}}})
+        result = self.check('manager-act answer', roles_path=self.write(overlap))
+        self.assertEqual(result['decision'], 'refuse')
+        self.assertEqual(result['reason'], 'role list unreadable')
+
     def test_money_public_permanent_delete_and_loosen_ask_the_owner(self):
         for command in OWNER_ONLY:
             with self.subTest(command=command):
