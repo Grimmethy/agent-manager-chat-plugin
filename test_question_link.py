@@ -635,5 +635,40 @@ class RefreshAndAgeTest(Base):
         self.assertLess(age, 3700)
 
 
+class PostReturnTest(Base):
+    def setUp(self):
+        super().setUp()
+        question_link._kept_returns.clear()
+
+    def test_placed_once_with_sender_name_information_only_and_no_permission_and_no_reply(self):
+        self.assertTrue(question_link.post_return(self.storage, SID, "Dev Manager", "Port is 7420", "handoff-1"))
+        self.assertTrue(question_link.post_return(self.storage, SID, "Dev Manager", "Port is 7420", "handoff-1"))
+        turns = [t for t in self.transcript() if t.get("handoffId") == "handoff-1"]
+        self.assertEqual(len(turns), 1)
+        self.assertEqual(turns[0]["from"], "Dev Manager")
+        self.assertIs(turns[0]["informationOnly"], True)
+        self.assertNotIn("permission", turns[0])
+        self.assertEqual(self.model_messages, [])
+        self.assertEqual(self.threads, [])
+
+    def test_busy_chat_keeps_the_message_and_places_it_when_its_turn_ends(self):
+        busy = chat_sessions.ChatBusyError("busy")
+        with mock.patch.object(chat_sessions, "hold_session", side_effect=busy):
+            self.assertTrue(question_link.post_return(self.storage, SID, "Dev Manager", "Port is 7420", "handoff-2"))
+        self.assertFalse([t for t in self.transcript() if t.get("handoffId") == "handoff-2"])
+        question_link._turn_ended(self.storage, SID)
+        turns = [t for t in self.transcript() if t.get("handoffId") == "handoff-2"]
+        self.assertEqual(len(turns), 1)
+        self.assertEqual(turns[0]["from"], "Dev Manager")
+        self.assertEqual(question_link._kept_returns, {})
+
+    def test_closed_or_missing_asking_chat_returns_false_and_writes_nothing(self):
+        self.write_session(status="closed")
+        self.assertFalse(question_link.post_return(self.storage, SID, "Dev Manager", "Port is 7420", "handoff-3"))
+        self.assertEqual(self.transcript(), [])
+        self.assertFalse(question_link.post_return(self.storage, "no-such-chat", "Dev Manager", "Port is 7420", "handoff-4"))
+        self.assertIsNone(chat_sessions.get_session(self.storage, "no-such-chat"))
+
+
 if __name__ == "__main__":
     unittest.main()

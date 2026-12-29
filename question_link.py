@@ -270,6 +270,62 @@ def _answer_turn(storage_dir: Path, chat_id: str, row: dict, skip: tuple):
         deliver(storage_dir, chat_id, skip + (row["localId"],))  # the others; this one waits for the next event
 
 
+_kept_returns = {}           # handoff id -> {"asking_chat", "message"}: a return whose asking chat was busy; placed when that chat's turn ends
+
+
+def _return_open(storage_dir: Path, chat_id: str) -> bool:
+    session = chat_sessions.get_session(storage_dir, chat_id)
+    return bool(session) and session.get("status") == "active"
+
+
+def _place_return(storage_dir: Path, chat_id: str, message: dict) -> bool:
+    """Writes one returned message into the chat, under hold_session. Raises ChatBusyError while the chat is busy. True when the message is
+    in the chat (now or from before), False when the chat is closed or missing, and then nothing is written."""
+    if not _return_open(storage_dir, chat_id):
+        return False
+    with chat_sessions.hold_session(storage_dir, chat_id):
+        session = chat_sessions.get_session(storage_dir, chat_id)
+        if not session or session.get("status") != "active":
+            return False
+        if any(t.get("handoffId") == message["handoffId"] for t in session.get("transcript") or []):
+            return True
+        session["transcript"].append(dict(message, timestamp=chat_sessions._now_iso()))
+        chat_sessions._touch(session)
+        chat_sessions._write_session(storage_dir, session)
+    return True
+
+
+def post_return(storage_dir: Path, asking_chat: str, sender_name: str, text: str, handoff_id: str) -> bool:
+    """Puts another chat's answer (or its 'could not be reached' text) into the asking chat as one stored message from `sender_name`,
+    information only, with no permission field. No reply starts. The same handoff_id is placed once. A busy chat keeps the message and
+    gets it when its turn ends. False when the asking chat is closed or missing (nothing is written); otherwise True."""
+    with _lock:
+        if handoff_id in _kept_returns:
+            return True
+    message = {"role": "user", "text": text, "from": sender_name, "informationOnly": True, "handoffId": handoff_id}
+    try:
+        return _place_return(storage_dir, asking_chat, message)
+    except chat_sessions.ChatBusyError:
+        with _lock:
+            _kept_returns[handoff_id] = {"asking_chat": asking_chat, "message": message}
+        return True
+
+
+def _place_kept_returns(storage_dir: Path, chat_id: str):
+    """Places the returns kept for this chat. Each is taken out of the kept list before its write, and put back only if the chat is busy again."""
+    with _lock:
+        due = [hid for hid, item in _kept_returns.items() if item["asking_chat"] == chat_id]
+        items = [_kept_returns.pop(hid) for hid in due]
+    for hid, item in zip(due, items):
+        try:
+            _place_return(storage_dir, chat_id, item["message"])
+        except chat_sessions.ChatBusyError:
+            with _lock:
+                _kept_returns[hid] = item
+    if due:
+        notify(chat_id)
+
+
 def replying(chat_id: str) -> bool:
     """Is a turn of this chat running, or about to start for an answer?"""
     with _lock:
@@ -277,6 +333,7 @@ def replying(chat_id: str) -> bool:
 
 
 def _turn_ended(storage_dir: Path, chat_id: str):
+    _place_kept_returns(storage_dir, chat_id)  # a return kept while this chat was busy goes in now
     notify(chat_id)  # a screen that shows "Replying..." for a turn it did not start, or lost sight of, reads again
     if not getattr(_local, "answer_turn", False):  # an answer turn carries on by itself in _answer_turn
         deliver(storage_dir, chat_id)
