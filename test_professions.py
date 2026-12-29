@@ -53,6 +53,11 @@ class ProfessionListTest(unittest.TestCase):
         others = [p["id"] for p in self.data["professions"] if p["id"] != "cletus-handler" and "marker" in p]
         self.assertEqual(others, [])
 
+    def test_the_cletus_handler_colour_is_not_shared_with_another_profession(self):
+        colours = professions.colours_by_id(self.data)
+        sharing = [p["id"] for p in self.data["professions"] if p["colour"].upper() == colours["cletus-handler"].upper()]
+        self.assertEqual(sharing, ["cletus-handler"])
+
     def test_orange_red_and_grey_are_reserved(self):
         self.assertEqual(professions.reserved_colours(self.data), {"critical": "#F28C28", "edits-on": "#E5383B", "disconnected": "#808080"})
 
