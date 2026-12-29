@@ -1,0 +1,142 @@
+'''The only place a chat-to-chat send is made. A piece for another chat is kept in handoffs.jsonl as queued; drain() sends
+the queued pieces of a chat when that chat's turn has ended, and load_once() turns a send cut off by a restart into failed,
+never resent. Switched by CHAT_HANDOFF_ENABLED (off unless 1, true, on or yes). The folder is CHAT_HANDOFF_DIR, else
+~/.local/state/agent-manager/chat-handoff. Each state change appends a new line; the newest line for an id counts.
+'''
+import contextlib
+import datetime
+import fcntl
+import json
+import os
+
+SWITCH = 'CHAT_HANDOFF_ENABLED'
+DIR_VAR = 'CHAT_HANDOFF_DIR'
+DEFAULT_DIR = os.path.join('~', '.local', 'state', 'agent-manager', 'chat-handoff')
+FILE_NAME = 'handoffs.jsonl'
+LOCK_NAME = 'handoffs.lock'
+QUEUED, SENDING, SENT, FAILED, CANCELLED = 'queued', 'sending', 'sent', 'failed', 'cancelled'
+
+_loaded = set()  # folders load_once has already handled in this process
+
+
+def handoff_enabled(env=None):
+    '''True only when CHAT_HANDOFF_ENABLED is 1, true, on or yes. Read on every call.'''
+    return str((os.environ if env is None else env).get(SWITCH, '')).strip().lower() in ('1', 'true', 'on', 'yes')
+
+
+def _folder():
+    folder = os.environ.get(DIR_VAR) or os.path.expanduser(DEFAULT_DIR)
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    return folder
+
+
+@contextlib.contextmanager
+def _locked():
+    '''One exclusive lock around a read, change and write. Do not nest it: flock would wait on itself.'''
+    folder = _folder()
+    fd = os.open(os.path.join(folder, LOCK_NAME), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield folder
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+
+def _now():
+    return datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+
+def _rows(folder):
+    try:
+        with open(os.path.join(folder, FILE_NAME), encoding='utf-8') as f:
+            lines = f.read().splitlines()
+    except FileNotFoundError:
+        return []
+    rows = []
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue  # a line cut off by a crash
+        if isinstance(row, dict) and 'id' in row:
+            rows.append(row)
+    return rows
+
+
+def _latest(rows):
+    '''The newest line for each id, in the order the ids were first written (oldest first).'''
+    latest = {}
+    for row in rows:
+        latest[str(row['id'])] = row
+    return latest
+
+
+def _append(folder, row):
+    row = dict(row, at=_now())
+    fd = os.open(os.path.join(folder, FILE_NAME), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, 'a', encoding='utf-8') as f:
+        f.write(json.dumps(row, ensure_ascii=False) + '\n')
+    return row
+
+
+def load_once():
+    '''Once per process and folder: a record left in sending becomes failed. Nothing is resent. Returns how many changed.'''
+    key = os.path.abspath(_folder())
+    if key in _loaded:
+        return 0
+    with _locked() as folder:
+        stuck = [row for row in _latest(_rows(folder)).values() if row.get('state') == SENDING]
+        for row in stuck:
+            _append(folder, dict(row, state=FAILED))
+    _loaded.add(key)
+    return len(stuck)
+
+
+def enqueue(asking_chat, target_chat, piece_text, handoff_id):
+    '''Hold a piece for target_chat as queued. Returns the record, or the existing one when the id is known. None while off.'''
+    if not handoff_enabled():
+        return None
+    load_once()
+    with _locked() as folder:
+        handoff_id = str(handoff_id)
+        known = _latest(_rows(folder)).get(handoff_id)
+        if known is not None:
+            return known
+        return _append(folder, {'id': handoff_id, 'from_chat': str(asking_chat), 'to_chat': str(target_chat),
+                                'text': str(piece_text), 'state': QUEUED})
+
+
+def drain(chat_id, send_fn):
+    '''Send the queued pieces for chat_id, oldest first. Each is marked sending, then sent or failed. Returns the records handled.
+    The caller decides when the chat is not busy; the lock is not held while send_fn runs.'''
+    if not handoff_enabled():
+        return []
+    load_once()
+    with _locked() as folder:
+        due = [row for row in _latest(_rows(folder)).values()
+               if row.get('state') == QUEUED and row.get('to_chat') == str(chat_id)]
+    handled = []
+    for rec in due:
+        with _locked() as folder:
+            if _latest(_rows(folder)).get(rec['id'], {}).get('state') != QUEUED:
+                continue  # cancelled or handled since the list was made
+            sending = _append(folder, dict(rec, state=SENDING))
+        try:
+            send_fn(sending)
+            result = SENT
+        except Exception:
+            result = FAILED
+        with _locked() as folder:
+            handled.append(_append(folder, dict(rec, state=result)))
+    return handled
+
+
+def cancel_all():
+    '''Mark every queued piece cancelled, so drain sends nothing more. Returns how many.'''
+    load_once()
+    with _locked() as folder:
+        queued = [row for row in _latest(_rows(folder)).values() if row.get('state') == QUEUED]
+        for row in queued:
+            _append(folder, dict(row, state=CANCELLED))
+    return len(queued)
