@@ -287,6 +287,24 @@ class LengthLimitTests(unittest.TestCase):
         self.assertEqual(sent, ['Member answer here.'])
         self.assertEqual(gen.calls, [900])
 
+class CharacterBookTests(unittest.TestCase):
+    '''The member path: a missing character book is noted and filed; a loaded page is neither.'''
+
+    def setUp(self):
+        allow = mock.patch.object(outgoing_filter, 'check', return_value=types.SimpleNamespace(blocked=False))
+        allow.start()
+        self.addCleanup(allow.stop)
+        cdc.set_status('connected')
+
+    def limited(self, text, done_reason='length'):
+        calls = []
+
+        def generate(prompt, num_predict=0):
+            calls.append(num_predict)
+            return {'response': text, 'done_reason': done_reason}
+        generate.calls = calls
+        return generate
+
     def _member_book_reply(self, load_result):
         sent = []
         gen = self.limited('Member answer here.')
