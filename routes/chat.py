@@ -821,6 +821,9 @@ def _swap_chat(session, provider, model, account, effort=None):
     return updated
 
 
+_command_decide_lock = threading.Lock()
+
+
 @chat_bp.route("/api/chat/<session_id>/command/<proposal_id>/<action>", methods=["POST"])
 def api_chat_command_decide(session_id, proposal_id, action):
     """The Confirm / Deny buttons on a proposed command (owner-approved write commands, decisions 2026-10-25). The decision is persisted on the transcript
@@ -830,16 +833,17 @@ def api_chat_command_decide(session_id, proposal_id, action):
     from chat_sessions import get_session, _write_session
     import command_runs
     import internal_api_client
-    session = get_session(CHAT_STORAGE_DIR, session_id)
-    if not session or session.get("status") != "active":
-        abort(404)
-    try:
-        proposal = command_runs.decide(session, proposal_id, action)
-    except LookupError:
-        abort(404, description="no such command proposal")
-    except ValueError as e:
-        abort(409 if "already" in str(e) else 400, description=str(e))
-    _write_session(CHAT_STORAGE_DIR, session)  # the decision is on disk before anything runs
+    with _command_decide_lock:  # read, decide and store as one step: two presses at the same moment cannot both confirm
+        session = get_session(CHAT_STORAGE_DIR, session_id)
+        if not session or session.get("status") != "active":
+            abort(404)
+        try:
+            proposal = command_runs.decide(session, proposal_id, action)
+        except LookupError:
+            abort(404, description="no such command proposal")
+        except ValueError as e:
+            abort(409 if "already" in str(e) else 400, description=str(e))
+        _write_session(CHAT_STORAGE_DIR, session)  # the decision is on disk before anything runs
     if action == "confirm":
         try:
             reply = internal_api_client.run_command(proposal["argv"], proposal["repo"], proposal_id, proposal["decidedAt"], session_id)

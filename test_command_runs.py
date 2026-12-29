@@ -179,6 +179,32 @@ class CommandRouteTest(unittest.TestCase):
     def stored_entry(self):
         return chat_sessions.get_session(self.storage, SID)["transcript"][1]
 
+    def test_two_presses_at_the_same_moment_run_the_command_once(self):
+        import threading
+        import time
+        real, codes, runs = chat_sessions.get_session, [], []
+
+        def slow_get(*args, **kwargs):
+            found = real(*args, **kwargs)
+            time.sleep(0.2)
+            return found
+
+        def fake_run(*args, **kwargs):
+            runs.append(1)
+            return {"ok": True, "exitCode": 0, "stdout": "", "stderr": "", "durationMs": 1}
+
+        def press():
+            codes.append(app.app.test_client().post(f"/api/chat/{SID}/command/cmd-1/confirm").status_code)
+
+        with mock.patch.object(chat_sessions, "get_session", side_effect=slow_get), \
+                mock.patch.object(internal_api_client, "run_command", side_effect=fake_run):
+            presses = [threading.Thread(target=press) for _ in range(2)]
+            for p in presses:
+                p.start()
+            for p in presses:
+                p.join(20)
+        self.assertEqual((sorted(codes), len(runs)), ([200, 409], 1))
+
     def test_confirm_persists_the_decision_before_running_then_stores_the_result(self):
         seen = {}
 
@@ -291,7 +317,44 @@ class OwnerDecideTest(unittest.TestCase):
         with self.assertRaises(PermissionError):
             command_runs.owner_decide(s, "cmd-1", "confirm", "222", OWNER, self.digest(s), now=NOW)
         self.assertEqual(self.status(s), "pending")
-        self.assertEqual(self.attempts(s), [{"time": NOW, "accountId": "222", "action": "confirm", "reason": "this account is not the owner"}])
+        self.assertEqual(self.attempts(s), [{"time": NOW, "proposalId": "cmd-1", "accountId": "222", "action": "confirm", "reason": "this account is not the owner"}])
+
+    def test_no_account_and_no_owner_is_refused(self):
+        s = session_with()
+        with self.assertRaises(PermissionError):
+            command_runs.owner_decide(s, "cmd-1", "confirm", None, None, self.digest(s))
+        self.assertEqual(self.status(s), "pending")
+
+    def test_a_proposal_without_a_digest_cannot_be_confirmed_with_no_digest(self):
+        s = session_with()
+        s["transcript"][1]["commandProposals"][0].pop("digest")
+        with self.assertRaises(PermissionError):
+            command_runs.owner_decide(s, "cmd-1", "confirm", OWNER, OWNER, None)
+        self.assertEqual(self.status(s), "pending")
+
+    def test_a_command_changed_after_it_was_shown_is_refused(self):
+        s = session_with()
+        shown = self.digest(s)
+        s["transcript"][1]["commandProposals"][0]["argv"].append("--other")
+        with self.assertRaises(PermissionError):
+            command_runs.owner_decide(s, "cmd-1", "confirm", OWNER, OWNER, shown)
+        self.assertEqual(self.status(s), "pending")
+
+    def test_the_digest_tells_repos_and_argument_borders_apart(self):
+        d = command_runs.compute_digest
+        self.assertNotEqual(d("money", "/a", ["x"], "w"), d("money", "/b", ["x"], "w"))
+        self.assertNotEqual(d("money", "/a", ["x y"], "w"), d("money", "/a", ["x", "y"], "w"))
+
+    def test_only_a_pending_proposal_can_be_replaced_and_the_kind_is_kept(self):
+        for status in ("confirmed", "denied", "ran", "ended"):
+            s = session_with()
+            s["transcript"][1]["commandProposals"][0]["status"] = status
+            with self.assertRaises(ValueError):
+                command_runs.replace_proposal(s, "cmd-1", "cmd-9", ["x"], "why")
+            self.assertEqual(self.status(s), status)
+        s = session_with()
+        s["transcript"][1]["commandProposals"][0]["kind"] = "delete"
+        self.assertEqual(command_runs.replace_proposal(s, "cmd-1", "cmd-9", ["x"], "why")["kind"], "delete")
 
     def test_no_owner_configured_refuses_every_press(self):
         s = session_with()

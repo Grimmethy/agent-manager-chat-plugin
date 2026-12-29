@@ -13,6 +13,7 @@ const STATUS_TEXT = {
   confirmed: 'Confirmed -- running (or core has not reported back yet).',
   denied: 'Denied -- it was not run.',
   ran: 'Ran.',
+  ended: 'Ended without a decision -- it was not run.',
 };
 
 function argvText(argv) {
