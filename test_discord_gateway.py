@@ -3,6 +3,7 @@ import asyncio
 import os
 import socket
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -175,6 +176,88 @@ class PrivilegedIntentWordingTests(NoNetworkTestCase):
 
     def test_unknown_failure_keeps_its_text(self):
         self.assertEqual(dg.describe_failure(ValueError('x')), 'connection stopped (ValueError)')
+
+
+class RestartTests(unittest.TestCase):
+    '''A failed start is retried with a fresh client from the factory; the reconnect sets the status back to connected.'''
+
+    class FlakyClient(FakeDiscordClient):
+        def __init__(self, gateway, fail):
+            super().__init__()
+            self.gateway = gateway
+            self.fail = fail
+
+        async def start(self, token):
+            self.started_with = token
+            if self.fail:
+                raise ConnectionError('network dropped')
+            await dg.refresh_connected_status(self, self.gateway)
+
+    def test_failed_start_builds_fresh_client_and_status_returns_to_connected(self):
+        gateway = dg.CletusGateway(CHANNEL, '9')
+        built = []
+
+        def factory():
+            client = self.FlakyClient(gateway, fail=False)
+            built.append(client)
+            return client
+
+        first = self.FlakyClient(gateway, fail=True)
+        thread = dg.start_in_background(first, 'tok', gateway=gateway, client_factory=factory, backoff=(0, 0))
+        thread.join(timeout=5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(len(built), 1)
+        self.assertEqual(built[0].started_with, 'tok')
+        self.assertEqual(cdc.get_status()['state'], 'connected')
+
+    def test_stop_during_backoff_ends_loop_without_a_new_attempt(self):
+        gateway = dg.CletusGateway(CHANNEL, '9')
+        stop = threading.Event()
+        built = []
+
+        class StopThenFail(FakeDiscordClient):
+            async def start(self, token):
+                stop.set()
+                raise ConnectionError('network dropped')
+
+        def factory():
+            built.append(1)
+            return self.FlakyClient(gateway, fail=False)
+
+        thread = dg.start_in_background(StopThenFail(), 'tok', gateway=gateway, client_factory=factory,
+                                        stop_event=stop, backoff=(60, 60))
+        thread.join(timeout=5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(built, [])
+
+
+class DownWatchWiringTests(unittest.TestCase):
+    class RecordingWatch:
+        def __init__(self):
+            self.calls = []
+
+        def mark_down(self, now=None):
+            self.calls.append('down')
+
+        def mark_up(self):
+            self.calls.append('up')
+
+    def test_disconnect_marks_down_and_stamps_since(self):
+        gateway = dg.CletusGateway(CHANNEL, '9')
+        watch = self.RecordingWatch()
+        gateway.down_watch = watch
+        gateway.on_disconnect()
+        status = cdc.get_status()
+        self.assertEqual(watch.calls, ['down'])
+        self.assertEqual(status['state'], 'disconnected')
+        self.assertIsNotNone(status['since'])
+
+    def test_mark_up_reaches_the_watch(self):
+        gateway = dg.CletusGateway(CHANNEL, '9')
+        watch = self.RecordingWatch()
+        gateway.down_watch = watch
+        gateway.mark_up()
+        self.assertEqual(watch.calls, ['up'])
 
 
 class IntentTests(unittest.TestCase):
