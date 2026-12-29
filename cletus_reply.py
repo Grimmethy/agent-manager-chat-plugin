@@ -9,6 +9,7 @@ import functools
 import logging
 import os
 import re
+import weakref
 
 import best_model
 import cletus_characters
@@ -24,6 +25,7 @@ import cletus_library
 import cletus_member
 import cletus_orders
 import cletus_outcome_ledger
+import cletus_owner_turn
 import cletus_persona
 import cletus_pools
 import cletus_requests
@@ -699,12 +701,80 @@ async def _reply_with_ack(message, window, handle, *args):
     return result
 
 
+def _end_owner_turn(message, order, history, state):
+    '''Record how an owner request ended. One that did not run goes on the handler's list, but not while
+    Cletus is frozen, when an owner message is dropped as always; returns the line that says whether it did.'''
+    listed = ''
+    if state not in ('ok', 'frozen'):
+        try:
+            cletus_snapshot.file_request(message, order, history, problems=(cletus_owner_turn.MAY_BE_DONE,) if state == 'cut off' else ())
+            listed = cletus_orders.PASSED if cletus_requests.handler_waiting() else cletus_orders.QUEUED
+        except OSError:
+            log.exception('Cletus could not pass a request to his handler')
+            listed = cletus_orders.NOT_PASSED
+    try:
+        cletus_owner_turn.finish(message.id, state)
+    except OSError:
+        log.exception('Cletus could not record the end of an owner request; the next start lists it again (message_id=%s)', message.id)
+    return listed
+
+
+async def _owner_turn(message, owner_id, order, content, history, poster, lock, voice_file):
+    '''Run the owner's request in his lasting chat and post the answer here. False when it could not be recorded, so the ordinary answer
+    follows; True otherwise, also for a message Discord delivered twice. Frozen meanwhile: it does not run, or its
+    answer is not posted, and the owner gets the freeze gate's one notice.'''
+    message_id = str(message.id)
+    try:
+        if not await asyncio.to_thread(cletus_owner_turn.claim, message, order):
+            return True
+    except OSError:
+        log.exception('Cletus could not record an owner request; answering it the ordinary way')
+        return False
+    private = getattr(message, 'guild', None) is None
+    try:
+        await _answer(message, cletus_owner_turn.NEXT if lock.locked() else cletus_owner_turn.ON_IT)
+        async with lock:  # one at a time, in the order they came
+            if not await cletus_freeze_gate.admit(message, owner_id, _answer):
+                result = {'state': 'frozen', 'text': ''}
+            else:
+                voice, _missing = await asyncio.to_thread(cletus_voice.load, voice_file)
+                blocks = [(kind, text) for kind, text in (('how Cletus talks', voice), ('earlier messages in this channel', history),
+                                                          ('the whole message, with what it quotes', content if content != order else ''),
+                                                          ('files on the message', await cletus_snapshot.attachment_notice(message))) if text]
+                result = await asyncio.to_thread(cletus_owner_turn.run, order, blocks, private)
+    except asyncio.CancelledError:  # the gateway's loop is closing: nothing can be awaited or posted any more
+        _end_owner_turn(message, order, history, 'cut off')
+        raise
+    except Exception:
+        log.exception('Cletus could not run an owner request (message_id=%s)', message_id)
+        result = {'state': 'failed', 'text': ''}
+    text, state = (result['text'] or '').strip(), result['state']
+    if state == 'ok' and not text:
+        state = 'failed'
+    # Recorded before the answer is posted: an answered request must not be listed, and done again, at the next start.
+    listed = await asyncio.to_thread(_end_owner_turn, message, order, history, state)
+    if state == 'frozen' or not await cletus_freeze_gate.admit(message, owner_id, _answer):
+        log.info('Cletus is frozen; an owner request did not run or its result stays in its chat (message_id=%s)', message_id)
+    elif state != 'ok':
+        await _answer(message, f'{cletus_owner_turn.WHY[state]} {listed}')
+    # What came back is checked like any other draft; other people's words in it get no exemption.
+    elif await poster.release_reply({'text': held_notice(text, message_id) or text}) is None and not poster.failed:
+        await _answer(message, BLOCKED_NOTICE)
+    return True
+
+
 def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status.report, history_chars=None, voice_file='', pools_dir='', channel_pools=None,
                  use_pools=False, book=None, bot_user_id=None,
                  library='', ack_window=None, bot_turns=None, owner_generate=None):
     '''Return the gateway's on_allowed_event. Its .reply coroutine answers one message. `owner_generate()` gives
     the model for one message of the owner. It reads the earlier messages too, those of members included (owner, 2026-12-29).
     A member's own message, and a grill, stay with `generate`.'''
+    owner_turn_locks = weakref.WeakKeyDictionary()  # one per event loop: the gateway starts a new loop when it restarts
+    try:
+        cletus_owner_turn.recover()
+    except Exception:  # the plugin starts anyway
+        log.exception('Cletus could not list the owner requests a restart cut off')
+
     async def reply(message):
         if not await cletus_freeze_gate.admit(message, owner_id, _answer):
             return
@@ -769,6 +839,12 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
                 cdc.set_status('error', 'the privacy check is unavailable')
                 log.error('Cletus privacy check unavailable: %s', exc)
                 await _answer(message, UNAVAILABLE_NOTICE)
+                return
+            # Typed words only: the text of a message.txt may be another person's, sent on by the owner.
+            order = cletus_orders.order_words(message, owner_id)
+            lock = owner_turn_locks.setdefault(asyncio.get_running_loop(), asyncio.Lock())
+            if (cletus_owner_turn.acts_on() and cletus_orders.owner_order_is_request(order) and not cletus_handoff_claim.is_handoff_order(order)
+                    and await _owner_turn(message, owner_id, order, content, history, poster, lock, voice_file)):
                 return
             window = cdc.ack_window_seconds() if ack_window is None else ack_window
             sent = await _reply_with_ack(message, window, profile.handle_message, thread, {'id': str(message.id), 'content': content,

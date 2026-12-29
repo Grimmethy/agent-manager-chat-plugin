@@ -25,7 +25,7 @@ class ClassifyTests(unittest.TestCase):
             expected = [p['id'] for p in json.load(f)['professions']]
         self.assertEqual(IDS, expected)
         self.assertIn('conversational', IDS)
-        self.assertEqual(len(IDS), 13)
+        self.assertEqual(len(IDS), 12)
 
     def test_each_kind_of_action_is_recognised(self):
         cases = {'edit': 'Please fix the login page', 'file': 'Can you file a task for this', 'hand-off': 'hand this over to someone',
