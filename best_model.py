@@ -1,11 +1,13 @@
-'''One answer for the owner from the best model that can answer now: Opus, then Sonnet, then the local model.
+'''Answers for the owner from the best model that can answer now: Opus, then Sonnet, then the local model.
 
 OWNER_MODEL_ORDER names the models to try, separated by commas; `local` alone keeps everything on this machine.
-A Claude model is asked for text only: no tools and no folder.
+A Claude model is asked for text only: no tools, no folder, no settings. It signs in with the chat page's live account.
 '''
 import logging
 import os
+from pathlib import Path
 
+import accounts
 import claude_client
 import ollama_client
 
@@ -27,18 +29,29 @@ def model_order(env=None):
     return order + ['local']
 
 
-def generate(prompt, order=None, **kwargs):
-    '''Same call and answer as ollama_client.generate, plus `model`: the one that answered. An error of the local model
-    goes to the caller.'''
-    for name in order or model_order():
-        if name == 'local':
-            break
-        try:
-            answer = claude_client.generate(prompt, model=name)
-        except (claude_client.ClaudeClientError, OSError) as exc:
-            log.warning('%s did not answer (%s); asking the next model', name, str(exc)[:200])
-            continue
-        if (answer.get('response') or '').strip() and not answer.get('degenerate'):
-            return dict(answer, model=name)
-        log.warning('%s sent no usable answer; asking the next model', name)
-    return dict(ollama_client.generate(prompt, **kwargs), model='local')
+def live_token_file():
+    '''The token file of the chat page's live account (the folder app.py keeps its accounts in), None without one.'''
+    folder = os.environ.get('AGENT_MANAGER_CHAT_STORAGE_DIR') or Path.home() / '.local/state/agent-manager-chat-plugin/sessions'
+    return next((a.get('tokenFile') for a in accounts.load(folder) if a.get('live')), None)
+
+
+def for_reply(order=None):
+    '''A generate() for one reply, which may ask several times: same call and answer as ollama_client.generate, plus `model`, the
+    one that answered. A model that failed is not asked again in this reply. An error of the local model goes to the caller.'''
+    left = [name for name in order or model_order() if name != 'local']
+
+    def generate(prompt, **kwargs):
+        while left:
+            name = left[0]
+            try:
+                answer = claude_client.generate(prompt, model=name, text_only=True, token_file=live_token_file())
+                if (answer.get('response') or '').strip() and not answer.get('degenerate'):
+                    log.info('%s answered', name)
+                    return dict(answer, model=name)
+                why = 'no usable answer'
+            except (claude_client.ClaudeClientError, OSError) as exc:
+                why = str(exc)[:200]
+            log.warning('%s did not answer (%s); asking the next model', name, why)
+            left.remove(name)
+        return dict(ollama_client.generate(prompt, **kwargs), model='local')
+    return generate

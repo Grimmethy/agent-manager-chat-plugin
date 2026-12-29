@@ -285,7 +285,7 @@ def start_discord_gateway(config_path=None, on_allowed_event=None):
                                                              use_pools=True,
                                                              library=cletus_library.CONFIG,
                                                              book=config['book'],
-                                                             owner_generate=best_model.generate)
+                                                             owner_generate=best_model.for_reply)
     gateway = CletusGateway(config['channel_id'], config['opt_in_role_id'], handler, config['extra_channel_ids'])
     gateway.owner_user_id = config['owner_user_id']
     try:
