@@ -92,6 +92,10 @@ class AddressedTests(unittest.TestCase):
 
 class MemberBranchTests(unittest.TestCase):
     def setUp(self):
+        # The outcome ledger needs the Discord settings, which a clean machine lacks; its own error would replace the status checked here.
+        ledger = mock.patch('cletus_outcome_ledger.record_outcome')
+        ledger.start()
+        self.addCleanup(ledger.stop)
         self.state = tempfile.TemporaryDirectory()
         self.addCleanup(self.state.cleanup)
         self.voice_file = os.path.join(self.state.name, 'voice.md')
