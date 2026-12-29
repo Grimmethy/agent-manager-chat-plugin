@@ -155,6 +155,42 @@ class IsPlainRowTest(unittest.TestCase):
         self.assertTrue(handoff.is_plain_row(row("assistant", "x", marker="yes")))
 
 
+class BuildHandoffEdgeCasesTest(unittest.TestCase):
+    def test_non_dict_rows_are_skipped_not_raised_on(self):
+        import handoff
+        self.assertFalse(handoff.is_plain_row("junk"))
+        self.assertFalse(handoff.is_plain_row(None))
+        transcript = ["junk", row("user", "ok"), None]
+        result = handoff.build_handoff(transcript, None, 5, 1000)
+        self.assertIn("User: ok", result)
+        self.assertNotIn("earlier row(s)", result)
+        self.assertEqual(handoff.transcript_tokens(transcript), 1)
+
+    def test_zero_keep_turns_keeps_no_rows_and_counts_all_as_omitted(self):
+        import handoff
+        transcript = [row("user", "alpha"), row("assistant", "beta")]
+        result = handoff.build_handoff(transcript, None, 0, 1000)
+        self.assertNotIn("alpha", result)
+        self.assertNotIn("beta", result)
+        self.assertIn("2 earlier row(s) are not included", result)
+
+    def test_negative_keep_turns_is_treated_as_zero(self):
+        import handoff
+        transcript = [row("user", "alpha"), row("assistant", "beta")]
+        result = handoff.build_handoff(transcript, None, -1, 1000)
+        self.assertNotIn("alpha", result)
+        self.assertNotIn("beta", result)
+        self.assertIn("2 earlier row(s) are not included", result)
+
+    def test_no_omitted_line_when_every_plain_row_is_kept(self):
+        import handoff
+        transcript = [row("user", "one"), row("assistant", "two")]
+        result = handoff.build_handoff(transcript, None, 2, 1000)
+        self.assertIn("User: one", result)
+        self.assertIn("Assistant: two", result)
+        self.assertNotIn("earlier row(s)", result)
+
+
 class HandoffIsolationTest(unittest.TestCase):
     def test_importing_handoff_does_not_load_chat_sessions(self):
         here = os.path.dirname(os.path.abspath(__file__))
