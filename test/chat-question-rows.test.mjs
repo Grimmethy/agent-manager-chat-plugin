@@ -257,3 +257,19 @@ test('a second click while a request runs posts nothing, and an empty answer pos
   await held.postHeldAnswer.call(pane, 'q2', 'answer', '   ');
   assert.equal(f.calls.length, 1);
 });
+
+test('the stylesheet gives .chat-question-row one column at 375 px with 44px buttons and no overflow', () => {
+  const css = readFileSync(new URL('../static/chat.css', import.meta.url), 'utf8');
+  const base = css.match(/\.chat-question-row\s*\{([^}]*)\}/);
+  assert.ok(base, 'base .chat-question-row rule must exist in static/chat.css');
+  assert.match(base[1], /box-sizing:\s*border-box/);
+  assert.match(base[1], /overflow-x:\s*hidden/);
+  const media = css.match(/@media \(max-width: 375px\) \{[\s\S]*?\n\}/);
+  assert.ok(media, '@media (max-width: 375px) block must exist in static/chat.css');
+  const block = media[0];
+  assert.match(block, /\.chat-question-row\s*\{[^}]*grid-template-columns:\s*1fr/);
+  assert.match(block, /\.chat-question-row \.chat-held-field\s*\{[^}]*width:\s*100%/);
+  assert.match(block, /\.chat-question-row \.chat-held-answer, \.chat-question-row \.chat-held-pass-up\s*\{[^}]*min-height:\s*44px/);
+  assert.doesNotMatch(block.slice(block.indexOf('{')), /width:\s*\d+px/);
+  for (const name of ['prompt', 'confirm', 'alert']) assert.ok(!block.includes(name + '('), name);
+});

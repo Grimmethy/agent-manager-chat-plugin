@@ -272,6 +272,19 @@ button.secondary { background: var(--panel); color: var(--text); border: 2px sol
 .multi-chat-strip-nav { display: inline-flex; align-items: center; gap: 6px; }
 .multi-chat-strip-nav[hidden] { display: none; }
 .multi-chat-strip-label { min-width: 4.5em; text-align: center; font-size: 12px; color: var(--muted); }
+
+/* Held question rows (chat pane): block rows, no horizontal overflow; one column with full-width field and 44px buttons at 375 px. */
+.chat-question-row {
+  display: block;
+  box-sizing: border-box;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+@media (max-width: 375px) {
+  .chat-question-row { display: grid; grid-template-columns: 1fr; }
+  .chat-question-row .chat-held-field { width: 100%; min-width: 0; box-sizing: border-box; }
+  .chat-question-row .chat-held-answer, .chat-question-row .chat-held-pass-up { min-height: 44px; width: 100%; }
+}
 .multi-chat-strip-btn:disabled { opacity: .4; cursor: default; }
 
 /* A pane fills the strip's height; its body is a column so the transcript takes whatever the one-line header leaves. */
