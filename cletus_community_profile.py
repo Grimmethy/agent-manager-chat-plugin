@@ -11,6 +11,7 @@ import logging
 
 import cletus_discord_config as cdc
 import cletus_voice
+from job_comments import route_thread_comment
 
 log = logging.getLogger(__name__)
 
@@ -86,8 +87,9 @@ class CletusCommunityProfile:
     Nothing here runs on a timer.
     """
 
-    def __init__(self, owner_id, outreach_poster, model_client=None, weekly_digest_handler=None):
+    def __init__(self, owner_id, outreach_poster, model_client=None, weekly_digest_handler=None, job_map=None):
         self.owner_id = owner_id
+        self.job_map = job_map  # thread id -> job record; None means no job threads
         self.outreach = outreach_poster
         self.model_client = model_client
         self.weekly_digest_handler = weekly_digest_handler
@@ -116,6 +118,14 @@ class CletusCommunityProfile:
 
         Returns the posted message id, or None if the filter blocked the reply.
         """
+        thread_id = thread.get("id")
+        if (self.job_map is not None and thread_id in self.job_map
+                and in_place(thread.get("channel_id"), thread.get("parent_id"), PLACE)):
+            # A job thread: an owner comment is recorded on the job, a member comment is information only.
+            # Never reaches _draft_reply.
+            route_thread_comment(self.job_map, thread_id, message.get("author_id"),
+                                 self.owner_id, message.get("content", ""))
+            return None
         draft = await self._draft_reply(thread, message)
         if draft is None:
             return None

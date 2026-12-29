@@ -2,13 +2,17 @@
 
 Run: .venv/bin/python -m unittest tests.test_job_threads
 '''
+import asyncio
 import sys
 import unittest
+from types import SimpleNamespace
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import job_messages  # noqa: E402
+import cletus_community_profile as ccp  # noqa: E402
 import job_threads  # noqa: E402
 
 CONFIG = {'owner_id': '42'}
@@ -202,6 +206,106 @@ class HandleTaskEventTest(unittest.TestCase):
                                           self.discord, self.store)
         self.assertEqual(self.discord.created, [])
         self.assertEqual(self.discord.posts, [])
+
+
+class FakeModel:
+    def __init__(self):
+        self.calls = []
+
+    async def generate(self, prompt, max_tokens=None, model=None):
+        self.calls.append(prompt)
+        return {'text': 'a reply'}
+
+
+class FakeOutreach:
+    guards_sends = True
+
+    def __init__(self):
+        self.queued = []
+        self.released = []
+
+    def queue_reply(self, draft):
+        self.queued.append(draft)
+
+    async def release_reply(self, draft):
+        self.released.append(draft)
+        return 'msg-1'
+
+
+JOB_THREAD = {
+    'id': 'thread-7',
+    'channel_id': 'thread-7',
+    'parent_id': ccp.CLANKERS_CHANNEL_ID,
+}
+
+
+def make_profile(job_map):
+    return ccp.CletusCommunityProfile(
+        owner_id='42', outreach_poster=FakeOutreach(),
+        model_client=FakeModel(), job_map=job_map)
+
+
+def message(author_id, text, thread_id='thread-7'):
+    return {'id': 'm-1', 'content': text, 'author_id': author_id,
+            'thread_id': thread_id}
+
+
+class ProfileHandleMessageTest(unittest.TestCase):
+    def test_owner_comment_in_job_thread_is_recorded_on_job(self):
+        jobs = {'thread-7': {'job_id': 'job-7'}}
+        profile = make_profile(jobs)
+        result = asyncio.run(profile.handle_message(
+            JOB_THREAD, message('42', 'ship it')))
+        self.assertIsNone(result)
+        self.assertEqual(jobs['thread-7']['comments'],
+                         [{'author_id': '42', 'text': 'ship it'}])
+        self.assertEqual(profile.model_client.calls, [])
+        self.assertEqual(profile.outreach.queued, [])
+        self.assertEqual(profile.outreach.released, [])
+
+    def test_member_comment_in_job_thread_is_information_only(self):
+        jobs = {'thread-7': {'job_id': 'job-7'}}
+        profile = make_profile(jobs)
+        result = asyncio.run(profile.handle_message(
+            JOB_THREAD, message('77', 'can it do X?')))
+        self.assertIsNone(result)
+        self.assertEqual(jobs['thread-7']['member_comments'],
+                         [{'author_id': '77', 'text': 'can it do X?'}])
+        self.assertNotIn('comments', jobs['thread-7'])
+        self.assertEqual(profile.model_client.calls, [])
+        self.assertEqual(profile.outreach.released, [])
+
+    def test_job_thread_message_never_reaches_draft_reply(self):
+        jobs = {'thread-7': {'job_id': 'job-7'}}
+        profile = make_profile(jobs)
+
+        async def boom(thread, msg):
+            raise AssertionError('reached _draft_reply')
+
+        profile._draft_reply = boom
+        asyncio.run(profile.handle_message(JOB_THREAD, message('42', 'a')))
+        asyncio.run(profile.handle_message(JOB_THREAD, message('77', 'b')))
+        self.assertEqual(len(jobs['thread-7']['comments']), 1)
+        self.assertEqual(len(jobs['thread-7']['member_comments']), 1)
+
+    def test_ordinary_thread_still_gets_a_reply(self):
+        profile = make_profile({'thread-9': {'job_id': 'job-9'}})
+        with mock.patch('outgoing_filter.check',
+                        return_value=SimpleNamespace(blocked=False)):
+            result = asyncio.run(profile.handle_message(
+                JOB_THREAD, message('77', 'hello')))
+        self.assertEqual(result, 'msg-1')
+        self.assertEqual(len(profile.model_client.calls), 1)
+        self.assertEqual(len(profile.outreach.released), 1)
+
+    def test_no_job_map_keeps_reply_path(self):
+        profile = make_profile(None)
+        with mock.patch('outgoing_filter.check',
+                        return_value=SimpleNamespace(blocked=False)):
+            result = asyncio.run(profile.handle_message(
+                JOB_THREAD, message('42', 'hello')))
+        self.assertEqual(result, 'msg-1')
+        self.assertEqual(len(profile.model_client.calls), 1)
 
 
 if __name__ == '__main__':
