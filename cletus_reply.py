@@ -680,8 +680,9 @@ async def _reply_with_ack(message, window, handle, *args):
 
 def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status.report, history_chars=None, voice_file='', pools_dir='', channel_pools=None,
                  use_pools=False, book=None, bot_user_id=None,
-                 library='', ack_window=None, bot_turns=None):
-    '''Return the gateway's on_allowed_event. Its .reply coroutine answers one message.'''
+                 library='', ack_window=None, bot_turns=None, owner_generate=None):
+    '''Return the gateway's on_allowed_event. Its .reply coroutine answers one message. `owner_generate` answers the owner's own
+    messages only when the owner's earlier messages were read and hold no member's words; everything else stays with `generate`.'''
     async def reply(message):
         if not await cletus_freeze_gate.admit(message, owner_id, _answer):
             return
@@ -717,16 +718,18 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
             await _answer(message, TOO_LONG)
             return
         channel = message.channel
-        history, note = '', ''
+        history, note, read_ok = '', '', False
         try:
             # Unset: as many characters as the model's context has tokens, which leaves most of the context free.
             history = await cletus_history.read(message, owner_id, history_chars or ollama_client.pinned_num_ctx())
+            read_ok = True
         except Exception:
             log.exception('Cletus could not read the earlier messages')
             note = NO_HISTORY_NOTE
             await asyncio.to_thread(cletus_history.file_gap)
         poster = _ChannelPoster(message, note)
-        profile = ccp.CletusCommunityProfile(owner_id, poster, _LocalModel(cletus_library.wrap(generate, False, room, library), status, history, voice_file,
+        answer_with = owner_generate if owner_generate is not None and read_ok and not cletus_history.names_a_member(history) else generate
+        profile = ccp.CletusCommunityProfile(owner_id, poster, _LocalModel(cletus_library.wrap(answer_with, False, room, library), status, history, voice_file,
                                                                                           cletus_orders.order_words(message, owner_id, content),
                                                                                           message,
                                                                                           # a thread reads its channel's pool

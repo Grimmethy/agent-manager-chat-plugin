@@ -93,6 +93,11 @@ def _speaker(author, owner_id, own_id, by_handler=False):
     return f"member {getattr(author, 'display_name', author.id)}"
 
 
+def names_a_member(history):
+    '''True when `history` holds a message of someone who is not the owner and not Cletus.'''
+    return re.search(r'^\[[^\]\n]* UTC\] member ', history or '', re.M) is not None
+
+
 def _digest_words(words):
     text = clean_reply(words).strip()
     if not text:
