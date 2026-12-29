@@ -703,7 +703,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         }
         refreshSwitcher();
       };
-      const pane = new ChatPane(bodyEl, { onSessionChange, onRunChange: refreshSwitcher, onEnd: closeChat }); // a new title or a busy flag shows up on the chat's button
+      const pane = new ChatPane(bodyEl, { onSessionChange, onRunChange: refreshSwitcher, onEnd: closeChat, initialSessionId: isNew ? null : id }); // a new title or a busy flag shows up on the chat's button
       livePanes.push(pane);
       const opener = isNew ? pane.startNew() : pane.loadSession(id);
       // After startNew the pane knows its fresh session id -- record it so the
@@ -795,7 +795,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             },
           });
         } catch (e) {
-          /* one slot failed: the rest already rendered, which is acceptable */
+          console.error('multi-chat: could not draw pane', e); // the other panes are drawn all the same
         }
       });
       const front = open.find((o) => o.id === activeId); // the highlighted chat is the one on screen, not the pane added last

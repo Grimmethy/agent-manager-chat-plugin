@@ -36,6 +36,8 @@ CLAUDE_CLIENT_JS = CORE_REPO_ROOT / "src" / "claude-client.js"
 # MCP tools stay available and a settings.json allow rule runs them under --permission-mode dontAsk. What removes them is the CLI's
 # --tools and --strict-mcp-config, which claude-client.js has no request key for, so the child is pointed at a wrapper that adds both.
 READ_ONLY_CLAUDE_BIN = Path(__file__).resolve().parent / "claude_read_only.sh"
+# An answer that is only text: no tools, MCP servers, settings, hooks or side findings (best_model.py).
+TEXT_ONLY_CLAUDE_BIN = Path(__file__).resolve().parent / "claude_text_only.sh"
 
 # Mirrors claude-client.js's own REQUEST_TIMEOUT_MS default (300s) plus headroom for
 # Node startup itself -- the JS side already enforces its own timeout on the `claude`
@@ -183,7 +185,7 @@ def generate(prompt: str, model: str = None, effort: str = None, think: bool = F
              cwd: str = None, allowed_tools: str = None, max_turns: int = None,
              resume: str = None, add_dirs: list = None, allow_amplification: bool = False,
              token_file: str = None, timeout_s: float = None, read_only: bool = False,
-             watch_session_file=None) -> dict:
+             watch_session_file=None, text_only: bool = False) -> dict:
     """Same return shape as ollama_client.generate(): {"response": str, "thinking": str}.
     `think`/`temperature`/`num_predict` are accepted but ignored -- they're Ollama sampling
     knobs with no Claude Code CLI equivalent; kept in the signature only so callers built
@@ -236,6 +238,8 @@ def generate(prompt: str, model: str = None, effort: str = None, think: bool = F
         request["addDirs"] = list(add_dirs)
     if allow_amplification:
         request["allowAmplification"] = True
+    if text_only:
+        request["allowSideFindings"] = False
     # timeout_s (2026-11-03): for long agentic callers such as a Chat turn. The Node side kills the
     # claude process after its own 300 s default unless the request carries timeoutMs, and this
     # wrapper bounds the node process 30 s beyond that. None keeps today's 330 s behaviour exactly.
@@ -267,7 +271,7 @@ def generate(prompt: str, model: str = None, effort: str = None, think: bool = F
         child_env = dict(child_env if child_env is not None else os.environ)
         child_env["DRAFT_MAX_TURNS"] = str(int(max_turns))
 
-    if read_only:
+    if read_only or text_only:
         # Fail closed: a core client that no longer takes CLAUDE_CLI_BIN would run the turn with every tool, so the turn is refused.
         try:
             takes_override = "process.env.CLAUDE_CLI_BIN" in CLAUDE_CLIENT_JS.read_text(encoding="utf-8")
@@ -277,7 +281,7 @@ def generate(prompt: str, model: str = None, effort: str = None, think: bool = F
             raise ClaudeClientError("this turn must be read-only and claude-client.js cannot be restricted; the turn was not run")
         child_env = dict(child_env if child_env is not None else os.environ)
         child_env["CHAT_REAL_CLAUDE_BIN"] = child_env.get("CLAUDE_CLI_BIN") or "claude"
-        child_env["CLAUDE_CLI_BIN"] = str(READ_ONLY_CLAUDE_BIN)
+        child_env["CLAUDE_CLI_BIN"] = str(TEXT_ONLY_CLAUDE_BIN if text_only else READ_ONLY_CLAUDE_BIN)
 
     tmp_path = Path(tempfile.gettempdir()) / f"claude-client-req-{uuid.uuid4().hex}.json"
     try:

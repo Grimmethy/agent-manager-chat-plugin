@@ -90,6 +90,38 @@ class TemplateSaveRouteTest(RouteTestBase):
         self.assertEqual(stored["message"], "Saved it.")
 
 
+class HandbackRouteTest(RouteTestBase):
+    def setUp(self):
+        super().setUp()
+        self._store([])
+
+    def _post(self, body, sid=SID):
+        return self.client.post(f"/api/chat/{sid}/handback", json=body)
+
+    def test_valid_post_appends_one_handback(self):
+        resp = self._post({"reason": "went back to terminal", "at": "2026-12-28T10:00:00Z"})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(len(resp.get_json()["handbacks"]), 1)
+
+    def test_second_post_survives_reload(self):
+        self._post({"reason": "first", "at": "2026-12-28T10:00:00Z"})
+        resp = self._post({"reason": "second", "at": "2026-12-28T10:05:00+00:00"})
+        self.assertEqual(len(resp.get_json()["handbacks"]), 2)
+        self.assertEqual(len(self._stored()["handbacks"]), 2)
+
+    def test_empty_or_multiline_reason_is_400_and_nothing_appended(self):
+        self.assertEqual(self._post({"reason": "   ", "at": "2026-12-28T10:00:00Z"}).status_code, 400)
+        self.assertEqual(self._post({"reason": "a\nb", "at": "2026-12-28T10:00:00Z"}).status_code, 400)
+        self.assertEqual(self._stored().get("handbacks", []), [])
+
+    def test_bad_at_is_400_and_nothing_appended(self):
+        self.assertEqual(self._post({"reason": "x", "at": "yesterday"}).status_code, 400)
+        self.assertEqual(self._stored().get("handbacks", []), [])
+
+    def test_unknown_session_is_404(self):
+        self.assertEqual(self._post({"reason": "x", "at": "2026-12-28T10:00:00Z"}, sid="chat-no-such-id").status_code, 404)
+
+
 class MessageRouteErrorTest(RouteTestBase):
     def test_a_crashed_turn_streams_an_error_event_and_persists_an_error_entry(self):
         self._store([])

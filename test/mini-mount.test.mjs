@@ -66,6 +66,34 @@ test('mount: tapping a tile makes that chat active; its close button closes it a
   assert.deepEqual(calls, ['open b', 'close b']);
 });
 
+test('mount: a tile with a running turn shows Stop and End that call the handlers with its chat id; a tile without one shows neither', () => {
+  const doc = fakeDoc(); const b = box(doc); const calls = [];
+  const run = {
+    view: (id) => ({ show: id === 'b', showStop: true, stopLabel: 'Stop', stopDisabled: false, note: 'Reply stopped' }),
+    onStop: (id) => calls.push('stop ' + id),
+    onEnd: (id) => calls.push('end ' + id),
+  };
+  renderMiniMount({ box: b, rows: ROWS, activeId: 'a', palette: PALETTE, reducedMotion: false, handlers: {}, run, doc });
+  const [, beta, gamma] = b.children[0].children;
+  assert.equal(gamma.children.length, 2, 'a tile whose chat is not running has no run controls');
+  assert.equal(beta.children.length, 3, 'a running tile carries its run controls after the close button');
+  assert.match(beta.className, /has-run/);
+  const runBox = beta.children[2];
+  assert.equal(runBox.className, 'mini-run');
+  const [stop, end, note] = runBox.children;
+  assert.equal(stop.className, 'mini-stop');
+  assert.equal(stop.textContent, 'Stop');
+  assert.equal(stop.attrs['aria-label'], 'Stop the reply in Beta');
+  assert.equal(stop.attrs.disabled, undefined);
+  assert.equal(end.className, 'mini-end');
+  assert.equal(end.textContent, 'End');
+  assert.equal(note.attrs.role, 'alert');
+  assert.equal(note.textContent, 'Reply stopped');
+  stop.onclick();
+  end.onclick();
+  assert.deepEqual(calls, ['stop b', 'end b']);
+});
+
 test('mount: a list that is not loaded yet draws nothing; a list that could not be read draws one line naming the reason and no tiles', () => {
   const doc = fakeDoc(); const b = box(doc);
   assert.deepEqual(renderMiniMount({ box: b, rows: null, activeId: 'a', palette: PALETTE, handlers: {}, doc }), { tiles: 0 });

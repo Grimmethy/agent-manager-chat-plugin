@@ -918,13 +918,15 @@ class SourcesFilterTests(unittest.TestCase):
         f = cm.SourcesFilter()
         out = f.feed("Answer.\nSOURCES: lesson:a, field:b")
         self.assertEqual(out, "Answer.\n")
-        self.assertEqual(f.sources_line, "SOURCES: lesson:a, field:b")
+        f.finish()
+        self.assertEqual(f.sources_line, ["lesson:a", "field:b"])
 
     def test_the_marker_split_across_chunks_is_still_withheld(self):
         f = cm.SourcesFilter()
         out = f.feed("Done.\nSOU") + f.feed("RCES:") + f.feed(" field:x")
         self.assertEqual(out, "Done.\n")
-        self.assertEqual(f.sources_line, "SOURCES: field:x")
+        f.finish()
+        self.assertEqual(f.sources_line, ["field:x"])
 
     def test_a_line_that_only_starts_like_the_marker_is_given_back(self):
         f = cm.SourcesFilter()
@@ -940,18 +942,78 @@ class SourcesFilterTests(unittest.TestCase):
 
     def test_the_word_sources_in_the_middle_of_a_line_is_kept(self):
         f = cm.SourcesFilter()
-        self.assertEqual(f.feed("My SOURCES: are fine\n"), "My SOURCES: are fine\n")
+        self.assertEqual(f.feed("My sources: are fine\n"), "My sources: are fine\n")
         self.assertIsNone(f.sources_line)
 
     def test_a_short_line_that_looks_like_a_start_does_not_hide_a_later_sources_line(self):
         f = cm.SourcesFilter()
         self.assertEqual(f.feed("SO\nSOURCES: field:x"), "SO\n")
-        self.assertEqual(f.sources_line, "SOURCES: field:x")
+        f.finish()
+        self.assertEqual(f.sources_line, ["field:x"])
 
     def test_a_marker_at_the_start_of_a_later_line_is_found(self):
         f = cm.SourcesFilter()
         self.assertEqual(f.feed("one\ntwo\nSOURCES:"), "one\ntwo\n")
-        self.assertEqual(f.sources_line, "SOURCES:")
+        f.finish()
+        self.assertEqual(f.sources_line, [])
+
+    def test_the_repro_drops_the_marker_and_ends_cleanly(self):
+        text = "Answer.\n\nPublic-record data, verify independently. Not legal, tax or investment advice. SOURCES:,,,,\n"
+        f = cm.SourcesFilter()
+        out = f.feed(text) + f.finish()
+        self.assertNotIn("SOURCES:", out)
+        self.assertEqual(out, "Answer.\n\nPublic-record data, verify independently. Not legal, tax or investment advice.\n")
+        self.assertEqual(f.sources_line, [])
+
+    def test_the_repro_fed_one_character_at_a_time_is_the_same(self):
+        text = "Answer.\n\nPublic-record data, verify independently. Not legal, tax or investment advice. SOURCES:,,,,\n"
+        f = cm.SourcesFilter()
+        out = "".join(f.feed(ch) for ch in text) + f.finish()
+        self.assertNotIn("SOURCES:", out)
+        self.assertEqual(out, "Answer.\n\nPublic-record data, verify independently. Not legal, tax or investment advice.\n")
+        self.assertEqual(f.sources_line, [])
+
+    def test_a_normal_end_of_line_sources_line_still_yields_sources(self):
+        f = cm.SourcesFilter()
+        out = f.feed("Answer.\nSOURCES: lesson:a, field:b\n") + f.finish()
+        self.assertEqual(out, "Answer.\n")
+        self.assertEqual(f.sources_line, ["lesson:a", "field:b"])
+
+    def test_a_sentence_with_lowercase_sources_is_untouched(self):
+        f = cm.SourcesFilter()
+        out = f.feed("Two sources: the deed and the tax roll.\n") + f.finish()
+        self.assertEqual(out, "Two sources: the deed and the tax roll.\n")
+        self.assertIsNone(f.sources_line)
+
+    def test_a_sources_token_split_across_chunks_is_found(self):
+        f = cm.SourcesFilter()
+        out = f.feed("Done.\nSOUR") + f.feed("CES") + f.feed(": lesson:a\n") + f.finish()
+        self.assertEqual(out, "Done.\n")
+        self.assertEqual(f.sources_line, ["lesson:a"])
+
+    def test_a_sources_line_that_is_not_ids_only_is_released(self):
+        f = cm.SourcesFilter()
+        out = f.feed("Answer.\nSOURCES: see the deed.\n") + f.finish()
+        self.assertEqual(out, "Answer.\nSOURCES: see the deed.\n")
+        self.assertIsNone(f.sources_line)
+
+    def test_an_accepted_line_is_resolved_before_the_next_line(self):
+        f = cm.SourcesFilter()
+        out = f.feed("Ok\nSOURCES: field:x\nNext line\n")
+        self.assertEqual(out, "Ok\nNext line\n")
+        self.assertEqual(f.sources_line, ["field:x"])
+
+    def test_the_token_needs_its_colon(self):
+        f = cm.SourcesFilter()
+        out = f.feed("Note\nSOURCES is a word\n") + f.finish()
+        self.assertEqual(out, "Note\nSOURCES is a word\n")
+        self.assertIsNone(f.sources_line)
+
+    def test_a_sources_line_at_the_end_without_a_newline_adds_none(self):
+        f = cm.SourcesFilter()
+        out = f.feed("Answer. SOURCES: lesson:a") + f.finish()
+        self.assertEqual(out, "Answer.")
+        self.assertEqual(f.sources_line, ["lesson:a"])
 
 
 class ParseSourcesTests(unittest.TestCase):

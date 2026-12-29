@@ -131,6 +131,23 @@ class HandoffTests(SnapshotBase):
         self.assertEqual(rq.open_requests()[0]['title'], 'big idea')
         self.assertIn('detail detail', self.context())
 
+    def test_the_typed_text_wins_over_a_message_txt_file(self):
+        msg = sent('!handoff from the text', files=[attached('!handoff from the file')])
+        self.assertEqual(self.run_one(msg), cr.cletus_orders.QUEUED)
+        self.assertEqual(rq.open_requests()[0]['title'], 'from the text')
+
+    def test_a_handoff_file_keeps_its_whole_text_in_the_context_file(self):
+        body = 'detail ' * 5000 + 'the-last-line-of-the-file'
+        msg = sent('', files=[attached('!handoff big idea\n' + body)])
+        self.assertEqual(self.run_one(msg), cr.cletus_orders.QUEUED)
+        self.assertIn('the-last-line-of-the-file', self.context())
+
+    def test_only_the_first_line_of_a_handoff_file_is_the_title(self):
+        msg = sent('', files=[attached('!handoff\nthe body line')])
+        self.assertEqual(self.run_one(msg), cr.cletus_orders.QUEUED)
+        self.assertEqual(rq.open_requests()[0].get('title', ''), '')
+        self.assertIn('the body line', self.context())
+
     def test_a_member_can_never_trigger_it(self):
         for msg in (sent('!handoff Cletus', author=333), sent('', author=333, files=[attached('!handoff')])):
             self.assertEqual(self.run_one(msg), '')
@@ -460,6 +477,26 @@ class HandoffEventTests(Base):
         self.assertTrue(result)
         filed.assert_called_once()
         append.assert_not_called()
+
+class HelperBehaviourTests(unittest.TestCase):
+    def test_parse_takes_the_title_from_the_first_line_only(self):
+        self.assertEqual(cs.parse('!handoff ore market\nmore detail'), 'ore market')
+        self.assertEqual(cs.parse('!HANDOFF'), '')
+        self.assertEqual(cs.parse('  !handoff  big idea  '), 'big idea')
+
+    def test_parse_is_none_for_anything_that_is_not_the_command(self):
+        for text in ('!handoffs', 'hello !handoff', '> !handoff', '', None):
+            self.assertIsNone(cs.parse(text), repr(text))
+
+    def test_fence_is_longer_than_any_backtick_run_in_the_text(self):
+        self.assertEqual(cs._fenced('plain'), '```\nplain\n```')
+        self.assertEqual(cs._fenced('a ```` b'), '`````\na ```` b\n`````')
+
+    def test_message_text_is_the_stripped_content_or_else_the_long_text_file(self):
+        self.assertEqual(asyncio.run(cs.message_text(types.SimpleNamespace(content='  hi  ', attachments=[], id=1))), 'hi')
+        long_msg = types.SimpleNamespace(content='', attachments=[attached('long words')], id=2)
+        self.assertEqual(asyncio.run(cs.message_text(long_msg)), 'long words')
+        self.assertEqual(asyncio.run(cs.message_text(types.SimpleNamespace(content='', attachments=[], id=3))), '')
 
 if __name__ == '__main__':
     unittest.main()

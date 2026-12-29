@@ -287,6 +287,52 @@ class LengthLimitTests(unittest.TestCase):
         self.assertEqual(sent, ['Member answer here.'])
         self.assertEqual(gen.calls, [900])
 
+class CharacterBookTests(unittest.TestCase):
+    '''The member path: a missing character book is noted and filed; a loaded page is neither.'''
+
+    def setUp(self):
+        allow = mock.patch.object(outgoing_filter, 'check', return_value=types.SimpleNamespace(blocked=False))
+        allow.start()
+        self.addCleanup(allow.stop)
+        cdc.set_status('connected')
+
+    def limited(self, text, done_reason='length'):
+        calls = []
+
+        def generate(prompt, num_predict=0):
+            calls.append(num_predict)
+            return {'response': text, 'done_reason': done_reason}
+        generate.calls = calls
+        return generate
+
+    def _member_book_reply(self, load_result):
+        sent = []
+        gen = self.limited('Member answer here.')
+
+        async def fake_answer(message, part, allowed='', notify=None):
+            sent.append(part)
+            return types.SimpleNamespace(id=1)
+
+        def fake_member_answer(text, member_generate, privacy_ok, file_task):
+            return member_generate(text)
+        with mock.patch.object(cr, '_answer', fake_answer), mock.patch.object(cr.cletus_member, 'answer_member', fake_member_answer), \
+                mock.patch.object(cr.cletus_characters, 'load', return_value=load_result), \
+                mock.patch.object(cr.cletus_voice, 'file_once') as file_once, \
+                mock.patch.object(cr.cletus_requests, 'state_dir', return_value='STATE'):
+            asyncio.run(cr.answer_member_message(message(Channel(), author='333', text='cletus hello'), OWNER, '999', gen, book=object()))
+        return sent, file_once
+
+    def test_member_path_notes_and_files_a_gap_when_the_character_book_is_missing(self):
+        sent, file_once = self._member_book_reply(('', True))
+        self.assertEqual(file_once.call_count, 1)
+        self.assertEqual(file_once.call_args[0][0], os.path.join('STATE', 'book-gap-filed'))
+        self.assertTrue(any(cr.cletus_characters.MISSING_NOTE in part for part in sent))
+
+    def test_member_path_files_no_gap_when_the_character_book_loads(self):
+        sent, file_once = self._member_book_reply(('Character page.', False))
+        file_once.assert_not_called()
+        self.assertFalse(any(cr.cletus_characters.MISSING_NOTE in part for part in sent))
+
 
 def addressed_message(text='hello there', mentions=(), reference=None, author='333', bot=False):
     return types.SimpleNamespace(id=1, content=text, mentions=list(mentions), reference=reference, webhook_id=None, channel=Channel(), author=types.SimpleNamespace(id=int(author), bot=bot))
@@ -691,3 +737,51 @@ class MemberOutcomeLedgerTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def _alternating_history(cletus_replies):
+    '''Cletus's replies, each followed by an owner message, so no two Cletus posts join into one run.'''
+    lines = []
+    for i, words in enumerate(cletus_replies):
+        lines.append('[2026-12-29 10:%02d UTC] you (Cletus) (https://discord.com/channels/1/2/%d):' % (i, i))
+        lines.append(words)
+        lines.append('[2026-12-29 10:%02d UTC] Owner (https://discord.com/channels/1/2/%d):' % (i, 100 + i))
+        lines.append('ok')
+    return '\n'.join(lines)
+
+
+def _fixed_reply_model(text):
+    def generate(prompt, num_predict=0):
+        return {'response': text}
+    return generate
+
+
+class RecentRepliesTests(unittest.TestCase):
+    '''The closer check in guard gets Cletus's last five replies from the history, or an empty list when there are none.'''
+
+    def setUp(self):
+        allow = mock.patch.object(outgoing_filter, 'check', return_value=types.SimpleNamespace(blocked=False))
+        allow.start()
+        self.addCleanup(allow.stop)
+        cdc.set_status('connected')
+
+    def recent_passed(self, history):
+        gen = _fixed_reply_model('Baa. Hello!')
+        real_guard = cr.cletus_echo.guard
+        with mock.patch.object(cr.cletus_echo, 'guard', wraps=real_guard) as spy:
+            model = cr._LocalModel(gen, lambda: 'Busy lanes: 0')
+            model._history = history
+            asyncio.run(model.generate({'user': 'what is it?'}))
+        return spy.call_args.kwargs['recent_replies']
+
+    def test_the_last_five_cletus_replies_are_passed(self):
+        import cletus_history
+        history = _alternating_history(['reply %d' % i for i in range(7)])
+        recent = self.recent_passed(history)
+        self.assertEqual(len(recent), 5)
+        self.assertEqual(recent, cletus_history.own_posts(history)[-5:])
+        self.assertIn('reply 6', recent[-1])
+        self.assertNotIn('reply 1', ' '.join(recent))
+
+    def test_empty_history_passes_an_empty_list(self):
+        self.assertEqual(self.recent_passed(''), [])

@@ -29,6 +29,39 @@ class LocalToolClientAliasTest(unittest.TestCase):
             with self.assertRaises(ltc.LocalToolClientError) as cm:
                 list(ltc.stream_plan_with_tools(prompt="hi"))
         self.assertIn("dashboard down", str(cm.exception))
+        self.assertIs(type(cm.exception), iac.InternalApiError)
+
+    def test_stream_plan_with_tools_forwards_prompt(self):
+        recorded = {}
+
+        def recording_stream_local_turn(**kwargs):
+            recorded.update(kwargs)
+            return iter(())
+
+        with mock.patch.object(ltc, "stream_local_turn", recording_stream_local_turn):
+            list(ltc.stream_plan_with_tools(prompt="hi"))
+        self.assertEqual(recorded.get("prompt"), "hi")
+
+    def test_stream_plan_with_tools_yields_chunks_on_success(self):
+        def ok_stream_local_turn(**kwargs):
+            yield "a"
+            yield "b"
+
+        with mock.patch.object(ltc, "stream_local_turn", ok_stream_local_turn):
+            self.assertEqual(list(ltc.stream_plan_with_tools(prompt="hi")), ["a", "b"])
+
+    def test_stream_plan_with_tools_forwards_other_arguments(self):
+        recorded = {}
+
+        def recording_stream_local_turn(**kwargs):
+            recorded.update(kwargs)
+            return iter(())
+
+        with mock.patch.object(ltc, "stream_local_turn", recording_stream_local_turn):
+            list(ltc.stream_plan_with_tools(prompt="hi", max_turns=3, source="x", allow_write=True))
+        self.assertEqual(recorded.get("max_turns"), 3)
+        self.assertEqual(recorded.get("source"), "x")
+        self.assertIs(recorded.get("allow_write"), True)
 
 
 if __name__ == "__main__":

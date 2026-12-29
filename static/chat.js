@@ -50,12 +50,15 @@ import { attentionStep, shouldChime } from "./attention-view.js";
 import { paneState, needKey, connectedFromStatus, statusFromError } from "./pane-state.js";
 import { applyEffects, readReducedMotion, watchReducedMotion } from "./chat-effects.js";
 // Questions this chat sent up the chain: what to say about each, and the stream that says when an answer arrived.
-import { questionRows, answerRow, replyRole, answerWords, createQuestionWatcher } from "./question-view.js";
+import { questionRows, answerRow, replyRole, answerWords, createQuestionWatcher, heldRowWords, refusalWords } from "./question-view.js";
 import { ManagerLink } from "./manager-link.js";
 // The idle bound on the reply stream: a silent connection is aborted so the send cannot hang forever.
 import { createIdleGuard, STREAM_STALL_MESSAGE } from "./stream-idle.js";
+import { typedText } from "./typed-text.js";
 // The handler block above the transcript; open/closed state is kept per session id.
 import { drawHandlerBlock, noteHandlerToggle, resolveHandlerPage } from "./handler-page.js";
+// Hand-back: the pane's one-line reason box and its saved count and reasons. Validation, the record shape and the summary live in handback.js.
+import { validateReason, buildHandback, summarizeHandbacks, HANDBACK_NOT_SAVED_MS } from "./handback.js";
 const handlerOpenBySession = new Map();
 
 const questionWatcher = createQuestionWatcher(() => (typeof EventSource === 'undefined' ? null : new EventSource('api/chat/question-events')));
@@ -91,17 +94,23 @@ function writeChimeSetting(on) {
 let toastHideTimer = null;
 
 // Rows for the questions this chat's Developer holds (toAnswer): each row shows the sender, text and age, a text field, the answer and pass-up buttons, and the Open link last. sessionId is the chat's session id.
-function toAnswerRowsHtml(toAnswer, now, sessionId) {
+function toAnswerRowsHtml(toAnswer, now, sessionId, held) {
+  const { drafts = {}, busy = new Set(), refusal = {} } = held || {};
   const items = Array.isArray(toAnswer) ? toAnswer : [];
   const sid = escapeHtml(sessionId == null ? '' : String(sessionId));
   return items.filter((it) => it && typeof it === 'object').map((it) => {
     const w = heldRowWords(it, now);
-    const qid = escapeHtml(typeof it.questionId === 'string' ? it.questionId : (typeof it.id === 'string' ? it.id : ''));
+    const rawQid = typeof it.questionId === 'string' ? it.questionId : (typeof it.id === 'string' ? it.id : '');
+    const qid = escapeHtml(rawQid);
+    const draft = typeof drafts[rawQid] === 'string' ? drafts[rawQid] : '';
+    const refused = typeof refusal[rawQid] === 'string' ? refusal[rawQid] : '';
+    const answerOff = busy.has(rawQid) || !draft.trim();
     return `<div class="chat-question-row chat-held-row" data-question-id="${qid}" data-session-id="${sid}"><strong>${escapeHtml(w.sender)}</strong>`
       + `<div>${escapeHtml(w.text)}</div>${w.age ? `<div class="chat-question-detail">${escapeHtml(w.age)}</div>` : ''}`
-      + `<input type="text" class="chat-held-field" placeholder="${escapeHtml(w.placeholder)}">`
-      + `<button type="button" class="secondary chat-held-answer">${escapeHtml(w.answer)}</button>`
-      + `<button type="button" class="secondary chat-held-pass-up">${escapeHtml(w.passUp)}</button>`
+      + `<input type="text" class="chat-held-field" placeholder="${escapeHtml(w.placeholder)}" value="${escapeHtml(draft)}">`
+      + `<button type="button" class="secondary chat-held-answer"${answerOff ? ' disabled' : ''}>${escapeHtml(w.answer)}</button>`
+      + `<button type="button" class="secondary chat-held-pass-up"${busy.has(rawQid) ? ' disabled' : ''}>${escapeHtml(w.passUp)}</button>`
+      + (refused ? `<div class="chat-question-detail chat-held-refusal">${escapeHtml(refused)}</div>` : '')
       + `<a class="chat-held-open" href="/api/questions/page" target="_top">${escapeHtml(w.open)}</a></div>`;
   });
 }
@@ -240,7 +249,7 @@ function swapOptionLabel(option) {
 // `onSessionChange(session)` fires whenever the pane's session is replaced or updated, so
 // the page can keep the session switcher in step.
 class ChatPane {
-  constructor(root, { onSessionChange, onRunChange, onEnd } = {}) {
+  constructor(root, { onSessionChange, onRunChange, onEnd, initialSessionId = null } = {}) {
     this.root = root;
     this.onSessionChange = onSessionChange || (() => {});
     this.onRunChange = onRunChange || (() => {});
@@ -263,6 +272,7 @@ class ChatPane {
     // entries). Root-caused live 2026-09-25 from a session where a slow reply got
     // reprompted mid-stream and its real answer ended up buried under the next turn's.
     this.isSending = false;
+    this.initialSessionId = initialSessionId; // build() is its own method: it does not see the constructor's arguments
     this.build();
     this.managerLink = new ManagerLink(this.root.querySelector('.chat-manager-link-slot'));
   }
@@ -309,6 +319,13 @@ class ChatPane {
     <div class="chat-send-row">
       <button type="button" class="action chat-send-btn">Send</button>
       <button type="button" class="secondary chat-ask-btn" title="Send what you typed up to the manager instead of to the model">Ask my manager</button>
+    </div>
+    <div class="handback">
+      <input class="handback-reason" type="text" maxlength="500" placeholder="Why send this back to a terminal?">
+      <button type="button" class="secondary" data-action="handback">Hand back</button>
+      <div class="handback-status" role="status"></div>
+      <div class="handback-count"></div>
+      <ul class="handback-reasons"></ul>
     </div>
   </div>`;
     const q = (sel) => this.root.querySelector(sel);
@@ -361,6 +378,8 @@ class ChatPane {
     this.handlerEl = q('.chat-handler-host');
     this.handlerEl.addEventListener('toggle', (e) => noteHandlerToggle(handlerOpenBySession, this.sessionId, e.target), true);
     this.input = q('.chat-input');
+    this.input.value = typedText.open(this.initialSessionId, null, '');
+    this.input.addEventListener('input', () => typedText.keep(this.sessionId, this.input.value));
     this.sendBtn = q('.chat-send-btn');
 
     this.providerBtn = document.createElement('button');
@@ -390,6 +409,16 @@ class ChatPane {
     this.askBtn.onclick = () => this.askUp();
     this.questionStrip = q('.chat-question-strip');
     this.questionStrip.onclick = (ev) => this.onQuestionClick(ev);
+    this.heldDrafts = {}; // questionId -> the text typed in its held row
+    this.heldBusy = new Set(); // questionIds with an answer or pass-up request running
+    this.heldRefusal = {}; // questionId -> the words under a refused held row
+    this.questionStrip.addEventListener('input', (ev) => this.onHeldInput(ev));
+    this.questionStrip.addEventListener('click', (ev) => this.onHeldClick(ev));
+    this.handbackInput = q('.handback-reason');
+    this.handbackStatus = q('.handback-status');
+    this.handbackCount = q('.handback-count');
+    this.handbackList = q('.handback-reasons');
+    this.handbackTimer = null;
     this.questions = [];
     this.answering = false; // a turn started by an arriving answer is running
     this.sendBtn.onclick = () => this.send();
@@ -412,6 +441,50 @@ class ChatPane {
     this.root.addEventListener('click', (e) => this.onRootClick(e));
   }
 
+  // Hand-back: validate, then POST {reason, at}. A saved note renders the stored count and reasons; a failure keeps the text and shows "Not saved".
+  async submitHandback() {
+    const id = this.sessionId;
+    if (!id) return;
+    const text = this.handbackInput.value;
+    if (!validateReason(text)) { this.showHandbackNotSaved(); return; }
+    const record = buildHandback(text, new Date());
+    try {
+      const resp = await fetch(`api/chat/${encodeURIComponent(id)}/handback`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(record),
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const body = await resp.json();
+      if (id !== this.sessionId) return;
+      this.handbackInput.value = '';
+      this.setHandbackStatus('');
+      this.renderHandbacks(body.handbacks);
+    } catch (e) {
+      if (id !== this.sessionId) return;
+      this.showHandbackNotSaved();
+    }
+  }
+
+  showHandbackNotSaved() {
+    this.setHandbackStatus('Not saved');
+    clearTimeout(this.handbackTimer);
+    this.handbackTimer = setTimeout(() => this.setHandbackStatus(''), HANDBACK_NOT_SAVED_MS);
+  }
+
+  setHandbackStatus(text) {
+    this.handbackStatus.textContent = text;
+  }
+
+  renderHandbacks(records) {
+    const s = summarizeHandbacks(records || []);
+    this.handbackCount.textContent = `${s.count} hand-back${s.count === 1 ? '' : 's'}`;
+    this.handbackList.replaceChildren(...s.reasons.map((r) => {
+      const li = document.createElement('li');
+      li.textContent = r;
+      return li;
+    }));
+  }
+
   setSession(session) {
     const prevId = this.sessionId;
     this.session = session;
@@ -423,6 +496,10 @@ class ChatPane {
       this.pendingSwapOffer = null;
       this.setSwapOpen(false);
       this.professionOpen = false;
+      clearTimeout(this.handbackTimer);
+      this.setHandbackStatus('');
+      this.handbackInput.value = '';
+      this.renderHandbacks(session ? session.handbacks : []);
       this.questions = [];
       this.setAnswering(false);
       this.renderQuestions('');
@@ -456,7 +533,8 @@ class ChatPane {
     const was = this.answering;
     this.questions = body.questions;
     this.setAnswering(body.busy === true && !this.isSending);
-    this.renderQuestions(body.note, body.toAnswer, body.toAnswerUnavailable);
+    this.heldView = [body.note, body.toAnswer, body.toAnswerUnavailable];
+    this.renderQuestions(...this.heldView);
     if (this.questions.length || this.answering) questionWatcher.watch(this);
     else questionWatcher.unwatch(this);
     const shown = ((this.session && this.session.transcript) || []).length;
@@ -482,7 +560,7 @@ class ChatPane {
     }
     if (rows.length && note) lines.push(`<div class="chat-question-detail">Who holds it could not be read: ${escapeHtml(note)}</div>`);
     if (toAnswerUnavailable === true) lines.push(`<div class="chat-question-detail">Who holds it could not be read: ${escapeHtml(note || 'the dashboard cannot be reached')}</div>`);
-    else lines.push(...toAnswerRowsHtml(toAnswer, Date.now(), this.sessionId));
+    else lines.push(...toAnswerRowsHtml(toAnswer, Date.now(), this.sessionId, { drafts: this.heldDrafts, busy: this.heldBusy, refusal: this.heldRefusal }));
     strip.hidden = !lines.length;
     strip.innerHTML = lines.join('');
   }
@@ -499,6 +577,66 @@ class ChatPane {
     if (row) this.postQuestion(row.text);
   }
 
+  // Typing in a held row writes its draft and only updates the Answer button, so the field keeps its focus.
+  onHeldInput(ev) {
+    const t = ev.target;
+    if (!t || !t.classList || !t.classList.contains('chat-held-field')) return;
+    const row = t.closest('.chat-held-row');
+    if (!row) return;
+    const qid = row.dataset.questionId;
+    this.heldDrafts[qid] = t.value;
+    const answer = row.querySelector('.chat-held-answer');
+    if (answer) answer.disabled = this.heldBusy.has(qid) || !t.value.trim();
+  }
+
+  // One delegated click for the Answer and Pass up buttons of held rows; Stop and Send again are handled by onQuestionClick.
+  onHeldClick(ev) {
+    const target = ev.target && ev.target.closest ? ev.target : null;
+    if (!target) return;
+    const answer = target.closest('.chat-held-answer');
+    const passUp = target.closest('.chat-held-pass-up');
+    if (!answer && !passUp) return;
+    const row = target.closest('.chat-held-row');
+    if (!row) return;
+    const qid = row.dataset.questionId;
+    if (answer) this.postHeldAnswer(qid, 'answer', this.heldDrafts[qid] || '');
+    else this.postHeldAnswer(qid, 'pass-up');
+  }
+
+  // Redraws the held rows from the last read, so the pane maps decide what each row shows.
+  redrawHeld() {
+    if (this.heldView) this.renderQuestions(...this.heldView);
+  }
+
+  // Posts one held question's answer or pass-up, once per click. Both buttons are disabled while it runs. A refusal shows under the row and keeps the typed text.
+  async postHeldAnswer(questionId, action, text) {
+    const sid = this.sessionId;
+    if (!sid || this.heldBusy.has(questionId)) return;
+    if (action === 'answer' && !String(text || '').trim()) return;
+    this.heldBusy.add(questionId);
+    this.redrawHeld();
+    const url = `api/chat/${encodeURIComponent(sid)}/held/${encodeURIComponent(questionId)}/${action}`;
+    try {
+      const init = action === 'answer'
+        ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) }
+        : { method: 'POST' };
+      const res = await fetch(url, init);
+      if (res.ok) {
+        delete this.heldDrafts[questionId];
+        delete this.heldRefusal[questionId];
+        this.refreshQuestions();
+      } else {
+        const json = await res.json().catch(() => ({}));
+        this.heldRefusal[questionId] = refusalWords(res.status, json && json.error);
+      }
+    } catch (e) {
+      this.heldRefusal[questionId] = refusalWords(undefined, undefined);
+    } finally {
+      this.heldBusy.delete(questionId);
+      this.redrawHeld();
+    }
+  }
+
   // The "Ask my manager" button: what is typed goes up the chain, without the model. The text stays in the box unless it was sent.
   async askUp() {
     const text = this.input.value.trim();
@@ -510,7 +648,10 @@ class ChatPane {
     this.askBtn.disabled = true;
     const sent = await this.postQuestion(text);
     this.askBtn.disabled = false;
-    if (sent && this.input.value.trim() === text) this.input.value = '';
+    if (sent && this.input.value.trim() === text) {
+      this.input.value = '';
+      typedText.keep(this.sessionId, '');
+    }
   }
 
   async postQuestion(text) {
@@ -647,7 +788,9 @@ class ChatPane {
       return false;
     }
     try {
+      const prevId = this.sessionId;
       this.setSession(await fetchJson(`api/chat/${encodeURIComponent(id)}`));
+      if (prevId !== this.sessionId) this.input.value = typedText.open(this.sessionId, prevId, this.input.value);
       this.noteConnection(200);
     } catch (e) {
       this.noteConnection(statusFromError(e));
@@ -667,7 +810,7 @@ class ChatPane {
     try {
       const resp = await fetch('api/chat/new', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider: this.providerChoice }),
+        body: JSON.stringify({ provider: this.providerChoice, fromPage: true }),
       });
       const body = await resp.json().catch(() => ({}));
       if (!resp.ok) throw new Error(body.description || `HTTP ${resp.status}`);
@@ -681,6 +824,9 @@ class ChatPane {
   }
 
   async onRootClick(e) {
+    // Hand-back: the data-action button saves the reason typed in the pane's own input (submitHandback).
+    const handbackBtn = e.target.closest && e.target.closest('[data-action="handback"]');
+    if (handbackBtn && this.root.contains(handbackBtn)) { this.submitHandback(); return; }
     // HUB0008 10/11: Swap-menu entries and one-click offer buttons both resolve to a
     // data-swap-index into this.swapChoices and share performSwap (same POST body path
     // as the header menu). Checked before the template-card handler below.
@@ -810,6 +956,7 @@ class ChatPane {
     this.pendingSwapOffer = null; // a new turn supersedes any previous failed-turn offer
     this.isSending = true;
     this.input.value = '';
+    typedText.keep(session.id, '');
     this.input.disabled = true;
     this.sendBtn.disabled = true;
     this.sendBtn.textContent = 'Thinking...';
@@ -910,7 +1057,10 @@ class ChatPane {
       // The idle window ended the request: say so plainly instead of showing a raw AbortError.
       if (idle.fired) e = new Error(STREAM_STALL_MESSAGE);
       // Refused because an answer's turn holds the chat: nothing was stored, so the message goes back in the box.
-      if (e.message.includes('already running') && !this.input.value) this.input.value = message;
+      if (e.message.includes('already running') && !this.input.value) {
+        this.input.value = message;
+        typedText.keep(session.id, message);
+      }
       showToast('Chat message failed: ' + e.message);
       // The server persists stream errors into the transcript; re-read it so the saved
       // entry shows. If it couldn't (dropped connection, server down) keep the local

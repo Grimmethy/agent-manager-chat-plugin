@@ -40,6 +40,26 @@ test('isStopWord returns false for non-matching text', () => {
   assert.strictEqual(isStopWord(''), false);
 });
 
+test('isStopWord ignores ordinary replies that merely start with a stop word', () => {
+  assert.strictEqual(isStopWord('Ended up being a great day'), false);
+  assert.strictEqual(isStopWord('Endless meetings, honestly'), false);
+  assert.strictEqual(isStopWord('stopping by later'), false);
+  assert.strictEqual(isStopWord('stop please'), false);
+});
+
+test('isStopWord accepts bare stop words with case, whitespace and trailing punctuation', () => {
+  assert.strictEqual(isStopWord('Stop.'), true);
+  assert.strictEqual(isStopWord('  HALT '), true);
+  assert.strictEqual(isStopWord('cancel!'), true);
+});
+
+test('onMemberReply does not stop the conversation on an ordinary reply starting with a stop word', () => {
+  const started = onOwnerStart(createConversation('t1', 'alice', NOW), NOW);
+  const replied = onMemberReply(started, 'Ended up being a great day', LATER, true);
+  assert.notStrictEqual(replied.state, STATES.stopped);
+  assert.strictEqual(replied.state, STATES.active);
+});
+
 test('createConversation returns idle with empty history', () => {
   const conv = createConversation('t1', 'alice', NOW);
   assert.strictEqual(conv.threadId, 't1');
@@ -200,10 +220,10 @@ test('blocked -> active on a privacy-passing reply clears since', () => {
   assert.strictEqual(active.since, null);
 });
 
-test('isStopWord matches prefixes case-insensitively and ignores surrounding whitespace', () => {
-  assert.strictEqual(isStopWord('ending'), true);
+test('isStopWord matches only whole messages, case-insensitively and ignoring surrounding whitespace', () => {
+  assert.strictEqual(isStopWord('ending'), false);
   assert.strictEqual(isStopWord('  QUIT  '), true);
-  assert.strictEqual(isStopWord('Stopping'), true);
+  assert.strictEqual(isStopWord('Stopping'), false);
   assert.strictEqual(isStopWord('the end'), false);
 });
 

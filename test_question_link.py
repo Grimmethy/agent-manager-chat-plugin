@@ -22,6 +22,7 @@ _ENV.start()
 
 import app  # noqa: E402
 import chat_sessions  # noqa: E402
+import item_chats  # noqa: E402
 import question_ask  # noqa: E402
 import question_link  # noqa: E402
 import routes.questions as question_routes  # noqa: E402
@@ -309,6 +310,38 @@ class AnswerTest(Base):
         self.assertEqual(seen[0]["questions"], [])
         self.assertTrue(seen[0]["busy"])
 
+    def test_a_second_delivery_is_not_started_while_one_is_already_starting(self):
+        question_link._delivering.add(SID)
+        self.post_answer()
+        self.assertEqual(self.threads, [])
+        question_link._delivering.discard(SID)
+        question_link.deliver(self.storage, SID)
+        self.run_threads()
+        self.assertEqual(len(self.model_messages), 1)
+
+    def test_a_model_line_repeating_an_answered_question_is_not_filed_again(self):
+        question_link.receive(self.storage, SID, "question-a", "Which port?", "ceo (local)", "7420")
+        row, send_it = question_link.record(self.storage, SID, "Which port?", from_model=True)
+        self.assertFalse(send_it)
+        self.assertEqual(len(self.rows()), 1)
+
+    def test_a_person_can_ask_again_what_was_already_answered(self):
+        question_link.receive(self.storage, SID, "question-a", "Which port?", "ceo (local)", "7420")
+        row, send_it = question_link.record(self.storage, SID, "Which port?")
+        self.assertTrue(send_it)
+        self.assertEqual(len(self.rows()), 2)
+
+    def test_only_the_developer_chat_with_the_matching_slug_sees_a_question(self):
+        rows = [{"id": "q1", "holder": "developer", "since": "2026-12-20T12:00:00Z", "text": "t", "sender": "s"},
+                {"id": "q2", "holder": "developer:alpha", "since": "2026-12-20T12:00:00Z", "text": "u", "sender": "s"}]
+        plain = {"profession": item_chats.PROFESSION, "status": "active"}
+        self.assertEqual([r["id"] for r in question_link.select_for_holder(rows, plain, item_chats.PROFESSION)], ["q1"])
+        self.assertEqual(question_link.select_for_holder(rows, plain, item_chats.PROFESSION + ":alpha"), [])
+        slugged = dict(plain)
+        slugged[item_chats.SLUG_FIELD] = "alpha"
+        self.assertEqual([r["id"] for r in question_link.select_for_holder(rows, slugged, item_chats.PROFESSION + ":alpha")], ["q2"])
+        self.assertEqual(question_link.select_for_holder(rows, slugged, item_chats.PROFESSION), [])
+
     def test_the_chats_title_is_never_an_answer(self):
         self.post_answer()
         self.run_threads()
@@ -565,6 +598,41 @@ class HolderSelectionTest(unittest.TestCase):
             got, unavailable = question_link.to_answer(session, "developer")
         self.assertFalse(unavailable)
         self.assertEqual([r["id"] for r in got], ["question-a"])
+
+
+class RefreshAndAgeTest(Base):
+    def test_the_changed_list_names_only_the_chats_changed_after_the_version(self):
+        question_link.notify("chat-before")
+        version, _ = question_link.wait_for_change(0, 0)
+        question_link.notify(SID)
+        _, changed = question_link.wait_for_change(version, 0)
+        self.assertEqual(changed, [SID])
+
+    def test_refresh_holders_moves_a_waiting_question_to_its_current_holder(self):
+        self.ask()
+        self.open_questions.return_value = [{"id": "question-a", "holder": "owner", "since": "2026-12-20T12:00:00Z"}]
+        self.assertEqual(question_link.refresh_holders(self.storage, SID), "")
+        row = self.rows()[0]
+        self.assertEqual((row["holder"], row["since"]), ("owner", "2026-12-20T12:00:00Z"))
+
+    def test_refresh_holders_says_why_the_dashboard_could_not_be_read_and_keeps_the_holder(self):
+        self.ask()
+        self.open_questions.side_effect = question_ask.QuestionNotSent("down")
+        self.assertEqual(question_link.refresh_holders(self.storage, SID), "down")
+        self.assertEqual(self.rows()[0]["holder"], "dev-manager")
+
+    def test_refresh_holders_does_not_ask_the_dashboard_when_nothing_waits(self):
+        self.assertEqual(question_link.refresh_holders(self.storage, SID), "")
+        self.open_questions.assert_not_called()
+
+    def test_the_age_of_a_row_is_counted_from_its_since(self):
+        import time
+        hour_ago = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3600))
+        rows = [{"id": "q1", "sender": "dev", "text": "Old?", "holder": "developer", "since": hour_ago}]
+        session = {"id": "s1", "profession": "developer", "status": "active"}
+        age = question_link.select_for_holder(rows, session, "developer")[0]["age"]
+        self.assertGreaterEqual(age, 3600)
+        self.assertLess(age, 3700)
 
 
 if __name__ == "__main__":

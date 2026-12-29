@@ -270,12 +270,13 @@ def api_chat_new():
     Discuss-family start route already uses. An optional JSON body {"readOnly": true}
     starts a read-only conversation: the Claude provider then gets Read, Grep and Glob only."""
     from app import CHAT_STORAGE_DIR, _call_chat, _chat_roots, _discuss_provider_args, instances_dir
-    from chat_sessions import start_new_conversation
+    from chat_sessions import owner_page_request, start_new_conversation
     provider, model, effort = _discuss_provider_args()
     body = request.get_json(silent=True) or {}
     session = _call_chat(start_new_conversation, CHAT_STORAGE_DIR, _chat_roots(),
                            instances_dir(), provider=provider, model=model, effort=effort,
-                           read_only=body.get("readOnly") is True)
+                           read_only=body.get("readOnly") is True,
+                           owner_page=owner_page_request(body))
     return jsonify(session)
 
 
@@ -871,3 +872,30 @@ def api_chat_template_save(session_id):
     except LookupError:
         abort(404, description="no such template proposal")
     return jsonify({"session": session, "proposal": prop})
+
+
+@chat_bp.route("/api/chat/<session_id>/handback", methods=["POST"])
+def api_chat_handback(session_id):
+    """Persists one hand-back note on a chat session. Body: {reason, at}: reason is a
+    non-empty single-line string, at an ISO-8601 timestamp (a trailing Z is accepted).
+    Returns {session, handbacks}."""
+    from datetime import datetime
+    from app import CHAT_STORAGE_DIR
+    from chat_sessions import get_session, _write_session
+    body = request.get_json(silent=True) or {}
+    reason = body.get("reason")
+    if not isinstance(reason, str) or not reason.strip() or "\n" in reason or "\r" in reason:
+        abort(400, description="reason must be a non-empty single-line string")
+    at = body.get("at")
+    if not isinstance(at, str):
+        abort(400, description="at must be an ISO-8601 timestamp string")
+    try:
+        datetime.fromisoformat(at[:-1] + "+00:00" if at.endswith("Z") else at)
+    except ValueError:
+        abort(400, description="at must be an ISO-8601 timestamp string")
+    session = get_session(CHAT_STORAGE_DIR, session_id)
+    if not session or session.get("status") != "active":
+        abort(404)
+    session.setdefault("handbacks", []).append({"reason": reason, "at": at})
+    _write_session(CHAT_STORAGE_DIR, session)
+    return jsonify({"session": session, "handbacks": session["handbacks"]})

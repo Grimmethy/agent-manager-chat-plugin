@@ -180,6 +180,157 @@ class GrillFlow(unittest.TestCase):
         self.assertIn(f'{CHANNEL}.json', names)
         self.assertTrue(any(n.startswith(f'{CHANNEL}.') and n != f'{CHANNEL}.json' for n in names), names)
 
+    # Mutant: no archive in start_grill -> the finished grill is overwritten and lost.
+    async def test_second_grill_keeps_the_finished_one_in_an_archive_file(self):
+        await self.start()
+        await self.step(OWNER, 'stop')
+        await self.start()
+        names = [n for n in os.listdir(os.path.join(self.state, 'grills')) if n != f'{CHANNEL}.json']
+        self.assertEqual(len(names), 1, names)
+        with open(os.path.join(self.state, 'grills', names[0]), encoding='utf-8') as f:
+            self.assertEqual(json.load(f)['state'], 'stopped')
+        self.assertEqual(self.record()['state'], 'waiting_for_yes')
+
+    # Mutant: drop the owner check on the start path -> a member starts a grill.
+    async def test_member_start_phrase_without_a_grill_is_not_grilled(self):
+        ok, _ = await self.step(MEMBER, 'grill this')
+        self.assertFalse(ok)
+        self.assertIsNone(self.record())
+        self.assertEqual(self.fake.sent, [])
+
+    # Mutant: return False instead of telling the owner -> the owner is never told the record is damaged.
+    async def test_damaged_record_is_reported_to_the_owner_and_left_unchanged(self):
+        await self.start()
+        path = os.path.join(self.state, 'grills', f'{CHANNEL}.json')
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write('{not json')
+        with open(path, 'rb') as f:
+            before = f.read()
+        ok, _ = await self.step(OWNER, 'yes')
+        self.assertTrue(ok)
+        self.assertEqual(self.fake.sent[-1], flow.DAMAGED_TEXT)
+        with open(path, 'rb') as f:
+            self.assertEqual(f.read(), before)
+
+    # Mutant: skip or change the recommended answers on yes -> the recorded answers do not match.
+    async def test_yes_records_each_recommended_answer_as_the_owners(self):
+        await self.start()
+        self.fake.generate_replies = ['1. Anything else?\nRecommended: no']
+        ok, _ = await self.step(OWNER, 'yes')
+        self.assertTrue(ok)
+        rec = self.record()
+        first, second = rec['rounds'][0]
+        self.assertEqual({a['question_id']: a['text'] for a in rec['answers']},
+                         {first['id']: 'the club', second['id']: 'next month'})
+        self.assertEqual(len(rec['rounds']), 2)
+
+    # Mutant: map the number to the wrong question, or to every question -> only question 2 is answered.
+    async def test_numbered_reply_answers_only_the_named_question(self):
+        await self.start()
+        self.fake.generate_replies = [NOTHING]
+        ok, _ = await self.step(OWNER, '2: no, because it is small')
+        self.assertTrue(ok)
+        first, second = self.record()['rounds'][0]
+        self.assertEqual([(a['question_id'], a['text']) for a in self.record()['answers']],
+                         [(second['id'], 'no, because it is small')])
+
+    # Mutant: hand over on a yes that replies to another message -> the wrong message files the request.
+    async def test_a_yes_replying_to_another_message_does_not_hand_over(self):
+        await self.start()
+        self.fake.generate_replies = [NOTHING]
+        await self.step(OWNER, 'yes to all')
+        summary_id = self.record()['summary_message_id']
+        ok, _ = await self.step(OWNER, 'yes', reply_to=str(int(summary_id) + 1))
+        self.assertFalse(ok)
+        self.assertEqual(self.fake.requests, [])
+        self.assertEqual(self.record()['state'], 'waiting_for_yes')
+
+    # Mutant: mark the grill handed over before filing -> a failed filing would lose the grill.
+    async def test_failed_filing_keeps_the_grill_open_and_says_so(self):
+        await self.start()
+        self.fake.generate_replies = [NOTHING]
+        await self.step(OWNER, 'yes to all')
+        reply_to = self.record()['summary_message_id']
+
+        def broken_file_request(message, words, history='', **kw):
+            raise RuntimeError('request list unavailable')
+        msg = _Msg(OWNER, 'yes', reply_to=reply_to)
+        ok = await flow.handle(msg, OWNER, self.fake.send, self.fake.generate, broken_file_request, self.state)
+        self.assertTrue(ok)
+        self.assertEqual(self.fake.sent[-1], flow.HANDOVER_FAILED_TEXT)
+        self.assertEqual(self.record()['state'], 'waiting_for_yes')
+
+    # Mutant: send the owner nothing when the round cannot be generated -> the owner gets no reply.
+    async def test_round_that_cannot_be_generated_says_so(self):
+        await self.start()
+        self.fake.generate_replies = []
+        ok, _ = await self.step(OWNER, 'yes')
+        self.assertTrue(ok)
+        self.assertEqual(self.fake.sent[-1], flow.ROUND_FAILED_TEXT)
+        self.assertEqual(self.record()['state'], 'waiting_for_yes')
+
+
+class GrillStoreBranches(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.state = tmp.name
+
+    def questions(self, *ids):
+        return [{'id': i, 'text': 'Q ' + i, 'recommended_answer': 'R ' + i} for i in ids]
+
+    # Mutant: drop the open-grill check in start_grill -> a second start overwrites the first.
+    def test_second_start_is_refused_while_a_grill_is_open(self):
+        store.start_grill(self.state, '5', 'first idea', '7')
+        with self.assertRaises(store.GrillStoreError):
+            store.start_grill(self.state, '5', 'second idea', '7')
+        self.assertEqual(store.read_open_grill(self.state, '5')['idea'], 'first idea')
+
+    # Mutant: accept any key -> a path outside the grills folder could be written.
+    def test_key_must_be_digits_and_nothing_is_written(self):
+        with self.assertRaises(store.GrillStoreError):
+            store.start_grill(self.state, '../escape', 'idea', '7')
+        self.assertFalse(os.path.exists(os.path.join(self.state, 'grills')))
+
+    # Mutant: skip the id check in add_round -> two rounds reuse one question id.
+    def test_question_id_cannot_repeat_across_rounds(self):
+        store.start_grill(self.state, '5', 'idea', '7')
+        store.add_round(self.state, '5', self.questions('q1'))
+        with self.assertRaises(store.GrillStoreError):
+            store.add_round(self.state, '5', self.questions('q1'))
+        self.assertEqual(len(store.read_open_grill(self.state, '5')['rounds']), 1)
+
+    # Mutant: skip the question check in record_answer -> an answer to nothing is kept.
+    def test_answer_must_name_a_question_in_the_grill(self):
+        store.start_grill(self.state, '5', 'idea', '7')
+        store.add_round(self.state, '5', self.questions('q1'))
+        with self.assertRaises(store.GrillStoreError):
+            store.record_answer(self.state, '5', 'nope', 'yes', 900)
+        self.assertEqual(store.read_open_grill(self.state, '5')['answers'], [])
+
+    # Mutant: let set_state stop a grill -> a stop would skip the reason.
+    def test_set_state_cannot_stop_a_grill(self):
+        store.start_grill(self.state, '5', 'idea', '7')
+        store.add_round(self.state, '5', self.questions('q1'))
+        with self.assertRaises(store.GrillStoreError):
+            store.set_state(self.state, '5', 'stopped')
+        self.assertEqual(store.read_open_grill(self.state, '5')['state'], 'waiting_for_yes')
+
+    # Mutant: allow a summary with no round -> a summary could be posted with nothing decided.
+    def test_summary_needs_at_least_one_round(self):
+        store.start_grill(self.state, '5', 'idea', '7')
+        with self.assertRaises(store.GrillStoreError):
+            store.set_summary(self.state, '5', 900)
+
+    # Mutant: keep a stopped grill as open -> the flow would resume it.
+    def test_stopped_grill_keeps_its_reason_and_is_not_open(self):
+        store.start_grill(self.state, '5', 'idea', '7')
+        store.stop_grill(self.state, '5', 'the owner said stop')
+        self.assertIsNone(store.read_open_grill(self.state, '5'))
+        self.assertTrue(os.path.exists(os.path.join(self.state, 'grills', '5.json')))
+        with self.assertRaises(store.GrillStoreError):
+            store.stop_grill(self.state, '5', 'again')
+
 
 for _name in [n for n in dir(GrillFlow) if n.startswith('test_')]:
     _fn = getattr(GrillFlow, _name)

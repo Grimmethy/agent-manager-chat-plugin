@@ -33,7 +33,7 @@ class MiniCardFilesTest(unittest.TestCase):
     def test_the_preview_reads_the_palette_file_and_the_palette_has_every_profession_the_preview_lists(self):
         page = (ROOT / "static" / "mini-card-preview.js").read_text()
         self.assertIn("fetch('professions.json')", page)
-        self.assertEqual(len(professions.colours_by_id()), 11)
+        self.assertEqual(len(professions.colours_by_id()), 13)
 
     def test_the_card_tile_height_is_at_least_the_touch_target_and_the_numbers_match_the_doc(self):
         css = (ROOT / "static" / "mini-card.css").read_text()
