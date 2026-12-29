@@ -14,6 +14,7 @@ import time
 import uuid
 
 import best_model
+import cletus_approval_buttons
 import cletus_bot_turns as cbt
 import cletus_library
 import cletus_community_profile as ccp
@@ -225,6 +226,32 @@ class CletusGateway:
         self.record(self.place['channel_id'], {'direction': 'out', 'user': 'cletus', 'kind': 'tool_call',
                                                'content': f"{'added' if add else 'removed'} the opt-in role for member {getattr(member, 'id', '?')}"})
 
+    async def on_press(self, interaction):
+        '''A button press. Only the approval buttons are handled here; the account and the wording are judged in cletus_approval_buttons.press.'''
+        pressed_id = (getattr(interaction, 'data', None) or {}).get('custom_id')
+        if not cletus_approval_buttons.is_ours(pressed_id):
+            return
+        try:
+            await interaction.response.defer()  # Discord wants an answer within 3 seconds; the command can take minutes
+        except Exception:
+            log.exception('Could not acknowledge a button press; it is handled all the same')
+        import manager_link
+        try:
+            decided, text = await asyncio.to_thread(cletus_approval_buttons.press, manager_link.default_storage_dir(), pressed_id,
+                                                    interaction.user.id, self.owner_user_id)
+        except Exception:
+            log.exception('A button press failed')
+            decided, text = False, 'Something went wrong. Look at the chat in the dashboard before you press again.'
+        try:
+            if decided:
+                await interaction.message.edit(view=None)
+        except Exception:
+            log.exception('Could not take the buttons off a settled command; a second press is refused')
+        try:
+            await interaction.message.reply(text[:1900])
+        except Exception:
+            log.exception('Could not post the outcome of a button press; it is stored in the chat')
+
     def on_disconnect(self):
         cdc.set_status('disconnected', 'reconnecting')
         log.warning('Discord gateway disconnected; discord.py will reconnect')
@@ -269,6 +296,9 @@ def build_discord_client(gateway):
 
         async def on_message(self, message):
             await gateway.on_discord_message(message, getattr(self.user, 'id', None))
+
+        async def on_interaction(self, interaction):
+            await gateway.on_press(interaction)
 
         async def on_member_join(self, member):
             await greet_new_member(gateway, member)

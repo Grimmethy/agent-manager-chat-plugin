@@ -11,6 +11,7 @@ import os
 import re
 import weakref
 
+import cletus_approval_buttons
 import best_model
 import cletus_characters
 import cletus_community_profile as ccp
@@ -702,6 +703,11 @@ async def _reply_with_ack(message, window, handle, *args):
     return result
 
 
+ASKS_FIRST = 'I need your approval first. My answer and the button come to you as a direct message.'
+ANSWER_NOT_SENT = '(My answer could not be sent to you as a direct message. It is in the chat in the dashboard.)'
+NAMES_IT = 'My answer names a command, so it comes to you as a direct message.'
+
+
 def _end_owner_turn(message, order, history, state):
     '''Record how an owner request ended. One that did not run goes on the handler's list, but not while
     Cletus is frozen, when an owner message is dropped as always; returns the line that says whether it did.'''
@@ -750,6 +756,12 @@ async def _owner_turn(message, owner_id, order, content, history, poster, lock, 
         log.exception('Cletus could not run an owner request (message_id=%s)', message_id)
         result = {'state': 'failed', 'text': ''}
     text, state = (result['text'] or '').strip(), result['state']
+    asks = state == 'ok' and cletus_approval_buttons.pending(result.get('session'))
+    words = ''  # what goes to the owner alone: the model's own words may hold the command, and other people read a server channel
+    if asks and (not text or not private):
+        words, text = text, ASKS_FIRST
+    elif state == 'ok' and not private and cletus_approval_buttons.names_a_command(result.get('session'), text):
+        words, text = text, NAMES_IT
     if state == 'ok' and not text:
         state = 'failed'
     # Recorded before the answer is posted: an answered request must not be listed, and done again, at the next start.
@@ -759,8 +771,22 @@ async def _owner_turn(message, owner_id, order, content, history, poster, lock, 
     elif state != 'ok':
         await _answer(message, f'{cletus_owner_turn.WHY[state]} {listed}')
     # What came back is checked like any other draft; other people's words in it get no exemption.
-    elif await poster.release_reply({'text': held_notice(text, message_id) or text}) is None and not poster.failed:
-        await _answer(message, BLOCKED_NOTICE)
+    else:
+        held = held_notice(words or text, message_id)  # the words that go to the owner alone are checked too
+        if held:
+            asks, words = None, ''
+        if await poster.release_reply({'text': held or text}) is None and not poster.failed:
+            await _answer(message, BLOCKED_NOTICE)
+    if (asks or words) and state == 'ok' and not cletus_freeze_gate.is_frozen():
+        if words:
+            short = words if len(words) <= 1900 else words[:1800] + '\n(The rest is in the chat in the dashboard.)'
+            if await outgoing_filter.guard_and_send_async(message.author.send, short, _log_guard_unavailable) is None:
+                await _answer(message, ANSWER_NOT_SENT)
+        try:
+            await cletus_approval_buttons.send_offers(message.author, result['session'], cletus_approval_buttons.make_view)
+        except Exception:
+            log.exception('Cletus could not send the owner an approval button (message_id=%s)', message_id)
+            await _answer(message, cletus_approval_buttons.NOT_SENT)
     return True
 
 
