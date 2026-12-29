@@ -242,6 +242,36 @@ def _set_edits(storage_dir: Path, session_id: str, on: bool):
     return {"session": session, "policy": policy}
 
 
+# The duties each profession may take on. A chat may only be given a duty its profession lists here.
+DUTIES = {
+    "dev-manager": ("Unblocker",),
+    "developer": ("First Failure",),
+    "ceo": ("Goal Checker",),
+}
+
+
+def set_duty(storage_dir: Path, session_id: str, duty: str):
+    """Give a chat one duty from its profession's list in DUTIES. Stores it on the chat record and leaves the transcript alone, so the
+    message count and text do not change. Returns {'session': ...} when stored, {'refused': reason} when the profession does not list the
+    duty, {'busy': True} while a turn of this chat runs, or None when the session does not exist or is no longer active."""
+    with _busy_lock:
+        if session_id in _busy_sessions:
+            return {"busy": True}
+        return _set_duty(storage_dir, session_id, duty)
+
+
+def _set_duty(storage_dir: Path, session_id: str, duty: str):
+    session = _read_session(storage_dir, session_id)
+    if session is None or session.get("status") != "active":
+        return None
+    if duty not in DUTIES.get(session.get("profession"), ()):
+        return {"refused": f"{duty!r} is not a duty of this chat's profession"}
+    session["duty"] = duty
+    _touch(session)
+    _write_session(storage_dir, session)
+    return {"session": session}
+
+
 def _read_session(storage_dir: Path, session_id: str):
     _migrate_legacy_store(storage_dir)
     try:
