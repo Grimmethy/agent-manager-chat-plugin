@@ -17,6 +17,7 @@ import re
 import urllib.error
 import urllib.request
 
+from cletus_bold_filter import EmptyBoldFilter
 import cletus_figures
 import cletus_gateway as gw
 import cletus_prompt
@@ -29,41 +30,71 @@ sources_marker = "SOURCES:"
 
 
 class SourcesFilter:
-    """Passes answer text through but holds back a line that starts with SOURCES: and everything after it."""
+    """Withholds a SOURCES: line (the token anywhere in a line) when its text is ids-only; any other line is released as text.
+
+    sources_line becomes a list of id tokens once an accepted line is seen (None before). Spaces and a partial token are held so
+    a token split across chunks is still found, and the spaces before an accepted token are trimmed.
+    """
+
+    _token = "SOURCES:"
+    _ids_only = re.compile(r"[\s,\w:\-]*")
 
     def __init__(self):
         self.sources_line = None
-        self._held = ""
-        self._plain = False  # the current line cannot be the sources line any more
+        self._held = ""  # unreleased text: spaces and a partial token, or the token and the rest of its line
+        self._in_token = False
+        self._line_text = False  # the current line has released visible text
 
     def feed(self, text):
         out = []
         for ch in text:
-            if self.sources_line is not None:
-                self.sources_line += ch
-                continue
-            if self._plain:
-                out.append(ch)
-                if ch == "\n":
-                    self._plain = False
-                continue
             self._held += ch
-            if self._held.startswith(sources_marker):
-                self.sources_line = self._held
-                self._held = ""
-            elif sources_marker.startswith(self._held):
-                continue  # it may still turn into the marker: hold it
-            else:
-                out.append(self._held)
-                self._held = ""
-                self._plain = ch != "\n"
+            if self._in_token:
+                if ch == "\n":
+                    self._end_line(out)
+                continue
+            self._release_settled(out)
         return "".join(out)
 
+    def _release_settled(self, out):
+        while self._held:
+            stripped = self._held.lstrip(" \t")
+            if not stripped:
+                return  # only spaces so far: they may come before a token
+            if stripped.startswith(self._token):
+                self._in_token = True
+                return
+            if self._token.startswith(stripped):
+                return  # a partial token: hold it
+            out.append(self._held[0])
+            self._line_text = self._held[0] != "\n"
+            self._held = self._held[1:]
+
+    def _end_line(self, out):
+        held, self._held = self._held, ""
+        self._in_token = False
+        i = held.index(self._token)
+        rest = held[i + len(self._token):]
+        end = "\n" if rest.endswith("\n") else ""
+        body = rest[:-1] if end else rest
+        if self._ids_only.fullmatch(body):
+            ids = [t for t in re.split(r"[,\s]+", body.strip()) if t]
+            self.sources_line = (self.sources_line or []) + ids
+            if self._line_text and end:
+                out.append(end)  # text before the marker keeps its line break; an empty line adds nothing
+            self._line_text = False
+        else:
+            out.append(held)  # not ids-only: an ordinary line
+            self._line_text = not held.endswith("\n")
+
     def finish(self):
-        """The text still held when the answer ended (a line that began like the marker but never became it)."""
-        tail = self._held
-        self._held = ""
-        return tail
+        out = []
+        if self._in_token:
+            self._end_line(out)
+        else:
+            out.append(self._held)
+            self._held = ""
+        return "".join(out)
 
 
 class IdFilter:
@@ -206,7 +237,8 @@ def parse_sources(line, payload):
     fields = set(((context.get("property") or {}).get("fields") or {}).keys())
     out = []
     seen = set()
-    for token in re.split(r"[,\s]+", line[len(sources_marker):].strip()):
+    tokens = line if isinstance(line, list) else re.split(r"[,\s]+", line[len(sources_marker):].strip())
+    for token in tokens:
         if not token or token in seen:
             continue
         kind, _, ident = token.partition(":")
@@ -303,6 +335,7 @@ def _default_post(body):
 def _filtered(send, body):
     """One model call through the three filters. Yields the cleaned text; RETURNS the withheld SOURCES line (or None)."""
     flt = SourcesFilter()
+    bold = EmptyBoldFilter()
     ids = IdFilter()
     phrases = PhraseFilter()
     try:
@@ -313,7 +346,7 @@ def _filtered(send, body):
                 raise gw.Napping()
             text = (part.get("message") or {}).get("content") or ""
             if text:
-                out = phrases.feed(ids.feed(flt.feed(text)))
+                out = phrases.feed(ids.feed(bold.feed(flt.feed(text))))
                 if out:
                     yield out
             if part.get("done"):
@@ -322,7 +355,7 @@ def _filtered(send, body):
         raise
     except (urllib.error.URLError, OSError, ValueError) as e:
         raise gw.Napping() from e
-    tail = phrases.feed(ids.feed(flt.finish()) + ids.finish()) + phrases.finish()
+    tail = phrases.feed(ids.feed(bold.feed(flt.finish()) + bold.finish()) + ids.finish()) + phrases.finish()
     if tail:
         yield tail
     return flt.sources_line
