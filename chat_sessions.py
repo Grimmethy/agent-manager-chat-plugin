@@ -1858,6 +1858,8 @@ def close_unfinished_turns(storage_dir: Path) -> int:
 def save_template(storage_dir: Path, session: dict, entry: int, index: int, key=None, text=None):
     'Persists a template proposal for the given session and flushes the session to storage. Raises LookupError if the proposal does not exist.'
     proposal = template_store.save_proposal(session, entry, index, key, text)
+    if proposal.get("message") == template_store.MISSING_SOURCE_MESSAGE:
+        raise LookupError("no such template proposal")  # the route answers 404
     _write_session(storage_dir, session)
     return proposal
 
