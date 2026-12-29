@@ -453,9 +453,17 @@ def get_active_session(storage_dir: Path, roots: list, instances_dir=None,
     return session
 
 
+import best_model  # owner-page model order (FF-17)
+
+
+def owner_page_request(body) -> bool:
+    """True only for a chat started from the owner's page with no model chosen and not read-only."""
+    return body.get("fromPage") is True and "model" not in body and body.get("readOnly") is not True
+
+
 def start_new_conversation(storage_dir: Path, roots: list, instances_dir=None,
                             provider: str = PROVIDER_LOCAL, model: str = None, effort: str = None,
-                            read_only: bool = False) -> dict:
+                            read_only: bool = False, owner_page: bool = False) -> dict:
     """Starts a fresh conversation ALONGSIDE the existing ones (2026-10-18: it used to end
     every active session first, so "New" destroyed the chat you were in). Use
     end_session() to close one.
@@ -465,13 +473,23 @@ def start_new_conversation(storage_dir: Path, roots: list, instances_dir=None,
     message), return it instead of creating a duplicate. This prevents double-creating
     empty sessions when the New Chat button is clicked rapidly. Once a message has been
     sent in it, the next "New" creates a new conversation as before."""
+    owner_claude = bool(owner_page) and provider == PROVIDER_CLAUDE
+    if owner_claude:
+        claude_names = [name for name in best_model.model_order() if name != "local"]
+        if claude_names:
+            model = claude_names[0]
     existing_empty = _find_existing_empty_session(storage_dir, roots, provider, model, effort, read_only)
     if existing_empty:
         if not existing_empty.get("profession"):  # an empty chat saved before chats had a profession
             existing_empty["profession"] = cletus_profiles.DEFAULT_PROFESSION
             _write_session(storage_dir, existing_empty)
+        if owner_claude and not existing_empty.get("ownerPage"):
+            existing_empty["ownerPage"] = True
+            _write_session(storage_dir, existing_empty)
         return existing_empty
     session = _new_session(roots, instances_dir, provider, model, effort, read_only)
+    if owner_claude:
+        session["ownerPage"] = True
     _write_session(storage_dir, session)
     return session
 
@@ -529,6 +547,7 @@ def swap_session(storage_dir: Path, session_id: str, provider: str, model: str,
     session["model"] = model
     # account only means something for the Claude provider -- local has no account.
     session["account"] = account if provider == PROVIDER_CLAUDE else None
+    session.pop("ownerPage", None)  # a model the person chose is kept; the owner-page policy no longer applies
     if effort is not None:
         session["effort"] = effort
     session["claudeSessionId"] = None
@@ -689,6 +708,30 @@ def _step_limit_partial_reply(session, error, size_before):
     if not text:
         return None
     return text + '\n\n' + STEP_LIMIT_NOTE
+
+
+def _owner_retry_claude(session: dict, message: str, storage_dir: Path, context: str, error):
+    """FF-17: on a usage limit, answer the same turn with the next Claude model of the
+    owner order after the session's model. Returns None when the error is not a usage
+    limit or every later Claude model is limited too (the caller then uses local)."""
+    if limit_errors.classify(str(error))["kind"] != "usage_limit":
+        return None
+    names = [name for name in best_model.model_order() if name != "local"]
+    current = session.get("model")
+    if current not in names:
+        return None
+    for name in names[names.index(current) + 1:]:
+        trial = dict(session, model=name)
+        try:
+            reply = _send_claude(trial, message, storage_dir, context)
+        except claude_client.ClaudeClientError as e:
+            if limit_errors.classify(str(e))["kind"] == "usage_limit":
+                continue
+            raise
+        session["claudeSessionId"] = trial.get("claudeSessionId")
+        session["claudeWrites"] = trial.get("claudeWrites")
+        return f"Answered by {name} because {current} hit its usage limit.\n\n{reply}"
+    return None
 
 
 def _send_claude(session: dict, message: str, storage_dir: Path, context: str = "") -> str:
@@ -1560,7 +1603,10 @@ def _stream_message_turn(storage_dir: Path, session: dict, message: str, clock=N
         except claude_client.ClaudeClientError as e:
             # A step limit keeps the text this reply already wrote, read from the session file, instead of only the error.
             partial = None
-            if session.get("fallbackProvider") != PROVIDER_LOCAL or limit_errors.classify(str(e))["kind"] is None:
+            owner_reply = _owner_retry_claude(session, message, storage_dir, context, e) if session.get("ownerPage") else None
+            if owner_reply is not None:
+                partial = owner_reply
+            elif (session.get("fallbackProvider") != PROVIDER_LOCAL and not session.get("ownerPage")) or limit_errors.classify(str(e))["kind"] is None:
                 partial = _step_limit_partial_reply(session, e, session_size_before)
                 if partial is None:
                     raise

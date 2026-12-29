@@ -270,12 +270,13 @@ def api_chat_new():
     Discuss-family start route already uses. An optional JSON body {"readOnly": true}
     starts a read-only conversation: the Claude provider then gets Read, Grep and Glob only."""
     from app import CHAT_STORAGE_DIR, _call_chat, _chat_roots, _discuss_provider_args, instances_dir
-    from chat_sessions import start_new_conversation
+    from chat_sessions import owner_page_request, start_new_conversation
     provider, model, effort = _discuss_provider_args()
     body = request.get_json(silent=True) or {}
     session = _call_chat(start_new_conversation, CHAT_STORAGE_DIR, _chat_roots(),
                            instances_dir(), provider=provider, model=model, effort=effort,
-                           read_only=body.get("readOnly") is True)
+                           read_only=body.get("readOnly") is True,
+                           owner_page=owner_page_request(body))
     return jsonify(session)
 
 
