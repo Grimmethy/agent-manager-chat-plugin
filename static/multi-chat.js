@@ -703,7 +703,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         }
         refreshSwitcher();
       };
-      const pane = new ChatPane(bodyEl, { onSessionChange, onRunChange: refreshSwitcher, onEnd: closeChat }); // a new title or a busy flag shows up on the chat's button
+      const pane = new ChatPane(bodyEl, { onSessionChange, onRunChange: refreshSwitcher, onEnd: closeChat, initialSessionId: isNew ? null : id }); // a new title or a busy flag shows up on the chat's button
       livePanes.push(pane);
       const opener = isNew ? pane.startNew() : pane.loadSession(id);
       // After startNew the pane knows its fresh session id -- record it so the

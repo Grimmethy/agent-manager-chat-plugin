@@ -54,6 +54,7 @@ import { questionRows, answerRow, replyRole, answerWords, createQuestionWatcher 
 import { ManagerLink } from "./manager-link.js";
 // The idle bound on the reply stream: a silent connection is aborted so the send cannot hang forever.
 import { createIdleGuard, STREAM_STALL_MESSAGE } from "./stream-idle.js";
+import { typedText } from "./typed-text.js";
 // The handler block above the transcript; open/closed state is kept per session id.
 import { drawHandlerBlock, noteHandlerToggle, resolveHandlerPage } from "./handler-page.js";
 const handlerOpenBySession = new Map();
@@ -240,7 +241,7 @@ function swapOptionLabel(option) {
 // `onSessionChange(session)` fires whenever the pane's session is replaced or updated, so
 // the page can keep the session switcher in step.
 class ChatPane {
-  constructor(root, { onSessionChange, onRunChange, onEnd } = {}) {
+  constructor(root, { onSessionChange, onRunChange, onEnd, initialSessionId = null } = {}) {
     this.root = root;
     this.onSessionChange = onSessionChange || (() => {});
     this.onRunChange = onRunChange || (() => {});
@@ -361,6 +362,8 @@ class ChatPane {
     this.handlerEl = q('.chat-handler-host');
     this.handlerEl.addEventListener('toggle', (e) => noteHandlerToggle(handlerOpenBySession, this.sessionId, e.target), true);
     this.input = q('.chat-input');
+    this.input.value = typedText.open(initialSessionId, null, '');
+    this.input.addEventListener('input', () => typedText.keep(this.sessionId, this.input.value));
     this.sendBtn = q('.chat-send-btn');
 
     this.providerBtn = document.createElement('button');
@@ -510,7 +513,10 @@ class ChatPane {
     this.askBtn.disabled = true;
     const sent = await this.postQuestion(text);
     this.askBtn.disabled = false;
-    if (sent && this.input.value.trim() === text) this.input.value = '';
+    if (sent && this.input.value.trim() === text) {
+      this.input.value = '';
+      typedText.keep(this.sessionId, '');
+    }
   }
 
   async postQuestion(text) {
@@ -647,7 +653,9 @@ class ChatPane {
       return false;
     }
     try {
+      const prevId = this.sessionId;
       this.setSession(await fetchJson(`api/chat/${encodeURIComponent(id)}`));
+      if (prevId !== this.sessionId) this.input.value = typedText.open(this.sessionId, prevId, this.input.value);
       this.noteConnection(200);
     } catch (e) {
       this.noteConnection(statusFromError(e));
@@ -810,6 +818,7 @@ class ChatPane {
     this.pendingSwapOffer = null; // a new turn supersedes any previous failed-turn offer
     this.isSending = true;
     this.input.value = '';
+    typedText.keep(session.id, '');
     this.input.disabled = true;
     this.sendBtn.disabled = true;
     this.sendBtn.textContent = 'Thinking...';
@@ -910,7 +919,10 @@ class ChatPane {
       // The idle window ended the request: say so plainly instead of showing a raw AbortError.
       if (idle.fired) e = new Error(STREAM_STALL_MESSAGE);
       // Refused because an answer's turn holds the chat: nothing was stored, so the message goes back in the box.
-      if (e.message.includes('already running') && !this.input.value) this.input.value = message;
+      if (e.message.includes('already running') && !this.input.value) {
+        this.input.value = message;
+        typedText.keep(session.id, message);
+      }
       showToast('Chat message failed: ' + e.message);
       // The server persists stream errors into the transcript; re-read it so the saved
       // entry shows. If it couldn't (dropped connection, server down) keep the local
