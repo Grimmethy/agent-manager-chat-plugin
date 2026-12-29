@@ -251,5 +251,139 @@ class RunCommandClientTest(unittest.TestCase):
                 internal_api_client.run_command(ARGV, REPO, "cmd-1", "t")
 
 
+OWNER = "111"
+NOW = "2026-12-29T10:00:00+00:00"
+
+
+class KindAndDigestTest(unittest.TestCase):
+    def test_an_unknown_or_missing_kind_is_stored_as_money_with_its_digest(self):
+        entry = {"role": "assistant", "text": "x"}
+        command_runs.record_proposals(entry, [dict(proposal("a"), kind="weird"), proposal("b")])
+        for p in entry["commandProposals"]:
+            self.assertEqual(p["kind"], "money")
+            self.assertEqual(p["digest"], command_runs.compute_digest("money", REPO, ARGV, p["why"]))
+
+    def test_a_known_kind_is_kept(self):
+        entry = {"role": "assistant", "text": "x"}
+        command_runs.record_proposals(entry, [dict(proposal("a"), kind="delete")])
+        self.assertEqual(entry["commandProposals"][0]["kind"], "delete")
+
+    def test_the_digest_changes_with_kind_argv_or_why(self):
+        base = command_runs.compute_digest("money", REPO, ARGV, "w")
+        self.assertNotEqual(base, command_runs.compute_digest("public", REPO, ARGV, "w"))
+        self.assertNotEqual(base, command_runs.compute_digest("money", REPO, ARGV + ["x"], "w"))
+        self.assertNotEqual(base, command_runs.compute_digest("money", REPO, ARGV, "v"))
+        self.assertEqual(base, command_runs.compute_digest("money", REPO, list(ARGV), "w"))
+
+
+class OwnerDecideTest(unittest.TestCase):
+    def digest(self, s):
+        return s["transcript"][1]["commandProposals"][0]["digest"]
+
+    def attempts(self, s):
+        return s["transcript"][1].get("commandAttempts", [])
+
+    def status(self, s):
+        return s["transcript"][1]["commandProposals"][0]["status"]
+
+    def test_another_account_changes_nothing_and_is_recorded(self):
+        s = session_with()
+        with self.assertRaises(PermissionError):
+            command_runs.owner_decide(s, "cmd-1", "confirm", "222", OWNER, self.digest(s), now=NOW)
+        self.assertEqual(self.status(s), "pending")
+        self.assertEqual(self.attempts(s), [{"time": NOW, "accountId": "222", "action": "confirm", "reason": "this account is not the owner"}])
+
+    def test_no_owner_configured_refuses_every_press(self):
+        s = session_with()
+        with self.assertRaises(PermissionError):
+            command_runs.owner_decide(s, "cmd-1", "confirm", "111", "", self.digest(s), now=NOW)
+        self.assertEqual(self.status(s), "pending")
+        self.assertEqual(len(self.attempts(s)), 1)
+
+    def test_an_old_digest_changes_nothing(self):
+        s = session_with()
+        with self.assertRaises(PermissionError):
+            command_runs.owner_decide(s, "cmd-1", "deny", OWNER, OWNER, "0" * 64, now=NOW)
+        self.assertEqual(self.status(s), "pending")
+        self.assertEqual(self.attempts(s)[0]["reason"], "the proposal changed since it was shown")
+
+    def test_the_owner_with_the_current_digest_decides_once_and_a_second_press_is_refused(self):
+        s = session_with()
+        p = command_runs.owner_decide(s, "cmd-1", "confirm", OWNER, OWNER, self.digest(s), now=NOW)
+        self.assertEqual((p["status"], p["decidedAt"]), ("confirmed", NOW))
+        with self.assertRaisesRegex(ValueError, "already confirmed"):
+            command_runs.owner_decide(s, "cmd-1", "deny", OWNER, OWNER, self.digest(s), now=NOW)
+        self.assertEqual(self.status(s), "confirmed")
+        self.assertEqual(self.attempts(s), [])
+
+    def test_a_bad_action_or_an_unknown_proposal_is_refused(self):
+        s = session_with()
+        with self.assertRaisesRegex(ValueError, "confirm or deny"):
+            command_runs.owner_decide(s, "cmd-1", "run", OWNER, OWNER, self.digest(s))
+        with self.assertRaises(LookupError):
+            command_runs.owner_decide(s, "nope", "confirm", OWNER, OWNER, self.digest(s))
+
+
+class RecordExecutionGateTest(unittest.TestCase):
+    REPLY = {"ok": True, "exitCode": 0, "stdout": "done", "stderr": ""}
+
+    def test_a_pending_denied_or_ended_proposal_is_refused_and_not_marked_ran(self):
+        pending = session_with()
+        denied = session_with()
+        command_runs.decide(denied, "cmd-1", "deny")
+        ended = session_with()
+        command_runs.reconcile_on_load(ended, session_ended=True)
+        for s, status in ((pending, "pending"), (denied, "denied"), (ended, "ended")):
+            with self.subTest(status=status), self.assertRaisesRegex(ValueError, status):
+                command_runs.record_execution(s, "cmd-1", self.REPLY)
+            self.assertEqual(s["transcript"][1]["commandProposals"][0]["status"], status)
+            self.assertNotIn("commandExecutions", s["transcript"][1])
+
+    def test_a_confirmed_proposal_still_runs(self):
+        s = session_with()
+        command_runs.decide(s, "cmd-1", "confirm")
+        command_runs.record_execution(s, "cmd-1", self.REPLY)
+        self.assertEqual(s["transcript"][1]["commandProposals"][0]["status"], "ran")
+
+
+class ReconcileAndReplaceTest(unittest.TestCase):
+    def test_reconcile_ends_pending_only_when_the_session_ended(self):
+        s = session_with()
+        command_runs.reconcile_on_load(s)
+        self.assertEqual(s["transcript"][1]["commandProposals"][0]["status"], "pending")
+        command_runs.reconcile_on_load(s, session_ended=True)
+        self.assertEqual(s["transcript"][1]["commandProposals"][0]["status"], "ended")
+
+    def test_reconcile_leaves_a_decided_proposal_alone(self):
+        s = session_with()
+        command_runs.decide(s, "cmd-1", "confirm")
+        command_runs.reconcile_on_load(s, session_ended=True)
+        self.assertEqual(s["transcript"][1]["commandProposals"][0]["status"], "confirmed")
+
+    def test_replace_ends_the_old_one_and_the_new_one_is_pending_with_another_digest(self):
+        s = session_with()
+        old_digest = s["transcript"][1]["commandProposals"][0]["digest"]
+        new = command_runs.replace_proposal(s, "cmd-1", "cmd-2", ARGV + ["--since", "1d"], "a changed why")
+        old, stored_new = s["transcript"][1]["commandProposals"]
+        self.assertEqual(old["status"], "ended")
+        self.assertEqual((new["status"], new["proposalId"]), ("pending", "cmd-2"))
+        self.assertIs(stored_new, new)
+        self.assertNotEqual(new["digest"], old_digest)
+        self.assertEqual(new["digest"], command_runs.compute_digest(new["kind"], REPO, new["argv"], new["why"]))
+        self.assertEqual(new["kind"], old["kind"])
+
+    def test_replace_refuses_an_unknown_old_id_and_a_reused_new_id(self):
+        s = session_with()
+        with self.assertRaises(LookupError):
+            command_runs.replace_proposal(s, "nope", "cmd-2", ARGV, "w")
+        with self.assertRaises(ValueError):
+            command_runs.replace_proposal(s, "cmd-1", "cmd-1", ARGV, "w")
+
+    def test_an_ended_proposal_reads_plainly_for_the_model(self):
+        s = session_with()
+        command_runs.reconcile_on_load(s, session_ended=True)
+        self.assertIn("ended without a decision and was not run", command_runs.context_note(s["transcript"][1]))
+
+
 if __name__ == "__main__":
     unittest.main()
