@@ -17,6 +17,7 @@ import re
 import urllib.error
 import urllib.request
 
+from cletus_bold_filter import EmptyBoldFilter
 import cletus_figures
 import cletus_gateway as gw
 import cletus_prompt
@@ -334,6 +335,7 @@ def _default_post(body):
 def _filtered(send, body):
     """One model call through the three filters. Yields the cleaned text; RETURNS the withheld SOURCES line (or None)."""
     flt = SourcesFilter()
+    bold = EmptyBoldFilter()
     ids = IdFilter()
     phrases = PhraseFilter()
     try:
@@ -344,7 +346,7 @@ def _filtered(send, body):
                 raise gw.Napping()
             text = (part.get("message") or {}).get("content") or ""
             if text:
-                out = phrases.feed(ids.feed(flt.feed(text)))
+                out = phrases.feed(ids.feed(bold.feed(flt.feed(text))))
                 if out:
                     yield out
             if part.get("done"):
@@ -353,7 +355,7 @@ def _filtered(send, body):
         raise
     except (urllib.error.URLError, OSError, ValueError) as e:
         raise gw.Napping() from e
-    tail = phrases.feed(ids.feed(flt.finish()) + ids.finish()) + phrases.finish()
+    tail = phrases.feed(ids.feed(bold.feed(flt.finish()) + bold.finish()) + ids.finish()) + phrases.finish()
     if tail:
         yield tail
     return flt.sources_line
