@@ -23,8 +23,8 @@ test('a pending proposal shows the exact command, repo and why with Confirm and 
   assert.equal((html.match(/class="secondary cmd-deny"/g) || []).length, 1);
 });
 
-test('a decided proposal has no buttons: confirmed, denied and ran each say so', () => {
-  for (const [status, text] of [['confirmed', /Confirmed/], ['denied', /Denied -- it was not run/], ['ran', /Ran\./]]) {
+test('a decided proposal has no buttons: confirmed, denied, ended and ran each say so', () => {
+  for (const [status, text] of [['confirmed', /Confirmed/], ['denied', /Denied -- it was not run/], ['ended', /Ended without a decision -- it was not run/], ['ran', /Ran\./]]) {
     const html = renderCommandsHtml({ commandProposals: [proposal({ status })] });
     assert.match(html, text);
     assert.doesNotMatch(html, /\bcmd-(confirm|deny)\b/);

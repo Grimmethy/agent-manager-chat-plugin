@@ -86,12 +86,13 @@ def owner_decide(session: dict, proposal_id: str, action: str, account_id, owner
         reason = "no owner is configured"
     elif account_id != owner_user_id:
         reason = "this account is not the owner"
-    elif digest != proposal.get("digest"):
+    elif not isinstance(digest, str) or digest != compute_digest(
+            proposal.get("kind"), proposal["repo"], proposal["argv"], proposal["why"]):
         reason = "the proposal changed since it was shown"
     else:
         return decide(session, proposal_id, action, now)
     entry.setdefault("commandAttempts", []).append(
-        {"time": now or _now_iso(), "accountId": account_id, "action": action, "reason": reason})
+        {"time": now or _now_iso(), "proposalId": proposal_id, "accountId": account_id, "action": action, "reason": reason})
     raise PermissionError(reason)
 
 
@@ -110,6 +111,8 @@ def replace_proposal(session: dict, old_id: str, new_id: str, argv, why: str) ->
     entry, old = find_proposal(session, old_id)
     if old is None:
         raise LookupError(old_id)
+    if old.get("status") != "pending":
+        raise ValueError(f"this proposal is already {old.get('status')}")
     if find_proposal(session, new_id)[1] is not None:
         raise ValueError(f"a proposal with id {new_id} already exists")
     kind = old.get("kind") if old.get("kind") in PROPOSAL_KINDS else "money"
