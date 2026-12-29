@@ -208,7 +208,8 @@ def check_write(profession_id, folder_name, relative_path, profiles_dir=None, co
 @cletus_bp.route("/api/cletus/discord/status", methods=["GET"])
 def discord_status():
     """Whether Cletus is connected to Discord, and if not, why. Never carries the token."""
-    return jsonify(cletus_discord_config.get_status())
+    status = cletus_discord_config.get_status()
+    return jsonify({**status, "connected": status.get("state") == "connected"})
 
 
 @cletus_bp.route("/api/cletus/ask", methods=["POST"])
