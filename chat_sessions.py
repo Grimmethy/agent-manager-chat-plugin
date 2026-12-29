@@ -1893,7 +1893,25 @@ def _stream_message_turn(storage_dir: Path, session: dict, message: str, clock=N
 
 
 def get_session(storage_dir: Path, session_id: str):
-    return _read_session(storage_dir, session_id)
+    """Loads one session. This is the load path: a session that has ended settles its pending command proposals (they become 'ended'),
+    and the settled copy is written back once, only when something changed. No timer runs this; the load itself is the trigger."""
+    session = _read_session(storage_dir, session_id)
+    if session is None:
+        return None
+    for entry in session.get("transcript") or []:
+        for proposal in entry.get("commandProposals") or []:
+            if not proposal.get("digest") and proposal.get("status") == "pending":  # from before digests: the page can only send one it was given
+                proposal["digest"] = command_runs.current_digest(proposal)
+    if session.get("status") != "ended" or is_busy(session_id):  # a command that is just finishing stores its own copy
+        return session
+    before = json.dumps(session.get("transcript") or [], sort_keys=True)
+    command_runs.reconcile_on_load(session, session_ended=True)
+    if json.dumps(session.get("transcript") or [], sort_keys=True) != before:
+        try:
+            _write_session(storage_dir, session)
+        except OSError as e:  # reading a chat must work on a full disk too; the next load settles it
+            print(f"[chat-sessions] ended proposals not stored in {session_id}: {e}", file=sys.stderr, flush=True)
+    return session
 
 
 def inject_user_message(storage_dir: Path, session_id: str, text: str):
