@@ -28,6 +28,7 @@ by the CALLER, not here -- app.py wraps each send_message() call in the exact sa
 _acquire_apply_lock()/_release_apply_lock() pair already used by the merge-branch
 endpoint, so this module never needs its own git-mutex logic.
 """
+import contextlib
 import json
 import os
 import re
@@ -647,6 +648,23 @@ def is_busy(session_id: str) -> bool:
         return session_id in _busy_sessions
 
 
+@contextlib.contextmanager
+def hold_session(storage_dir: Path, session_id: str):
+    """Marks this chat busy while the caller reads, changes and stores it, so no turn and no second caller can overwrite the change with its own
+    older copy. Raises ChatBusyError when a turn or another holder has the chat. Letting go tells the turn listeners, as a turn's end does: an
+    answer that arrived meanwhile is still waiting to be delivered."""
+    with _busy_lock:
+        if session_id in _busy_sessions:
+            raise ChatBusyError("This chat is busy with a reply or a command. Try again when it has finished.")
+        _busy_sessions.add(session_id)
+    try:
+        yield
+    finally:
+        with _busy_lock:
+            _busy_sessions.discard(session_id)
+        _call_listeners(turn_listeners, storage_dir, session_id)
+
+
 def _persona_blurb(session: dict) -> str:
     return "Your persona in this chat (set by the chat's profession):\n" + session["persona"].strip()
 
@@ -1204,12 +1222,18 @@ def summarize_older(storage_dir: Path, session_id: str, summarizer=None):
     if summarizer is None:
         summarizer = _default_summarizer
     summary_text = summarizer(text)  # an exception propagates: nothing mutated yet
-    session["summary"] = {
-        "upToIndex": up_to,
-        "text": summary_text,
-        "at": _now_iso(),
-    }
-    _write_session(storage_dir, session)
+    with _busy_lock:  # the summarizer can take minutes: store on a fresh copy, never over a decision or a reply made meanwhile
+        if session_id in _busy_sessions:
+            return _read_session(storage_dir, session_id)
+        session = _read_session(storage_dir, session_id)
+        if not session or session.get("status") != "active":
+            return session
+        session["summary"] = {
+            "upToIndex": up_to,
+            "text": summary_text,
+            "at": _now_iso(),
+        }
+        _write_session(storage_dir, session)
     return session
 
 
