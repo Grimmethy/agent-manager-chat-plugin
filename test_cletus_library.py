@@ -1,9 +1,11 @@
 '''Tests for Cletus's library. Run with: python -m unittest test_cletus_library'''
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import test_000_sandbox_home  # noqa: F401 -- first: a temporary HOME
 import cletus_library as lib
@@ -75,6 +77,41 @@ class Library(unittest.TestCase):
         self.assertEqual(len(self.prompts), 3)
         self.assertIn('as you wrote it: ff/nope', self.prompts[1])
         self.assertIn('[ff/nada] is not on your list.', self.prompts[2])
+
+    def test_a_page_whose_first_open_timed_out_is_given_from_the_second_open(self):
+        calls = []
+
+        def flaky(config, package, slug):
+            calls.append(slug)
+            if len(calls) == 1:
+                raise subprocess.TimeoutExpired('wikilink', 30)
+            return 'TEXT OF ff/plan after a retry'
+
+        with mock.patch.object(lib, '_open', side_effect=flaky):
+            self.assertEqual(self.ask(['READ: ff/plan', 'Opened.']), 'Opened.')
+        self.assertEqual(calls, ['ff/plan', 'ff/plan'])
+        self.assertIn('TEXT OF ff/plan after a retry', self.prompts[1])
+
+    def test_a_page_that_times_out_twice_is_named_as_not_opened_and_the_other_pages_stay(self):
+        def slow(config, package, slug):
+            if slug == 'ff/plan':
+                raise subprocess.TimeoutExpired('wikilink', 30)
+            return 'TEXT OF ' + slug
+
+        with mock.patch.object(lib, '_open', side_effect=slow):
+            self.assertEqual(self.ask(['READ: ff/plan\nREAD: ff/wf-alpha-one', 'Done.']), 'Done.')
+        self.assertIn('[T ff/plan] could not be opened just now.', self.prompts[1])
+        self.assertIn('TEXT OF ff/wf-alpha-one', self.prompts[1])
+
+    def test_short_pages_asked_after_a_long_one_are_given_whole(self):
+        texts = {'ff/wf-bravo-longname': 'L' * 1000, 'ff/plan': 'P' * 20, 'ff/wf-alpha-one': 'A' * 30}
+
+        with mock.patch.object(lib, '_open', side_effect=lambda config, package, slug: texts[slug]):
+            self.ask(['READ: ff/wf-bravo-longname\nREAD: ff/plan\nREAD: ff/wf-alpha-one', 'Done.'], room=200)
+        self.assertIn('P' * 20, self.prompts[1])
+        self.assertIn('A' * 30, self.prompts[1])
+        self.assertIn('L' * 150, self.prompts[1])
+        self.assertNotIn('L' * 151, self.prompts[1])
 
     def test_the_list_is_in_the_prompt_and_an_answer_without_a_read_is_one_call(self):
         self.assertEqual(self.ask(['Baa.']), 'Baa.')
