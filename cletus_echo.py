@@ -218,8 +218,21 @@ def _redraft(prompt, why):
     return f'{head}\n\n({why}){mark}{tail}' if mark else f'{prompt}\n\n({why})'
 
 
-def guard(generate, said, history=''):
-    '''`generate` for one message whose words are `said`, after the earlier messages `history`.'''
+def _filter_closer(result, recent_replies):
+    '''`result` with its last sentence dropped when it repeats a closing question of a recent reply; logs the removed sentence once.'''
+    if not recent_replies:
+        return result
+    text = result.get('response') or ''
+    kept = drop_repeated_closer(text, recent_replies)
+    if kept == text:
+        return result
+    removed = text[len(kept):].strip()
+    log.info('Cletus dropped a repeated closing question: %s', removed)
+    return dict(result, response=kept)
+
+
+def guard(generate, said, history='', recent_replies=None):
+    '''`generate` for one message whose words are `said`, after the earlier messages `history`. `recent_replies` (optional) are Cletus's recent replies whose closing questions are not repeated.'''
     def guarded(prompt, **kwargs):
         ask = prompt
         warned = False
@@ -236,7 +249,7 @@ def guard(generate, said, history=''):
                     log.warning('Cletus repeated the message back (%s)', 'cut')
                 restated = restated_speech(cut, history, said)
                 if not restated:
-                    return answer if cut == reply else dict(answer, response=cut)
+                    return _filter_closer(answer if cut == reply else dict(answer, response=cut), recent_replies)
                 if not warned:
                     warned = True
                     log.warning('Cletus drafted a sentence of another speaker about their own system (ratio %.2f)', restated[0][1])
@@ -245,7 +258,7 @@ def guard(generate, said, history=''):
                     continue
                 kept_text = _drop_sentences(cut, [sentence for sentence, _ratio, _label in restated])
                 if _says_something(kept_text):
-                    return dict(answer, response=kept_text)
+                    return _filter_closer(dict(answer, response=kept_text), recent_replies)
                 notice = NOTICE
                 break
             else:
