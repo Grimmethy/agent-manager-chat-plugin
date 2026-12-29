@@ -287,6 +287,34 @@ class LengthLimitTests(unittest.TestCase):
         self.assertEqual(sent, ['Member answer here.'])
         self.assertEqual(gen.calls, [900])
 
+    def _member_book_reply(self, load_result):
+        sent = []
+        gen = self.limited('Member answer here.')
+
+        async def fake_answer(message, part, allowed='', notify=None):
+            sent.append(part)
+            return types.SimpleNamespace(id=1)
+
+        def fake_member_answer(text, member_generate, privacy_ok, file_task):
+            return member_generate(text)
+        with mock.patch.object(cr, '_answer', fake_answer), mock.patch.object(cr.cletus_member, 'answer_member', fake_member_answer), \
+                mock.patch.object(cr.cletus_characters, 'load', return_value=load_result), \
+                mock.patch.object(cr.cletus_voice, 'file_once') as file_once, \
+                mock.patch.object(cr.cletus_requests, 'state_dir', return_value='STATE'):
+            asyncio.run(cr.answer_member_message(message(Channel(), author='333', text='cletus hello'), OWNER, '999', gen, book=object()))
+        return sent, file_once
+
+    def test_member_path_notes_and_files_a_gap_when_the_character_book_is_missing(self):
+        sent, file_once = self._member_book_reply(('', True))
+        self.assertEqual(file_once.call_count, 1)
+        self.assertEqual(file_once.call_args[0][0], os.path.join('STATE', 'book-gap-filed'))
+        self.assertTrue(any(cr.cletus_characters.MISSING_NOTE in part for part in sent))
+
+    def test_member_path_files_no_gap_when_the_character_book_loads(self):
+        sent, file_once = self._member_book_reply(('Character page.', False))
+        file_once.assert_not_called()
+        self.assertFalse(any(cr.cletus_characters.MISSING_NOTE in part for part in sent))
+
 
 def addressed_message(text='hello there', mentions=(), reference=None, author='333', bot=False):
     return types.SimpleNamespace(id=1, content=text, mentions=list(mentions), reference=reference, webhook_id=None, channel=Channel(), author=types.SimpleNamespace(id=int(author), bot=bot))

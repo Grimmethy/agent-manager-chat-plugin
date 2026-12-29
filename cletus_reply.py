@@ -580,11 +580,18 @@ async def answer_member_message(message, owner_id, bot_user_id, generate, voice_
 
     def member_generate(member_text):
         # Runs in the worker thread that answer_member runs in, so the model call blocks only that thread.
+        nonlocal note
         voice, _missing = cletus_voice.load(voice_file)
         known = ''
         if pools:
             known = cletus_pools.load(pools[0], pools[1], pools[2], member=True)[0]
-        written = cletus_characters.load(member_text, history, book)[0] if book else ''
+        written, book_missing = cletus_characters.load(member_text, history, book) if book else ('', False)
+        if book_missing:
+            # CharacterForge is down: say so to the member and file the same gap the owner path files.
+            note = f'{note} {cletus_characters.MISSING_NOTE}'.strip()
+            cletus_voice.file_once(os.path.join(cletus_requests.state_dir(), 'book-gap-filed'), "Cletus cannot open the character book",
+                                   'Cletus answered without CharacterForge: it did not answer or sent something unreadable. Check '
+                                   'that it is running and that url under [characters] in his settings is right.')
         prompt = f'{voice}\n\n{persona}\n\n{ccp.RULES}\n\n{known}\n\n{written}{member_earlier(member_text)}{notice}\n\n{MEMBER_INSTRUCTION}\n\nMember: {member_text}\n\nCletus:'
         reply, raw = _clean_answer(cletus_echo.guard(generate, member_text, history)(prompt, num_predict=REPLY_TOKENS))
         if not reply and raw:
