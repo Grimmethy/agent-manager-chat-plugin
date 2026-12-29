@@ -38,6 +38,26 @@ def _skill_page(name, skills_dir):
         return None, 'skill page not readable: %s' % (getattr(e, 'strerror', None) or type(e).__name__)
 
 
+# The skill each chat duty loads. The duty names are the keys of chat_sessions.DUTIES.
+DUTY_SKILLS = {'Unblocker': 'unblocker', 'First Failure': 'first-pass-success', 'Goal Checker': 'goal-checker'}
+
+
+def load_duty_skill(duty, skill_dirs=None):
+    '''(text, None) for the duty's skill, or (None, why it was not loaded). Looks in each folder for <name>.md, then <name>/SKILL.md.
+    skill_dirs defaults to profession_select.SKILL_DIRS; tests pass temporary folders. Read on every call: nothing is cached.'''
+    name = DUTY_SKILLS.get(duty)
+    if name is None:
+        return None, 'no skill is named for this duty'
+    for folder in (profession_select.SKILL_DIRS if skill_dirs is None else skill_dirs):
+        for path in (Path(folder) / (name + '.md'), Path(folder) / name / 'SKILL.md'):
+            if path.is_file():
+                try:
+                    return path.read_text(encoding='utf-8'), None
+                except (OSError, UnicodeDecodeError) as e:
+                    return None, 'skill not readable: %s' % (getattr(e, 'strerror', None) or type(e).__name__)
+    return None, 'skill not found in the skill folders'
+
+
 def load(session, profiles_dir=None, skills_dir=None):
     '''(text for the model, note for the owner or None) for one turn. ('', None) for a chat with no chosen profession.
     A skills/<name> page that is missing leaves the other pages loaded and is named in the note, on this load and every later one.'''
