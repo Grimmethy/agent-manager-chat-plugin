@@ -11,6 +11,7 @@ import logging
 import os
 import threading
 
+import best_model
 import cletus_library
 import cletus_community_profile as ccp
 import cletus_discord_config as cdc
@@ -283,7 +284,8 @@ def start_discord_gateway(config_path=None, on_allowed_event=None):
                                                              channel_pools=config['channel_pools'],
                                                              use_pools=True,
                                                              library=cletus_library.CONFIG,
-                                                             book=config['book'])
+                                                             book=config['book'],
+                                                             owner_generate=best_model.for_reply)
     gateway = CletusGateway(config['channel_id'], config['opt_in_role_id'], handler, config['extra_channel_ids'])
     gateway.owner_user_id = config['owner_user_id']
     try:

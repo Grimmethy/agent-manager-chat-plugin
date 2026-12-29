@@ -680,8 +680,10 @@ async def _reply_with_ack(message, window, handle, *args):
 
 def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status.report, history_chars=None, voice_file='', pools_dir='', channel_pools=None,
                  use_pools=False, book=None, bot_user_id=None,
-                 library='', ack_window=None, bot_turns=None):
-    '''Return the gateway's on_allowed_event. Its .reply coroutine answers one message.'''
+                 library='', ack_window=None, bot_turns=None, owner_generate=None):
+    '''Return the gateway's on_allowed_event. Its .reply coroutine answers one message. `owner_generate()` gives
+    the model for one message of the owner. It reads the earlier messages too, those of members included (owner, 2026-12-29).
+    A member's own message, and a grill, stay with `generate`.'''
     async def reply(message):
         if not await cletus_freeze_gate.admit(message, owner_id, _answer):
             return
@@ -726,7 +728,8 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
             note = NO_HISTORY_NOTE
             await asyncio.to_thread(cletus_history.file_gap)
         poster = _ChannelPoster(message, note)
-        profile = ccp.CletusCommunityProfile(owner_id, poster, _LocalModel(cletus_library.wrap(generate, False, room, library), status, history, voice_file,
+        answer_with = owner_generate() if owner_generate is not None else generate
+        profile = ccp.CletusCommunityProfile(owner_id, poster, _LocalModel(cletus_library.wrap(answer_with, False, room, library), status, history, voice_file,
                                                                                           cletus_orders.order_words(message, owner_id, content),
                                                                                           message,
                                                                                           # a thread reads its channel's pool
