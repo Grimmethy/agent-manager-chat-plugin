@@ -119,6 +119,23 @@ class OwnNoteTests(unittest.TestCase):
             self.assertEqual(co.strip_pass_notes(f'I do not know.\n\n{note}'), ('I do not know.', True))
         self.assertEqual(co.strip_pass_notes('My handler (the terminal) has it.'), ('My handler (the terminal) has it.', False))
 
+class OwnerRequestTests(unittest.TestCase):
+    def test_an_action_request_is_a_request(self):
+        self.assertTrue(co.owner_order_is_request('fix the login bug'))
+        self.assertTrue(co.owner_order_is_request('send that to the handler'))
+
+    def test_a_lookup_request_is_a_request(self):
+        self.assertTrue(co.owner_order_is_request('check the build'))
+        self.assertTrue(co.owner_order_is_request('show me the queue'))
+
+    def test_a_plain_question_is_not_a_request(self):
+        self.assertFalse(co.owner_order_is_request('who is your handler?'))
+
+    def test_empty_words_are_not_a_request(self):
+        self.assertFalse(co.owner_order_is_request(''))
+        self.assertFalse(co.owner_order_is_request(None))
+
+
 def fake_model(text):
     def generate(prompt, num_predict=0):
         return {'response': text}

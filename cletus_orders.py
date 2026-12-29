@@ -68,6 +68,15 @@ def _asks_handler(owner_text):
     return bool(_HANDLER_WORD.search(text) and _HANDLER_VERB.search(text))
 
 
+_LOOKUP_RE = re.compile(r'\b(?:check|find|show|list|look\s+up)\b', re.I)
+
+
+def owner_order_is_request(words):
+    '''True when the owner words ask for an action or a lookup. A plain question ("who is your handler?") has neither and is False.'''
+    text = str(words or '')
+    return bool(text.strip() and (ACTION_RE.search(text) or _LOOKUP_RE.search(text)))
+
+
 def needs_pass(owner_text, reply):
     '''True when an owner request, or a promise to act, is answered without a PASS line, so the handler must be told.'''
     reply = str(reply or '')
