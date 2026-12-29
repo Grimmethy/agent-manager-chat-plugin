@@ -1,0 +1,10 @@
+{
+  "roles": {
+    "ceo": {
+      "allow": ["manager-act answer", "manager-act correction", "manager-act pin", "manager-act give-to-idle-lane", "manager-act premium", "manager-act file-fix", "manager-act leave", "manager-act rewrite", "file-request"],
+      "ask_owner": ["manager-act pay", "manager-act post-public", "manager-act delete-permanent", "manager-act product-choice", "manager-act loosen-check"]
+    },
+    "developer": {"allow": [], "ask_owner": []},
+    "dev-manager": {"allow": [], "ask_owner": []}
+  }
+}
