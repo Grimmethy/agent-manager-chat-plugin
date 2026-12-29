@@ -795,7 +795,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             },
           });
         } catch (e) {
-          /* one slot failed: the rest already rendered, which is acceptable */
+          console.error('multi-chat: could not draw pane', e); // the other panes are drawn all the same
         }
       });
       const front = open.find((o) => o.id === activeId); // the highlighted chat is the one on screen, not the pane added last

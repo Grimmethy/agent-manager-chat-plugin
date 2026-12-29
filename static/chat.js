@@ -264,6 +264,7 @@ class ChatPane {
     // entries). Root-caused live 2026-09-25 from a session where a slow reply got
     // reprompted mid-stream and its real answer ended up buried under the next turn's.
     this.isSending = false;
+    this.initialSessionId = initialSessionId; // build() is its own method: it does not see the constructor's arguments
     this.build();
     this.managerLink = new ManagerLink(this.root.querySelector('.chat-manager-link-slot'));
   }
@@ -362,7 +363,7 @@ class ChatPane {
     this.handlerEl = q('.chat-handler-host');
     this.handlerEl.addEventListener('toggle', (e) => noteHandlerToggle(handlerOpenBySession, this.sessionId, e.target), true);
     this.input = q('.chat-input');
-    this.input.value = typedText.open(initialSessionId, null, '');
+    this.input.value = typedText.open(this.initialSessionId, null, '');
     this.input.addEventListener('input', () => typedText.keep(this.sessionId, this.input.value));
     this.sendBtn = q('.chat-send-btn');
 
