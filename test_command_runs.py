@@ -179,6 +179,62 @@ class CommandRouteTest(unittest.TestCase):
     def stored_entry(self):
         return chat_sessions.get_session(self.storage, SID)["transcript"][1]
 
+    def test_a_press_while_a_reply_is_running_changes_nothing_and_works_afterwards(self):
+        codes = []
+
+        def fake_stream(session, message, result_box=None, context=""):
+            yield "a"
+            codes.append(self.post("cmd-1", "confirm").status_code)
+            yield "b"
+
+        with mock.patch.object(internal_api_client, "run_command", return_value={"ok": True, "exitCode": 0}) as run:
+            with mock.patch.object(chat_sessions, "_stream_local", side_effect=fake_stream):
+                list(chat_sessions.stream_message(self.storage, SID, "hi"))
+            self.assertEqual((codes, run.call_count, self.stored_entry()["commandProposals"][0]["status"]), ([409], 0, "pending"))
+            self.assertEqual(self.post("cmd-1", "confirm").status_code, 200)
+        self.assertEqual(self.stored_entry()["commandProposals"][0]["status"], "ran")
+
+    def test_no_reply_can_start_while_the_command_runs_and_the_chat_is_free_afterwards(self):
+        seen = []
+
+        def fake_run(*args, **kwargs):
+            with self.assertRaises(chat_sessions.ChatBusyError):
+                list(chat_sessions.stream_message(self.storage, SID, "hi"))
+            seen.append(1)
+            return {"ok": True, "exitCode": 0}
+
+        with mock.patch.object(internal_api_client, "run_command", side_effect=fake_run):
+            self.assertEqual(self.post("cmd-1", "confirm").status_code, 200)
+        self.assertEqual(seen, [1])
+        self.assertFalse(chat_sessions.is_busy(SID))
+        self.assertEqual(self.post("cmd-9", "confirm").status_code, 404)
+        self.assertFalse(chat_sessions.is_busy(SID))
+
+    def test_letting_go_of_the_chat_tells_the_turn_listeners_and_a_busy_refusal_does_not(self):
+        told = []
+        with mock.patch.object(chat_sessions, "turn_listeners", [lambda storage, sid: told.append((sid, chat_sessions.is_busy(sid)))]):
+            with mock.patch.object(internal_api_client, "run_command", return_value={"ok": True, "exitCode": 0}):
+                self.assertEqual(self.post("cmd-1", "confirm").status_code, 200)
+            self.assertEqual(told, [(SID, False)])
+            with mock.patch.object(chat_sessions, "_busy_sessions", {SID}):
+                refused = self.post("cmd-1", "confirm")
+        self.assertEqual((refused.status_code, len(told)), (409, 1))
+        self.assertIn("busy", refused.get_json()["description"])
+
+    def test_a_summary_that_was_being_written_does_not_undo_a_decision(self):
+        session = chat_sessions.get_session(self.storage, SID)
+        session["transcript"] += [{"role": "user", "text": "x"} for _ in range(60)]
+        chat_sessions._write_session(self.storage, session)
+
+        def summarizer(text):
+            self.assertEqual(self.post("cmd-1", "deny").status_code, 200)
+            return "short"
+
+        with mock.patch.object(chat_sessions.handoff, "needs_summary", return_value=True):
+            chat_sessions.summarize_older(self.storage, SID, summarizer)
+        self.assertEqual(self.stored_entry()["commandProposals"][0]["status"], "denied")
+        self.assertEqual(chat_sessions.get_session(self.storage, SID)["summary"]["text"], "short")
+
     def test_two_presses_at_the_same_moment_run_the_command_once(self):
         import threading
         import time
