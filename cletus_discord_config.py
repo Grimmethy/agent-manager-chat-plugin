@@ -58,13 +58,22 @@ def ack_window_seconds(path=None):
         return ACK_WINDOW_DEFAULT
 
 
+def owner_best_model_on(path=None):
+    '''Whether the owner's answers use the best model that can answer now: owner_best_model in [discord], default true.
+    Falls back to true when the settings cannot be read.'''
+    try:
+        return load(path)['owner_best_model']
+    except ConfigError:
+        return True
+
+
 def get_transcript_dir(path=None):
     '''Directory where Cletus keeps its transcripts: transcript_dir in [discord], default <state_dir>/transcripts.'''
     return load(path)['transcript_dir']
 
 
 def load(path=None):
-    '''Return channel_id, owner_user_id, token, opt_in_role_id, voice_file, history_chars, extra_channel_ids, pools_dir, channel_pools, book, transcript_dir, and the greeting settings (welcome_channel_id, start_channel_id, greeting_text; all empty when unset). transcript_dir is the transcript_dir key in [discord], or <state_dir>/transcripts, where state_dir defaults to ~/.local/state/cletus-discord. Raises ConfigError naming what is wrong.'''
+    '''Return channel_id, owner_user_id, token, opt_in_role_id, voice_file, history_chars, extra_channel_ids, pools_dir, channel_pools, book, transcript_dir, and the greeting settings (welcome_channel_id, start_channel_id, greeting_text; all empty when unset), and owner_best_model (default true: whether the owner's answers use the best model). transcript_dir is the transcript_dir key in [discord], or <state_dir>/transcripts, where state_dir defaults to ~/.local/state/cletus-discord. Raises ConfigError naming what is wrong.'''
     p = os.path.expanduser(path or os.environ.get('CLETUS_DISCORD_CONFIG') or CONFIG_PATH)
     if not os.path.isfile(p):
         raise ConfigError(f'config file is missing: {p}')
@@ -101,6 +110,9 @@ def load(path=None):
     greeting = str(section.get('greeting_text') or '')
     if greeting and not ('{member}' in greeting and '{start}' in greeting):
         raise ConfigError(f'greeting_text in {p} must contain {{member}} and {{start}}')
+    owner_best = section.get('owner_best_model', True)
+    if not isinstance(owner_best, bool):
+        raise ConfigError(f'owner_best_model in {p} must be true or false')
     ack = section.get('ack_window_seconds')
     if ack is None:
         ack_window = ACK_WINDOW_DEFAULT
@@ -117,4 +129,4 @@ def load(path=None):
             'history_chars': int(history) if history else None,
             'extra_channel_ids': [str(c).strip() for c in extra],
             'pools_dir': os.path.expanduser(str(section.get('pools_dir') or '')), 'channel_pools': dict(pools),
-            'book': dict(book) or None, 'greeting_text': greeting, 'ack_window_seconds': ack_window}
+            'book': dict(book) or None, 'greeting_text': greeting, 'ack_window_seconds': ack_window, 'owner_best_model': owner_best}
