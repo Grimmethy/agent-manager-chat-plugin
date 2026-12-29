@@ -57,6 +57,8 @@ import { createIdleGuard, STREAM_STALL_MESSAGE } from "./stream-idle.js";
 import { typedText } from "./typed-text.js";
 // The handler block above the transcript; open/closed state is kept per session id.
 import { drawHandlerBlock, noteHandlerToggle, resolveHandlerPage } from "./handler-page.js";
+// Hand-back: the pane's one-line reason box and its saved count and reasons. Validation, the record shape and the summary live in handback.js.
+import { validateReason, buildHandback, summarizeHandbacks, HANDBACK_NOT_SAVED_MS } from "./handback.js";
 const handlerOpenBySession = new Map();
 
 const questionWatcher = createQuestionWatcher(() => (typeof EventSource === 'undefined' ? null : new EventSource('api/chat/question-events')));
@@ -312,6 +314,13 @@ class ChatPane {
       <button type="button" class="action chat-send-btn">Send</button>
       <button type="button" class="secondary chat-ask-btn" title="Send what you typed up to the manager instead of to the model">Ask my manager</button>
     </div>
+    <div class="handback">
+      <input class="handback-reason" type="text" maxlength="500" placeholder="Why send this back to a terminal?">
+      <button type="button" class="secondary" data-action="handback">Hand back</button>
+      <div class="handback-status" role="status"></div>
+      <div class="handback-count"></div>
+      <ul class="handback-reasons"></ul>
+    </div>
   </div>`;
     const q = (sel) => this.root.querySelector(sel);
     this.switcherSlot = q('.chat-switcher-slot');
@@ -394,6 +403,11 @@ class ChatPane {
     this.askBtn.onclick = () => this.askUp();
     this.questionStrip = q('.chat-question-strip');
     this.questionStrip.onclick = (ev) => this.onQuestionClick(ev);
+    this.handbackInput = q('.handback-reason');
+    this.handbackStatus = q('.handback-status');
+    this.handbackCount = q('.handback-count');
+    this.handbackList = q('.handback-reasons');
+    this.handbackTimer = null;
     this.questions = [];
     this.answering = false; // a turn started by an arriving answer is running
     this.sendBtn.onclick = () => this.send();
@@ -416,6 +430,50 @@ class ChatPane {
     this.root.addEventListener('click', (e) => this.onRootClick(e));
   }
 
+  // Hand-back: validate, then POST {reason, at}. A saved note renders the stored count and reasons; a failure keeps the text and shows "Not saved".
+  async submitHandback() {
+    const id = this.sessionId;
+    if (!id) return;
+    const text = this.handbackInput.value;
+    if (!validateReason(text)) { this.showHandbackNotSaved(); return; }
+    const record = buildHandback(text, new Date());
+    try {
+      const resp = await fetch(`api/chat/${encodeURIComponent(id)}/handback`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(record),
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const body = await resp.json();
+      if (id !== this.sessionId) return;
+      this.handbackInput.value = '';
+      this.setHandbackStatus('');
+      this.renderHandbacks(body.handbacks);
+    } catch (e) {
+      if (id !== this.sessionId) return;
+      this.showHandbackNotSaved();
+    }
+  }
+
+  showHandbackNotSaved() {
+    this.setHandbackStatus('Not saved');
+    clearTimeout(this.handbackTimer);
+    this.handbackTimer = setTimeout(() => this.setHandbackStatus(''), HANDBACK_NOT_SAVED_MS);
+  }
+
+  setHandbackStatus(text) {
+    this.handbackStatus.textContent = text;
+  }
+
+  renderHandbacks(records) {
+    const s = summarizeHandbacks(records || []);
+    this.handbackCount.textContent = `${s.count} hand-back${s.count === 1 ? '' : 's'}`;
+    this.handbackList.replaceChildren(...s.reasons.map((r) => {
+      const li = document.createElement('li');
+      li.textContent = r;
+      return li;
+    }));
+  }
+
   setSession(session) {
     const prevId = this.sessionId;
     this.session = session;
@@ -427,6 +485,10 @@ class ChatPane {
       this.pendingSwapOffer = null;
       this.setSwapOpen(false);
       this.professionOpen = false;
+      clearTimeout(this.handbackTimer);
+      this.setHandbackStatus('');
+      this.handbackInput.value = '';
+      this.renderHandbacks(session ? session.handbacks : []);
       this.questions = [];
       this.setAnswering(false);
       this.renderQuestions('');
@@ -690,6 +752,9 @@ class ChatPane {
   }
 
   async onRootClick(e) {
+    // Hand-back: the data-action button saves the reason typed in the pane's own input (submitHandback).
+    const handbackBtn = e.target.closest && e.target.closest('[data-action="handback"]');
+    if (handbackBtn && this.root.contains(handbackBtn)) { this.submitHandback(); return; }
     // HUB0008 10/11: Swap-menu entries and one-click offer buttons both resolve to a
     // data-swap-index into this.swapChoices and share performSwap (same POST body path
     // as the header menu). Checked before the template-card handler below.
