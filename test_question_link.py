@@ -567,5 +567,40 @@ class HolderSelectionTest(unittest.TestCase):
         self.assertEqual([r["id"] for r in got], ["question-a"])
 
 
+class RefreshAndAgeTest(Base):
+    def test_the_changed_list_names_only_the_chats_changed_after_the_version(self):
+        question_link.notify("chat-before")
+        version, _ = question_link.wait_for_change(0, 0)
+        question_link.notify(SID)
+        _, changed = question_link.wait_for_change(version, 0)
+        self.assertEqual(changed, [SID])
+
+    def test_refresh_holders_moves_a_waiting_question_to_its_current_holder(self):
+        self.ask()
+        self.open_questions.return_value = [{"id": "question-a", "holder": "owner", "since": "2026-12-20T12:00:00Z"}]
+        self.assertEqual(question_link.refresh_holders(self.storage, SID), "")
+        row = self.rows()[0]
+        self.assertEqual((row["holder"], row["since"]), ("owner", "2026-12-20T12:00:00Z"))
+
+    def test_refresh_holders_says_why_the_dashboard_could_not_be_read_and_keeps_the_holder(self):
+        self.ask()
+        self.open_questions.side_effect = question_ask.QuestionNotSent("down")
+        self.assertEqual(question_link.refresh_holders(self.storage, SID), "down")
+        self.assertEqual(self.rows()[0]["holder"], "dev-manager")
+
+    def test_refresh_holders_does_not_ask_the_dashboard_when_nothing_waits(self):
+        self.assertEqual(question_link.refresh_holders(self.storage, SID), "")
+        self.open_questions.assert_not_called()
+
+    def test_the_age_of_a_row_is_counted_from_its_since(self):
+        import time
+        hour_ago = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3600))
+        rows = [{"id": "q1", "sender": "dev", "text": "Old?", "holder": "developer", "since": hour_ago}]
+        session = {"id": "s1", "profession": "developer", "status": "active"}
+        age = question_link.select_for_holder(rows, session, "developer")[0]["age"]
+        self.assertGreaterEqual(age, 3600)
+        self.assertLess(age, 3700)
+
+
 if __name__ == "__main__":
     unittest.main()
