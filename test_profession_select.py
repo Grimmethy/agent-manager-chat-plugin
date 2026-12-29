@@ -73,7 +73,7 @@ class ListTest(Base):
 class ChooseTest(Base):
     def test_a_profile_sets_persona_provider_and_model(self):
         got = profession_select.choose("operator", skills=ALL_SKILLS)
-        self.assertEqual(got, {"profession": "operator", "note": None, "persona": persona("operator"), "provider": "claude", "model": None})
+        self.assertEqual(got, {"profession": "operator", "note": None, "persona": persona("operator"), "provider": "claude", "model": None, "fallbackProvider": "local"})
 
     def test_a_profession_without_a_profile_keeps_the_default_behaviour_and_says_so(self):
         got = profession_select.choose("developer", profiles_dir=self.tmp, skills=ALL_SKILLS)
@@ -200,7 +200,7 @@ class RouteTest(Base):
     def test_the_list_route(self):
         body = self.client.get("/api/chat/professions").get_json()
         self.assertTrue(body["ok"])
-        self.assertEqual(len(body["professions"]), 12)
+        self.assertEqual(len(body["professions"]), 13)
 
     def test_choosing_applies_the_profile_provider_with_the_claude_defaults(self):
         chat = self.new_chat()

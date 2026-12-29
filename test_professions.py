@@ -17,7 +17,7 @@ import professions  # noqa: E402
 import test_no_live_service  # noqa: E402,F401  (any connection to the live dashboard fails the run)
 
 MIN_DISTANCE = 30  # CIE76 distance in Lab; the same threshold as static/profession-palette.js
-IDS = ["ceo", "developer", "security", "operator", "community-manager", "creative", "marketing", "customer-service", "shopkeeper", "accountant", "conversational", "cletus-handler"]
+IDS = ["ceo", "developer", "security", "operator", "community-manager", "creative", "marketing", "customer-service", "shopkeeper", "accountant", "conversational", "cletus-handler", "dev-manager"]
 
 
 def _lab(hex_colour):
@@ -39,11 +39,19 @@ class ProfessionListTest(unittest.TestCase):
     def setUp(self):
         self.data = professions.load_professions()
 
-    def test_the_twelve_professions_are_listed_in_order_with_labels_and_hex_colours(self):
+    def test_the_thirteen_professions_are_listed_in_order_with_labels_and_hex_colours(self):
         self.assertEqual([p["id"] for p in self.data["professions"]], IDS)
         for p in self.data["professions"]:
             self.assertTrue(p["label"].strip(), p["id"])
             self.assertRegex(p["colour"], re.compile(r"^#[0-9A-Fa-f]{6}$"), p["id"])
+
+    def test_the_cletus_handler_profession_is_listed_with_its_marker(self):
+        entry = next(p for p in self.data["professions"] if p["id"] == "cletus-handler")
+        self.assertEqual(entry["label"], "Cletus handler")
+        self.assertEqual(entry["colour"], "#4B1E4A")
+        self.assertEqual(entry["marker"], "Cletus-Handler-")
+        others = [p["id"] for p in self.data["professions"] if p["id"] != "cletus-handler" and "marker" in p]
+        self.assertEqual(others, [])
 
     def test_orange_red_and_grey_are_reserved(self):
         self.assertEqual(professions.reserved_colours(self.data), {"critical": "#F28C28", "edits-on": "#E5383B", "disconnected": "#808080"})

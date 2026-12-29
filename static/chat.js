@@ -54,8 +54,11 @@ import { questionRows, answerRow, replyRole, answerWords, createQuestionWatcher 
 import { ManagerLink } from "./manager-link.js";
 // The idle bound on the reply stream: a silent connection is aborted so the send cannot hang forever.
 import { createIdleGuard, STREAM_STALL_MESSAGE } from "./stream-idle.js";
+import { typedText } from "./typed-text.js";
 // The handler block above the transcript; open/closed state is kept per session id.
 import { drawHandlerBlock, noteHandlerToggle, resolveHandlerPage } from "./handler-page.js";
+// Hand-back: the pane's one-line reason box and its saved count and reasons. Validation, the record shape and the summary live in handback.js.
+import { validateReason, buildHandback, summarizeHandbacks, HANDBACK_NOT_SAVED_MS } from "./handback.js";
 const handlerOpenBySession = new Map();
 
 const questionWatcher = createQuestionWatcher(() => (typeof EventSource === 'undefined' ? null : new EventSource('api/chat/question-events')));
@@ -90,13 +93,19 @@ function writeChimeSetting(on) {
 
 let toastHideTimer = null;
 
-// Rows for the questions this chat's Developer holds (toAnswer): each row is a link to the question page, with no answer or pass-up control.
-function toAnswerRowsHtml(toAnswer, now) {
+// Rows for the questions this chat's Developer holds (toAnswer): each row shows the sender, text and age, a text field, the answer and pass-up buttons, and the Open link last. sessionId is the chat's session id.
+function toAnswerRowsHtml(toAnswer, now, sessionId) {
   const items = Array.isArray(toAnswer) ? toAnswer : [];
+  const sid = escapeHtml(sessionId == null ? '' : String(sessionId));
   return items.filter((it) => it && typeof it === 'object').map((it) => {
-    const w = answerWords(it, now);
-    return `<a class="chat-question-row" href="${escapeHtml(w.href)}" target="_top"><strong>${escapeHtml(w.sender)}</strong>`
-      + `<div>${escapeHtml(w.text)}</div>${w.age ? `<div class="chat-question-detail">${escapeHtml(w.age)}</div>` : ''}</a>`;
+    const w = heldRowWords(it, now);
+    const qid = escapeHtml(typeof it.questionId === 'string' ? it.questionId : (typeof it.id === 'string' ? it.id : ''));
+    return `<div class="chat-question-row chat-held-row" data-question-id="${qid}" data-session-id="${sid}"><strong>${escapeHtml(w.sender)}</strong>`
+      + `<div>${escapeHtml(w.text)}</div>${w.age ? `<div class="chat-question-detail">${escapeHtml(w.age)}</div>` : ''}`
+      + `<input type="text" class="chat-held-field" placeholder="${escapeHtml(w.placeholder)}">`
+      + `<button type="button" class="secondary chat-held-answer">${escapeHtml(w.answer)}</button>`
+      + `<button type="button" class="secondary chat-held-pass-up">${escapeHtml(w.passUp)}</button>`
+      + `<a class="chat-held-open" href="/api/questions/page" target="_top">${escapeHtml(w.open)}</a></div>`;
   });
 }
 
@@ -234,7 +243,7 @@ function swapOptionLabel(option) {
 // `onSessionChange(session)` fires whenever the pane's session is replaced or updated, so
 // the page can keep the session switcher in step.
 class ChatPane {
-  constructor(root, { onSessionChange, onRunChange, onEnd } = {}) {
+  constructor(root, { onSessionChange, onRunChange, onEnd, initialSessionId = null } = {}) {
     this.root = root;
     this.onSessionChange = onSessionChange || (() => {});
     this.onRunChange = onRunChange || (() => {});
@@ -257,6 +266,7 @@ class ChatPane {
     // entries). Root-caused live 2026-09-25 from a session where a slow reply got
     // reprompted mid-stream and its real answer ended up buried under the next turn's.
     this.isSending = false;
+    this.initialSessionId = initialSessionId; // build() is its own method: it does not see the constructor's arguments
     this.build();
     this.managerLink = new ManagerLink(this.root.querySelector('.chat-manager-link-slot'));
   }
@@ -303,6 +313,13 @@ class ChatPane {
     <div class="chat-send-row">
       <button type="button" class="action chat-send-btn">Send</button>
       <button type="button" class="secondary chat-ask-btn" title="Send what you typed up to the manager instead of to the model">Ask my manager</button>
+    </div>
+    <div class="handback">
+      <input class="handback-reason" type="text" maxlength="500" placeholder="Why send this back to a terminal?">
+      <button type="button" class="secondary" data-action="handback">Hand back</button>
+      <div class="handback-status" role="status"></div>
+      <div class="handback-count"></div>
+      <ul class="handback-reasons"></ul>
     </div>
   </div>`;
     const q = (sel) => this.root.querySelector(sel);
@@ -355,6 +372,8 @@ class ChatPane {
     this.handlerEl = q('.chat-handler-host');
     this.handlerEl.addEventListener('toggle', (e) => noteHandlerToggle(handlerOpenBySession, this.sessionId, e.target), true);
     this.input = q('.chat-input');
+    this.input.value = typedText.open(this.initialSessionId, null, '');
+    this.input.addEventListener('input', () => typedText.keep(this.sessionId, this.input.value));
     this.sendBtn = q('.chat-send-btn');
 
     this.providerBtn = document.createElement('button');
@@ -384,6 +403,11 @@ class ChatPane {
     this.askBtn.onclick = () => this.askUp();
     this.questionStrip = q('.chat-question-strip');
     this.questionStrip.onclick = (ev) => this.onQuestionClick(ev);
+    this.handbackInput = q('.handback-reason');
+    this.handbackStatus = q('.handback-status');
+    this.handbackCount = q('.handback-count');
+    this.handbackList = q('.handback-reasons');
+    this.handbackTimer = null;
     this.questions = [];
     this.answering = false; // a turn started by an arriving answer is running
     this.sendBtn.onclick = () => this.send();
@@ -406,6 +430,50 @@ class ChatPane {
     this.root.addEventListener('click', (e) => this.onRootClick(e));
   }
 
+  // Hand-back: validate, then POST {reason, at}. A saved note renders the stored count and reasons; a failure keeps the text and shows "Not saved".
+  async submitHandback() {
+    const id = this.sessionId;
+    if (!id) return;
+    const text = this.handbackInput.value;
+    if (!validateReason(text)) { this.showHandbackNotSaved(); return; }
+    const record = buildHandback(text, new Date());
+    try {
+      const resp = await fetch(`api/chat/${encodeURIComponent(id)}/handback`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(record),
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const body = await resp.json();
+      if (id !== this.sessionId) return;
+      this.handbackInput.value = '';
+      this.setHandbackStatus('');
+      this.renderHandbacks(body.handbacks);
+    } catch (e) {
+      if (id !== this.sessionId) return;
+      this.showHandbackNotSaved();
+    }
+  }
+
+  showHandbackNotSaved() {
+    this.setHandbackStatus('Not saved');
+    clearTimeout(this.handbackTimer);
+    this.handbackTimer = setTimeout(() => this.setHandbackStatus(''), HANDBACK_NOT_SAVED_MS);
+  }
+
+  setHandbackStatus(text) {
+    this.handbackStatus.textContent = text;
+  }
+
+  renderHandbacks(records) {
+    const s = summarizeHandbacks(records || []);
+    this.handbackCount.textContent = `${s.count} hand-back${s.count === 1 ? '' : 's'}`;
+    this.handbackList.replaceChildren(...s.reasons.map((r) => {
+      const li = document.createElement('li');
+      li.textContent = r;
+      return li;
+    }));
+  }
+
   setSession(session) {
     const prevId = this.sessionId;
     this.session = session;
@@ -417,6 +485,10 @@ class ChatPane {
       this.pendingSwapOffer = null;
       this.setSwapOpen(false);
       this.professionOpen = false;
+      clearTimeout(this.handbackTimer);
+      this.setHandbackStatus('');
+      this.handbackInput.value = '';
+      this.renderHandbacks(session ? session.handbacks : []);
       this.questions = [];
       this.setAnswering(false);
       this.renderQuestions('');
@@ -476,7 +548,7 @@ class ChatPane {
     }
     if (rows.length && note) lines.push(`<div class="chat-question-detail">Who holds it could not be read: ${escapeHtml(note)}</div>`);
     if (toAnswerUnavailable === true) lines.push(`<div class="chat-question-detail">Who holds it could not be read: ${escapeHtml(note || 'the dashboard cannot be reached')}</div>`);
-    else lines.push(...toAnswerRowsHtml(toAnswer, Date.now()));
+    else lines.push(...toAnswerRowsHtml(toAnswer, Date.now(), this.sessionId));
     strip.hidden = !lines.length;
     strip.innerHTML = lines.join('');
   }
@@ -504,7 +576,10 @@ class ChatPane {
     this.askBtn.disabled = true;
     const sent = await this.postQuestion(text);
     this.askBtn.disabled = false;
-    if (sent && this.input.value.trim() === text) this.input.value = '';
+    if (sent && this.input.value.trim() === text) {
+      this.input.value = '';
+      typedText.keep(this.sessionId, '');
+    }
   }
 
   async postQuestion(text) {
@@ -641,7 +716,9 @@ class ChatPane {
       return false;
     }
     try {
+      const prevId = this.sessionId;
       this.setSession(await fetchJson(`api/chat/${encodeURIComponent(id)}`));
+      if (prevId !== this.sessionId) this.input.value = typedText.open(this.sessionId, prevId, this.input.value);
       this.noteConnection(200);
     } catch (e) {
       this.noteConnection(statusFromError(e));
@@ -661,7 +738,7 @@ class ChatPane {
     try {
       const resp = await fetch('api/chat/new', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider: this.providerChoice }),
+        body: JSON.stringify({ provider: this.providerChoice, fromPage: true }),
       });
       const body = await resp.json().catch(() => ({}));
       if (!resp.ok) throw new Error(body.description || `HTTP ${resp.status}`);
@@ -675,6 +752,9 @@ class ChatPane {
   }
 
   async onRootClick(e) {
+    // Hand-back: the data-action button saves the reason typed in the pane's own input (submitHandback).
+    const handbackBtn = e.target.closest && e.target.closest('[data-action="handback"]');
+    if (handbackBtn && this.root.contains(handbackBtn)) { this.submitHandback(); return; }
     // HUB0008 10/11: Swap-menu entries and one-click offer buttons both resolve to a
     // data-swap-index into this.swapChoices and share performSwap (same POST body path
     // as the header menu). Checked before the template-card handler below.
@@ -804,6 +884,7 @@ class ChatPane {
     this.pendingSwapOffer = null; // a new turn supersedes any previous failed-turn offer
     this.isSending = true;
     this.input.value = '';
+    typedText.keep(session.id, '');
     this.input.disabled = true;
     this.sendBtn.disabled = true;
     this.sendBtn.textContent = 'Thinking...';
@@ -815,7 +896,9 @@ class ChatPane {
     this.onSessionChange(session); // lets the switcher show this chat as busy
     // Idle bound on the reply: aborts the request if nothing arrives for the window (static/stream-idle.js).
     const controller = new AbortController();
-    const idle = createIdleGuard(controller);
+    const idle = createIdleGuard(controller, {
+      stillRunning: async () => (await fetchJson(`api/chat/${encodeURIComponent(session.id)}/questions`)).busy === true,
+    });
     try {
       // Accept: text/event-stream is REQUIRED here, not cosmetic -- the host dashboard's
       // generic plugin proxy (routes/plugin_proxy.py) only takes its true streaming
@@ -902,7 +985,10 @@ class ChatPane {
       // The idle window ended the request: say so plainly instead of showing a raw AbortError.
       if (idle.fired) e = new Error(STREAM_STALL_MESSAGE);
       // Refused because an answer's turn holds the chat: nothing was stored, so the message goes back in the box.
-      if (e.message.includes('already running') && !this.input.value) this.input.value = message;
+      if (e.message.includes('already running') && !this.input.value) {
+        this.input.value = message;
+        typedText.keep(session.id, message);
+      }
       showToast('Chat message failed: ' + e.message);
       // The server persists stream errors into the transcript; re-read it so the saved
       // entry shows. If it couldn't (dropped connection, server down) keep the local

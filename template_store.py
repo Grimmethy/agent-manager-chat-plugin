@@ -15,12 +15,16 @@ Kinds are a closed registry (KINDS) mapping to an app + target; adding a kind is
 entry. Saving never overwrites: an existing key is reported back, not replaced. Every
 outcome (saved / refused / failed) is returned as a result dict so the caller can put it in
 the transcript -- nothing here is allowed to fail silently.
+
+Parsing and validation of the block text live in template_parser (no I/O); this module
+owns the registry, the locks and the HTTP save route.
 """
 import os
-import re
 import threading
 
 import requests
+
+from template_parser import _clean_text, _validate, parse_blocks
 
 PROMPTFORGE_URL = os.environ.get("PROMPTFORGE_URL", "http://localhost:7430").rstrip("/")
 
@@ -35,46 +39,6 @@ KINDS = {
 }
 
 MAX_BLOCKS_PER_TURN = 3
-MAX_KEY_LEN = 60
-MAX_TEXT_LEN = 1500
-MIN_TEXT_LEN = 20
-
-_BLOCK_RE = re.compile(
-    r"^[ \t]*SAVE-TEMPLATE:[ \t]*(?P<kind>[A-Za-z_-]+)[ \t]*\|[ \t]*(?P<key>[^\n]*)\n"
-    r"(?P<text>.*?)"
-    r"^[ \t]*END-TEMPLATE[ \t]*$",
-    re.MULTILINE | re.DOTALL,
-)
-
-
-def _clean_text(raw: str) -> str:
-    text = raw.strip()
-    # models like to wrap the body in a code fence or add a folded-scalar header
-    text = re.sub(r"^```[a-z]*\s*\n?", "", text)
-    text = re.sub(r"\n?```\s*$", "", text)
-    text = re.sub(r"^[A-Za-z0-9 _-]+:\s*>\s*\n", "", text)  # "key: >" header line
-    return " ".join(text.split())
-
-
-def parse_blocks(response: str):
-    """Returns (cleaned_response_without_blocks, [ {kind,key,text} ... ])."""
-    blocks = [
-        {"kind": m.group("kind").lower(), "key": m.group("key").strip(), "text": _clean_text(m.group("text"))}
-        for m in _BLOCK_RE.finditer(response)
-    ]
-    return _BLOCK_RE.sub("", response).rstrip() + "\n", blocks
-
-
-def _validate(block: dict):
-    kind = KINDS.get(block["kind"])
-    if not kind:
-        return f"unknown template kind '{block['kind']}' (known: {', '.join(sorted(KINDS))})"
-    key = block["key"]
-    if not key or len(key) > MAX_KEY_LEN or re.search(r"[:\[\]{}#&*!|>'\"%@`]", key):
-        return f"template name '{key}' is empty, too long, or contains YAML-special characters"
-    if len(block["text"]) < MIN_TEXT_LEN or len(block["text"]) > MAX_TEXT_LEN:
-        return f"template text must be {MIN_TEXT_LEN}-{MAX_TEXT_LEN} characters (got {len(block['text'])})"
-    return None
 
 
 # --- Per-(target, key) locks that serialise the get-then-add window -----------------------
@@ -100,7 +64,7 @@ def save_template(block: dict) -> dict:
     The "never overwrite" guarantee holds for same-process callers; cross-process races
     are detected and reported rather than silently applied."""
     out = {"ok": False, "kind": block["kind"], "key": block["key"], "message": ""}
-    problem = _validate(block)
+    problem = _validate(block, KINDS)
     if problem:
         out["message"] = problem
         return out
@@ -160,14 +124,33 @@ def extract_proposals(response: str):
     return text, proposals
 
 
+_TRANSCRIPT_KEY = "transcript"
+_TEMPLATES_KEY = "templates"
+MISSING_SOURCE_MESSAGE = "proposal source missing from session"
+
+
+def _proposal_source(session, entry_index, tpl_index):
+    """Returns the proposal dict stored at the transcript sub-path of `session`, or None
+    when the session, entry, templates list or index is missing or not the expected type.
+    Never raises."""
+    if not isinstance(session, dict):
+        return None
+    try:
+        entry = session[_TRANSCRIPT_KEY][entry_index]
+        prop = entry[_TEMPLATES_KEY][tpl_index]
+    except (IndexError, KeyError, TypeError):
+        return None
+    return prop if isinstance(prop, dict) else None
+
+
 def save_proposal(session: dict, entry_index: int, tpl_index: int, key=None, text=None) -> dict:
     """Saves proposal `tpl_index` on transcript entry `entry_index` (optionally with the
     user's edited name/text), records the outcome on the proposal, and returns it. The
     caller persists the session. A saved proposal is never saved twice."""
-    try:
-        prop = session["transcript"][entry_index]["templates"][tpl_index]
-    except (IndexError, KeyError, TypeError):
-        raise LookupError("no such template proposal")
+    prop = _proposal_source(session, entry_index, tpl_index)
+    if prop is None:
+        return {"kind": None, "key": None, "text": "", "status": "failed",
+                "message": MISSING_SOURCE_MESSAGE}
     if prop["status"] == "saved":
         return prop
     if key is not None:

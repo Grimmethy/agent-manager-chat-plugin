@@ -10,6 +10,7 @@ import logging
 import os
 import re
 
+import best_model
 import cletus_characters
 import cletus_community_profile as ccp
 import cletus_discord_config as cdc
@@ -22,6 +23,7 @@ import cletus_history
 import cletus_library
 import cletus_member
 import cletus_orders
+import cletus_outcome_ledger
 import cletus_persona
 import cletus_pools
 import cletus_requests
@@ -359,6 +361,8 @@ class _LocalModel:
         text = (f"{system}\n\nStatus report, read just now (use it only when the owner asks about the work):\n"
                 f"{report}{earlier}{notice}\n\nThe owner now says: {prompt['user']}\n\nCletus:")
         facts = await asyncio.to_thread(cletus_handoff_claim.facts_note, prompt['user'])
+        setup = await asyncio.to_thread(cletus_handoff_claim.setup_note, prompt['user'])  # the model and machine page, for a question about them
+        facts = '\n\n'.join(part for part in (facts, setup) if part)
         if facts:
             text = text.replace('\n\nThe owner now says: ', f'\n\n{facts}\n\nThe owner now says: ', 1)
         handoff = cletus_handoff_claim.is_handoff_order(self._order)  # an order to send it to the handler is always filed
@@ -430,12 +434,30 @@ def _log_guard_unavailable(reason):
     log.error('Cletus outgoing guard: reply not sent: %s', reason)
 
 
+def _record_outcome(message_id, outcome, reason):
+    '''Write one outcome line to the ledger. A write that fails is logged and never changes the reply.'''
+    try:
+        cletus_outcome_ledger.record_outcome(message_id, outcome, reason)
+    except Exception:
+        log.exception('Cletus could not record the outcome of member message %s (%s, %s)', message_id, outcome, reason)
+
+
 async def _answer(message, text, allowed='', notify=None):
     '''Post `text` as a Discord reply to `message`, which pings its author and nobody else (the client allows no other
     mention). A message deleted meanwhile still gets the text, just not as a reply.'''
     return await outgoing_filter.guard_and_send_async(
         functools.partial(message.channel.send, reference=message.to_reference(fail_if_not_exists=False), mention_author=True),
         text, notify or _log_guard_unavailable, allowed)
+
+
+def _track_answer(answer_with, poster):
+    '''Wrap the owner's model so the poster learns which model answered.'''
+    def generate(prompt, **kwargs):
+        answer = answer_with(prompt, **kwargs)
+        if isinstance(answer, dict):
+            poster.answered_by = answer.get('model')
+        return answer
+    return generate
 
 
 class _ChannelPoster:
@@ -447,6 +469,7 @@ class _ChannelPoster:
         self.message = message
         self.note = note
         self.failed = False  # set when the guard could not send a part and told the owner
+        self.answered_by = None  # the model that answered the owner, when it was not the first of the setting
 
     def _notify(self, reason):
         self.failed = True
@@ -459,6 +482,8 @@ class _ChannelPoster:
         sent = None
         allowed = draft.get('allowed', '')
         text = outgoing_filter.strip_model_mentions(draft['text']) + (f'\n\n{self.note}' if self.note else '')
+        if self.answered_by and self.answered_by != best_model.model_order()[0] and draft['text'] not in (HELD_NOTICE, HELD_NOT_FROZEN_NOTICE):
+            text += f'\n\nAnswered by {self.answered_by}.'
         for index, part in enumerate(split_for_channel(text)):
             # One ping: the first part is the reply, the rest follow it.
             sent = await (outgoing_filter.guard_and_send_async(self.message.channel.send, part, self._notify, allowed) if index
@@ -525,7 +550,9 @@ async def answer_member_message(message, owner_id, bot_user_id, generate, voice_
         if decision != 'answer':
             return True
     if len(text) > (history_chars or ollama_client.pinned_num_ctx()):
-        await _ChannelPoster(message, '').release_reply({'text': TOO_LONG})
+        sent = await _ChannelPoster(message, '').release_reply({'text': TOO_LONG})
+        if sent is not None:
+            _record_outcome(str(message.id), 'declined', 'too_long')
         return True
 
     def privacy_ok(_text):
@@ -549,13 +576,22 @@ async def answer_member_message(message, owner_id, bot_user_id, generate, voice_
             shown = cletus_history.digest_own(shown)
         return f'\n\n{cletus_history.HEADING}\n\n{shown}\n\n{MEMBER_HISTORY_END}'
 
+    held_seen = []  # member_generate appends here when the held notice is the reply it returns
+
     def member_generate(member_text):
         # Runs in the worker thread that answer_member runs in, so the model call blocks only that thread.
+        nonlocal note
         voice, _missing = cletus_voice.load(voice_file)
         known = ''
         if pools:
             known = cletus_pools.load(pools[0], pools[1], pools[2], member=True)[0]
-        written = cletus_characters.load(member_text, history, book)[0] if book else ''
+        written, book_missing = cletus_characters.load(member_text, history, book) if book else ('', False)
+        if book_missing:
+            # CharacterForge is down: say so to the member and file the same gap the owner path files.
+            note = f'{note} {cletus_characters.MISSING_NOTE}'.strip()
+            cletus_voice.file_once(os.path.join(cletus_requests.state_dir(), 'book-gap-filed'), "Cletus cannot open the character book",
+                                   'Cletus answered without CharacterForge: it did not answer or sent something unreadable. Check '
+                                   'that it is running and that url under [characters] in his settings is right.')
         prompt = f'{voice}\n\n{persona}\n\n{ccp.RULES}\n\n{known}\n\n{written}{member_earlier(member_text)}{notice}\n\n{MEMBER_INSTRUCTION}\n\nMember: {member_text}\n\nCletus:'
         reply, raw = _clean_answer(cletus_echo.guard(generate, member_text, history)(prompt, num_predict=REPLY_TOKENS))
         if not reply and raw:
@@ -567,6 +603,7 @@ async def answer_member_message(message, owner_id, bot_user_id, generate, voice_
             raise RuntimeError('empty reply')
         held = held_notice(reply, str(message.id))
         if held:
+            held_seen.append(True)
             return held
         if outgoing_filter.check(reply).blocked:
             raise RuntimeError('member reply blocked by the privacy check')
@@ -583,8 +620,14 @@ async def answer_member_message(message, owner_id, bot_user_id, generate, voice_
     reply = await asyncio.to_thread(cletus_member.answer_member, text, member_generate, privacy_ok, file_task)
     if reply is None:
         cdc.set_status('error', 'a member reply could not be sent')
+        _record_outcome(str(message.id), 'declined', 'generation_failed')
         return True
-    await _ChannelPoster(message, note).release_reply({'text': reply})
+    sent = await _ChannelPoster(message, note).release_reply({'text': reply})
+    if sent is not None:
+        if held_seen:
+            _record_outcome(str(message.id), 'declined', 'held_by_safety_check')
+        else:
+            _record_outcome(str(message.id), 'answered', 'answered')
     return True
 
 
@@ -658,8 +701,10 @@ async def _reply_with_ack(message, window, handle, *args):
 
 def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status.report, history_chars=None, voice_file='', pools_dir='', channel_pools=None,
                  use_pools=False, book=None, bot_user_id=None,
-                 library='', ack_window=None, bot_turns=None):
-    '''Return the gateway's on_allowed_event. Its .reply coroutine answers one message.'''
+                 library='', ack_window=None, bot_turns=None, owner_generate=None):
+    '''Return the gateway's on_allowed_event. Its .reply coroutine answers one message. `owner_generate()` gives
+    the model for one message of the owner. It reads the earlier messages too, those of members included (owner, 2026-12-29).
+    A member's own message, and a grill, stay with `generate`.'''
     async def reply(message):
         if not await cletus_freeze_gate.admit(message, owner_id, _answer):
             return
@@ -683,6 +728,9 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
             return
         if not cletus_orders.is_owner(message, owner_id):
             return
+        if getattr(message, 'guild', None) is not None and not is_addressed_to_cletus(message, bot_user_id):
+            log.info('Cletus stayed quiet: an owner message in a server did not address him (channel %s)', message.channel.id)
+            return
         if getattr(getattr(message, 'flags', None), 'forwarded', False) and not (message.content or '').strip():
             return
         content = await cletus_snapshot.message_text(message)
@@ -701,7 +749,11 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
             note = NO_HISTORY_NOTE
             await asyncio.to_thread(cletus_history.file_gap)
         poster = _ChannelPoster(message, note)
-        profile = ccp.CletusCommunityProfile(owner_id, poster, _LocalModel(cletus_library.wrap(generate, False, room, library), status, history, voice_file,
+        use_best = owner_generate is not None and cdc.owner_best_model_on()
+        answer_with = owner_generate() if use_best else generate
+        if use_best:
+            answer_with = _track_answer(answer_with, poster)
+        profile = ccp.CletusCommunityProfile(owner_id, poster, _LocalModel(cletus_library.wrap(answer_with, False, room, library), status, history, voice_file,
                                                                                           cletus_orders.order_words(message, owner_id, content),
                                                                                           message,
                                                                                           # a thread reads its channel's pool

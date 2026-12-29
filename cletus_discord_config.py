@@ -14,6 +14,8 @@ DEFAULT_TOKEN_KEY = 'DISCORD_BOT_TOKEN'
 DEFAULT_STATE_DIR = '~/.local/state/cletus-discord'
 REQUIRED = ('channel_id', 'owner_user_id', 'token_file')
 ACK_WINDOW_DEFAULT = 10
+RESTART_MIN_DEFAULT = 5
+RESTART_MAX_DEFAULT = 300
 
 _lock = threading.Lock()
 _status = {'state': 'off', 'detail': 'not started', 'since': None}
@@ -58,13 +60,31 @@ def ack_window_seconds(path=None):
         return ACK_WINDOW_DEFAULT
 
 
+def owner_best_model_on(path=None):
+    '''Whether the owner's answers use the best model that can answer now: owner_best_model in [discord], default true.
+    Falls back to true when the settings cannot be read.'''
+    try:
+        return load(path)['owner_best_model']
+    except ConfigError:
+        return True
+
+
+def restart_backoff(path=None):
+    '''(min, max) seconds to wait between restart attempts after a failed start: restart_min_seconds and restart_max_seconds in [discord], defaults 5 and 300. Falls back to the defaults when the settings cannot be read.'''
+    try:
+        config = load(path)
+    except ConfigError:
+        return RESTART_MIN_DEFAULT, RESTART_MAX_DEFAULT
+    return config['restart_min_seconds'], config['restart_max_seconds']
+
+
 def get_transcript_dir(path=None):
     '''Directory where Cletus keeps its transcripts: transcript_dir in [discord], default <state_dir>/transcripts.'''
     return load(path)['transcript_dir']
 
 
 def load(path=None):
-    '''Return channel_id, owner_user_id, token, opt_in_role_id, voice_file, history_chars, extra_channel_ids, pools_dir, channel_pools, book, transcript_dir, and the greeting settings (welcome_channel_id, start_channel_id, greeting_text; all empty when unset). transcript_dir is the transcript_dir key in [discord], or <state_dir>/transcripts, where state_dir defaults to ~/.local/state/cletus-discord. Raises ConfigError naming what is wrong.'''
+    '''Return channel_id, owner_user_id, token, opt_in_role_id, voice_file, history_chars, extra_channel_ids, pools_dir, channel_pools, book, transcript_dir, and the greeting settings (welcome_channel_id, start_channel_id, greeting_text; all empty when unset), and owner_best_model (default true: whether the owner's answers use the best model). transcript_dir is the transcript_dir key in [discord], or <state_dir>/transcripts, where state_dir defaults to ~/.local/state/cletus-discord. Raises ConfigError naming what is wrong.'''
     p = os.path.expanduser(path or os.environ.get('CLETUS_DISCORD_CONFIG') or CONFIG_PATH)
     if not os.path.isfile(p):
         raise ConfigError(f'config file is missing: {p}')
@@ -101,6 +121,9 @@ def load(path=None):
     greeting = str(section.get('greeting_text') or '')
     if greeting and not ('{member}' in greeting and '{start}' in greeting):
         raise ConfigError(f'greeting_text in {p} must contain {{member}} and {{start}}')
+    owner_best = section.get('owner_best_model', True)
+    if not isinstance(owner_best, bool):
+        raise ConfigError(f'owner_best_model in {p} must be true or false')
     ack = section.get('ack_window_seconds')
     if ack is None:
         ack_window = ACK_WINDOW_DEFAULT
@@ -108,6 +131,13 @@ def load(path=None):
         raise ConfigError(f'ack_window_seconds in {p} must be a number of seconds, 0 or more')
     else:
         ack_window = ack
+    restart_min = section.get('restart_min_seconds', RESTART_MIN_DEFAULT)
+    restart_max = section.get('restart_max_seconds', RESTART_MAX_DEFAULT)
+    for key, value in (('restart_min_seconds', restart_min), ('restart_max_seconds', restart_max)):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+            raise ConfigError(f'{key} in {p} must be a number of seconds, 0 or more')
+    if restart_min > restart_max:
+        raise ConfigError(f'restart_min_seconds in {p} must not be more than restart_max_seconds')
     token = _read_token(os.path.expanduser(str(section['token_file'])), str(section.get('token_key') or DEFAULT_TOKEN_KEY))
     state_dir = os.path.expanduser(str(section.get('state_dir') or DEFAULT_STATE_DIR))
     transcript_dir = os.path.expanduser(str(section.get('transcript_dir') or os.path.join(state_dir, 'transcripts')))
@@ -117,4 +147,4 @@ def load(path=None):
             'history_chars': int(history) if history else None,
             'extra_channel_ids': [str(c).strip() for c in extra],
             'pools_dir': os.path.expanduser(str(section.get('pools_dir') or '')), 'channel_pools': dict(pools),
-            'book': dict(book) or None, 'greeting_text': greeting, 'ack_window_seconds': ack_window}
+            'book': dict(book) or None, 'greeting_text': greeting, 'ack_window_seconds': ack_window, 'restart_min_seconds': restart_min, 'restart_max_seconds': restart_max, 'owner_best_model': owner_best}

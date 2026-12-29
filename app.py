@@ -225,12 +225,12 @@ def _discuss_provider_args(body: dict = None):
 def _call_chat(fn, *args, **kwargs):
     """Turn a known, actionable failure into a clean 4xx/5xx instead of a raw 500."""
     from claude_client import ClaudeClientError
-    from local_tool_client import LocalToolClientError
+    from internal_api_client import InternalApiError
     try:
         return fn(*args, **kwargs)
     except ClaudeClientError as e:
         abort(502, description=str(e))
-    except LocalToolClientError as e:
+    except InternalApiError as e:
         abort(502, description=str(e))
     except (TimeoutError, ConnectionError, OSError) as e:
         abort(502, description=f"local model call failed ({e}) -- it may be busy with an active worker-lane task; try again shortly.")

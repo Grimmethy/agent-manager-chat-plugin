@@ -31,13 +31,14 @@ test('miniChatsFromRows keeps rows with a text id, gives each the ready state, a
   for (const bad of [null, undefined, 'x', {}, 3]) assert.deepEqual(miniChatsFromRows(bad), []);
 });
 
-test('mount: one row with a tile for every chat except the active one, in list order', () => {
+test('mount: one row with a tile for every chat, the active one included, in list order', () => {
   const doc = fakeDoc(); const b = box(doc);
   const r = renderMiniMount({ box: b, rows: ROWS, activeId: 'b', palette: PALETTE, reducedMotion: false, handlers: {}, doc });
-  assert.equal(r.tiles, 2);
+  assert.equal(r.tiles, 3);
   assert.equal(b.children.length, 1);
   assert.equal(b.children[0].className, 'mini-row');
-  assert.deepEqual(titles(b.children[0]), ['Alpha', 'Gamma']);
+  assert.equal(b.children[0].children.length, 3);
+  assert.deepEqual(titles(b.children[0]), ['Alpha', 'Beta', 'Gamma']);
 });
 
 test('mount: a tile takes its profession colour; an unknown or missing profession shows the name with no colour and the note', () => {
@@ -52,14 +53,14 @@ test('mount: a tile takes its profession colour; an unknown or missing professio
 test('mount: a palette that could not be read still shows every tile, with the note', () => {
   const doc = fakeDoc(); const b = box(doc);
   renderMiniMount({ box: b, rows: ROWS, activeId: 'a', palette: null, reducedMotion: false, handlers: {}, doc });
-  assert.deepEqual(titles(b.children[0]), ['Beta', 'Gamma']);
+  assert.deepEqual(titles(b.children[0]), ['Alpha', 'Beta', 'Gamma']);
   for (const tile of b.children[0].children) assert.match(tile.children[0].children[2].textContent, /next refresh/);
 });
 
 test('mount: tapping a tile makes that chat active; its close button closes it and never activates', () => {
   const doc = fakeDoc(); const b = box(doc); const calls = [];
   renderMiniMount({ box: b, rows: ROWS, activeId: 'a', palette: PALETTE, reducedMotion: false, handlers: { onActivate: (id) => calls.push('open ' + id), onClose: (id) => calls.push('close ' + id) }, doc });
-  const [beta] = b.children[0].children;
+  const beta = b.children[0].children[1];
   beta.children[0].onclick();
   beta.children[1].onclick();
   assert.deepEqual(calls, ['open b', 'close b']);
@@ -84,14 +85,15 @@ test('mount: a redraw replaces the old row, never adds a second one; a read fail
   assert.equal(b.children[0].textContent, 'late note');
   renderMiniMount({ box: b, rows: ROWS, activeId: 'b', palette: PALETTE, error: '', handlers: {}, doc });
   assert.deepEqual(b.children.map((c) => c.className), ['mini-row']);
-  assert.deepEqual(titles(b.children[0]), ['Alpha', 'Gamma']);
+  assert.deepEqual(titles(b.children[0]), ['Alpha', 'Beta', 'Gamma']);
 });
 
-test('mount: a single chat gives an empty row, which is not an error', () => {
+test('mount: a single chat gives one tile for the active chat, which is not an error', () => {
   const doc = fakeDoc(); const b = box(doc);
   const r = renderMiniMount({ box: b, rows: [ROWS[0]], activeId: 'a', palette: PALETTE, handlers: {}, doc });
-  assert.equal(r.tiles, 0);
-  assert.equal(b.children[0].children.length, 0);
+  assert.equal(r.tiles, 1);
+  assert.equal(b.children[0].children.length, 1);
+  assert.deepEqual(titles(b.children[0]), ['Alpha']);
 });
 
 test('the chat page links the mini-card and effects styles, the row is hidden (not removed) by the minis-hidden class, and the mount has no timer', () => {

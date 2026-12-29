@@ -296,6 +296,16 @@ class FreshnessRulesPromptTest(unittest.TestCase):
         for phrase in ("newest date", "today's date", "could not run", "possibly stale", "never by row id", "nothing to do"):
             self.assertIn(phrase, rules)
 
+    def test_rules_body_has_the_four_words_and_about_eight_lines(self):
+        rules = chat_sessions._FRESHNESS_RULES
+        for word in ("newest", "today", "could not run", "stale"):
+            self.assertIn(word, rules)
+        src = Path(chat_sessions.__file__).read_text(encoding="utf-8").splitlines()
+        start = next(i for i, line in enumerate(src) if line.startswith("_FRESHNESS_RULES = ("))
+        end = next(i for i in range(start, len(src)) if src[i] == ")")
+        self.assertTrue(6 <= end - start - 1 <= 10, f"body spans {end - start - 1} lines")
+        self.assertEqual(sum(1 for line in src if line.startswith("_FRESHNESS_RULES =")), 1)
+
     def test_local_system_prompt_includes_the_rules(self):
         self.assertIn(chat_sessions._FRESHNESS_RULES, chat_sessions._LOCAL_SYSTEM_PROMPT)
         self.assertIn(chat_sessions._FRESHNESS_RULES, chat_sessions._local_system_prompt({"repoRoot": "/x", "roots": ["/x"]}))

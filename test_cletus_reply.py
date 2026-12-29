@@ -287,6 +287,34 @@ class LengthLimitTests(unittest.TestCase):
         self.assertEqual(sent, ['Member answer here.'])
         self.assertEqual(gen.calls, [900])
 
+    def _member_book_reply(self, load_result):
+        sent = []
+        gen = self.limited('Member answer here.')
+
+        async def fake_answer(message, part, allowed='', notify=None):
+            sent.append(part)
+            return types.SimpleNamespace(id=1)
+
+        def fake_member_answer(text, member_generate, privacy_ok, file_task):
+            return member_generate(text)
+        with mock.patch.object(cr, '_answer', fake_answer), mock.patch.object(cr.cletus_member, 'answer_member', fake_member_answer), \
+                mock.patch.object(cr.cletus_characters, 'load', return_value=load_result), \
+                mock.patch.object(cr.cletus_voice, 'file_once') as file_once, \
+                mock.patch.object(cr.cletus_requests, 'state_dir', return_value='STATE'):
+            asyncio.run(cr.answer_member_message(message(Channel(), author='333', text='cletus hello'), OWNER, '999', gen, book=object()))
+        return sent, file_once
+
+    def test_member_path_notes_and_files_a_gap_when_the_character_book_is_missing(self):
+        sent, file_once = self._member_book_reply(('', True))
+        self.assertEqual(file_once.call_count, 1)
+        self.assertEqual(file_once.call_args[0][0], os.path.join('STATE', 'book-gap-filed'))
+        self.assertTrue(any(cr.cletus_characters.MISSING_NOTE in part for part in sent))
+
+    def test_member_path_files_no_gap_when_the_character_book_loads(self):
+        sent, file_once = self._member_book_reply(('Character page.', False))
+        file_once.assert_not_called()
+        self.assertFalse(any(cr.cletus_characters.MISSING_NOTE in part for part in sent))
+
 
 def addressed_message(text='hello there', mentions=(), reference=None, author='333', bot=False):
     return types.SimpleNamespace(id=1, content=text, mentions=list(mentions), reference=reference, webhook_id=None, channel=Channel(), author=types.SimpleNamespace(id=int(author), bot=bot))
@@ -637,6 +665,56 @@ class LabelTests(unittest.TestCase):
         gen = sequence_model('topic: A phone game.\nPASS: ask the owner about the budget')
         self.assertEqual(self.member_reply(gen), ['A phone game.'])
         self.assertEqual(len(gen.calls), 1)
+
+
+class MemberOutcomeLedgerTests(unittest.TestCase):
+
+    def run_member(self, text='cletus hello', answer=None, record=None):
+        sent = []
+
+        async def fake_answer(msg, part, allowed='', notify=None):
+            sent.append(part)
+            return types.SimpleNamespace(id=len(sent))
+
+        def fake_member_answer(member_text, member_generate, privacy_ok, file_task):
+            return answer
+
+        record = record or mock.Mock()
+        with mock.patch.object(cr, '_answer', fake_answer), \
+                mock.patch.object(cr.cletus_member, 'answer_member', fake_member_answer), \
+                mock.patch.object(cr.cletus_outcome_ledger, 'record_outcome', record), \
+                mock.patch.object(cdc, 'set_status'):
+            asyncio.run(cr.answer_member_message(message(Channel(), author='333', text=text), OWNER, '999', lambda prompt, **kw: ''))
+        return sent, record
+
+    def test_answered_member_message_records_answered(self):
+        sent, record = self.run_member(answer='Member answer here.')
+        self.assertEqual(sent, ['Member answer here.'])
+        record.assert_called_once()
+        self.assertEqual(record.call_args[0][1:], ('answered', 'answered'))
+
+    def test_failed_generation_records_generation_failed(self):
+        sent, record = self.run_member(answer=None)
+        self.assertEqual(sent, [])
+        record.assert_called_once()
+        self.assertEqual(record.call_args[0][1:], ('declined', 'generation_failed'))
+
+    def test_a_failing_ledger_write_still_posts_once_and_logs(self):
+        record = mock.Mock(side_effect=OSError('disk full'))
+        with self.assertLogs('cletus_reply', level='ERROR'):
+            sent, _ = self.run_member(answer='Member answer here.', record=record)
+        self.assertEqual(sent, ['Member answer here.'])
+        record.assert_called_once()
+
+    def test_ledger_records_hold_no_message_text(self):
+        sent, record = self.run_member(text='cletus hello', answer='Member answer here.')
+        self.assertNotIn('cletus hello', repr(record.call_args_list))
+        self.assertNotIn('Member answer here.', repr(record.call_args_list))
+
+    def test_unaddressed_message_records_nothing(self):
+        sent, record = self.run_member(text='just chatting', answer='Member answer here.')
+        self.assertEqual(sent, [])
+        record.assert_not_called()
 
 
 if __name__ == '__main__':

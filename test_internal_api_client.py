@@ -294,5 +294,34 @@ class StreamLocalTurnTest(unittest.TestCase):
         self.assertNotIn("contextLogSessionId", captured)
 
 
+class TimeoutTest(unittest.TestCase):
+    def setUp(self):
+        self._env = mock.patch.dict("os.environ", {"AGENT_MANAGER_INTERNAL_TOKEN": "tok"})
+        self._env.start()
+        self.addCleanup(self._env.stop)
+
+    def test_get_roots_passes_a_timeout(self):
+        with mock.patch("requests.request", return_value=_fake_response({"roots": []})) as m:
+            iac.get_roots()
+            self.assertIn("timeout", m.call_args.kwargs)
+            self.assertEqual(m.call_args.kwargs["timeout"], 10)
+
+    def test_preempt_passes_a_timeout(self):
+        with mock.patch("requests.request", return_value=_fake_response({"preempted": []})) as m:
+            iac.preempt()
+            self.assertIn("timeout", m.call_args.kwargs)
+            self.assertEqual(m.call_args.kwargs["timeout"], 20)
+
+    def test_reserve_defaults_to_the_long_reserve_timeout(self):
+        with mock.patch("requests.request", return_value=_fake_response({"reservationId": "s1"})) as m:
+            iac.reserve("s1", "m", True)
+            self.assertEqual(m.call_args.kwargs["timeout"], iac.RESERVE_TIMEOUT_S)
+
+    def test_reserve_passes_a_caller_supplied_timeout_through(self):
+        with mock.patch("requests.request", return_value=_fake_response({"reservationId": "s1"})) as m:
+            iac.reserve("s1", "m", True, timeout=7)
+            self.assertEqual(m.call_args.kwargs["timeout"], 7)
+
+
 if __name__ == "__main__":
     unittest.main()

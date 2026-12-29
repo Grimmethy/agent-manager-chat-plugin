@@ -1,8 +1,10 @@
-from flask import Blueprint, Response, abort, jsonify, request, session, stream_with_context
+from flask import Blueprint, Response, abort, copy_current_request_context, jsonify, request, session, stream_with_context
 
 import json
 import os
+import queue
 import sys
+import threading
 from pathlib import Path
 
 import requests
@@ -268,12 +270,13 @@ def api_chat_new():
     Discuss-family start route already uses. An optional JSON body {"readOnly": true}
     starts a read-only conversation: the Claude provider then gets Read, Grep and Glob only."""
     from app import CHAT_STORAGE_DIR, _call_chat, _chat_roots, _discuss_provider_args, instances_dir
-    from chat_sessions import start_new_conversation
+    from chat_sessions import owner_page_request, start_new_conversation
     provider, model, effort = _discuss_provider_args()
     body = request.get_json(silent=True) or {}
     session = _call_chat(start_new_conversation, CHAT_STORAGE_DIR, _chat_roots(),
                            instances_dir(), provider=provider, model=model, effort=effort,
-                           read_only=body.get("readOnly") is True)
+                           read_only=body.get("readOnly") is True,
+                           owner_page=owner_page_request(body))
     return jsonify(session)
 
 
@@ -593,7 +596,29 @@ def api_chat_message(session_id):
         except InternalApiError as e:  # noqa: BLE001 -- best-effort refresh, never block the turn
             print(f"[chat-reserve] refresh failed (non-fatal): {e}", file=sys.stderr, flush=True)
 
-    return Response(stream_with_context(generate()), mimetype="text/event-stream")
+    return Response(_run_detached(generate()), mimetype="text/event-stream")
+
+
+def _run_detached(frames):
+    """Runs the turn's frame generator to its end in its own thread; the response only reads what it produces. A page that is closed, reloaded or
+    loses its signal ends the reading, not the turn: the answer is still stored, and the page shows it when it is opened again. Only Stop
+    (POST .../stop) ends a turn early."""
+    out = queue.Queue()
+    done = object()
+
+    @copy_current_request_context
+    def run():
+        try:
+            for frame in frames:
+                out.put(frame)
+        except Exception as e:  # noqa: BLE001 -- the page must never wait for a turn that is gone
+            print(f"[chat-turn] {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+            out.put(f"data: {json.dumps({'type': 'error', 'error': f'{type(e).__name__}: {e}'})}\n\n")
+        finally:
+            out.put(done)
+
+    threading.Thread(target=run, name="chat-turn", daemon=True).start()
+    return iter(out.get, done)
 
 
 @chat_bp.route("/api/chat/<session_id>/reserve", methods=["POST"])
@@ -847,3 +872,30 @@ def api_chat_template_save(session_id):
     except LookupError:
         abort(404, description="no such template proposal")
     return jsonify({"session": session, "proposal": prop})
+
+
+@chat_bp.route("/api/chat/<session_id>/handback", methods=["POST"])
+def api_chat_handback(session_id):
+    """Persists one hand-back note on a chat session. Body: {reason, at}: reason is a
+    non-empty single-line string, at an ISO-8601 timestamp (a trailing Z is accepted).
+    Returns {session, handbacks}."""
+    from datetime import datetime
+    from app import CHAT_STORAGE_DIR
+    from chat_sessions import get_session, _write_session
+    body = request.get_json(silent=True) or {}
+    reason = body.get("reason")
+    if not isinstance(reason, str) or not reason.strip() or "\n" in reason or "\r" in reason:
+        abort(400, description="reason must be a non-empty single-line string")
+    at = body.get("at")
+    if not isinstance(at, str):
+        abort(400, description="at must be an ISO-8601 timestamp string")
+    try:
+        datetime.fromisoformat(at[:-1] + "+00:00" if at.endswith("Z") else at)
+    except ValueError:
+        abort(400, description="at must be an ISO-8601 timestamp string")
+    session = get_session(CHAT_STORAGE_DIR, session_id)
+    if not session or session.get("status") != "active":
+        abort(404)
+    session.setdefault("handbacks", []).append({"reason": reason, "at": at})
+    _write_session(CHAT_STORAGE_DIR, session)
+    return jsonify({"session": session, "handbacks": session["handbacks"]})

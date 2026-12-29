@@ -152,5 +152,20 @@ class CountAndGuards(FailureBase):
         self.assertFalse(os.path.exists(failures.ledger_path(self.state)))
 
 
+class RoundIdAndLedgerErrors(FailureBase):
+    def test_round_id_is_key_and_next_round_number(self):
+        self.run_round(self.repeat_rec(), _Generate([UNREADABLE, UNREADABLE]))
+        [rec] = self.ledger()
+        self.assertEqual(rec['round_id'], '%s:2' % KEY)
+
+    def test_ledger_write_error_still_passes_on_once(self):
+        from unittest import mock
+        gen = _Generate([UNREADABLE, UNREADABLE])
+        with mock.patch.object(failures, 'record_failure', side_effect=OSError('disk full')):
+            self.assertTrue(self.run_round(self.fresh_rec(), gen))
+        self.assertEqual(self.send.sent, [failures.PASSING_ON_LINE])
+        self.assertEqual(gen.calls, 2)
+
+
 if __name__ == '__main__':
     unittest.main()

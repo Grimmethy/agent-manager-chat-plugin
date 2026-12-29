@@ -47,8 +47,11 @@ def _settings(profile, profiles_dir) -> dict:
         provider = model = None
         note = ('The ' + profile['name'] + ' profile uses the cloud model only when you switch to it, '
                 'so choosing it did not change the provider.')
-    return {'persona': cletus_profiles.resolve_persona(profile, str(profiles_dir)),
-            'provider': provider, 'model': model, 'note': note}
+    settings = {'persona': cletus_profiles.resolve_persona(profile, str(profiles_dir)),
+                'provider': provider, 'model': model, 'note': note}
+    if profile.get('fallbackProvider'):
+        settings['fallbackProvider'] = profile['fallbackProvider']
+    return settings
 
 
 def _fallback(profiles_dir, why) -> dict:

@@ -3,7 +3,10 @@
 Run from the repo root:  python -m unittest test_handoff -v
 """
 import os
+import subprocess
+import sys
 import unittest
+from unittest import mock
 
 
 def row(role="user", text="hi", **extra):
@@ -19,7 +22,7 @@ class WindowTokensTest(unittest.TestCase):
             self.assertNotIn(name, os.environ)
         import handoff
         self.assertEqual(handoff.window_tokens("claude"), 200000)
-        self.assertEqual(handoff.window_tokens("local"), 16384)
+        self.assertEqual(handoff.window_tokens("local"), 49152)
 
     def test_valid_env_override(self):
         import handoff
@@ -41,7 +44,7 @@ class WindowTokensTest(unittest.TestCase):
                 os.environ["AGENT_MANAGER_CHAT_CLAUDE_WINDOW_TOKENS"] = bad
                 os.environ["AGENT_MANAGER_CHAT_LOCAL_WINDOW_TOKENS"] = bad
                 self.assertEqual(handoff.window_tokens("claude"), 200000)
-                self.assertEqual(handoff.window_tokens("local"), 16384)
+                self.assertEqual(handoff.window_tokens("local"), 49152)
         finally:
             os.environ.clear()
             os.environ.update(old)
@@ -85,7 +88,7 @@ class NeedsSummaryTest(unittest.TestCase):
 
     def test_local_threshold(self):
         import handoff
-        half = 0.5 * 16384
+        half = 0.5 * 49152
         self.assertFalse(handoff.needs_summary(self._make(int(half) * 4 - 4), "local"))
         self.assertFalse(handoff.needs_summary(self._make(int(half) * 4), "local"))
         self.assertTrue(handoff.needs_summary(self._make(int(half) * 4 + 4), "local"))
@@ -139,6 +142,53 @@ class BuildHandoffTest(unittest.TestCase):
         self.assertNotIn("swap", result)
         # error/marker rows are not conversation rows, so nothing is "omitted"
         self.assertNotIn("earlier row(s)", result)
+
+
+class IsPlainRowTest(unittest.TestCase):
+    def test_plain_row_is_true_error_and_marker_rows_are_false(self):
+        import handoff
+        self.assertTrue(handoff.is_plain_row(row("user", "ok")))
+        self.assertTrue(handoff.is_plain_row(row("assistant", "ok")))
+        self.assertFalse(handoff.is_plain_row(row("user", "x", error="boom")))
+        self.assertFalse(handoff.is_plain_row(row("assistant", "x", marker=True)))
+        # only the boolean True marker is a skip; a truthy non-bool is not
+        self.assertTrue(handoff.is_plain_row(row("assistant", "x", marker="yes")))
+
+
+class HandoffIsolationTest(unittest.TestCase):
+    def test_importing_handoff_does_not_load_chat_sessions(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); import handoff; "
+                "print('chat_sessions' in sys.modules)")
+        out = subprocess.run([sys.executable, "-I", "-c", code, here],
+                             capture_output=True, text=True, check=True)
+        self.assertEqual(out.stdout.strip(), "False")
+
+
+class SharedRowFilterTest(unittest.TestCase):
+    ROWS = [
+        {"role": "user", "text": "u1"},
+        {"role": "assistant", "text": "a1"},
+        {"role": "user", "text": "ERR", "error": "boom"},
+        {"role": "assistant", "text": "MARK", "marker": True},
+        {"role": "user", "text": "u2"},
+    ]
+    KEPT = ["u1", "a1", "u2"]
+
+    def test_local_replay_and_handoff_keep_the_same_plain_rows(self):
+        import chat_sessions
+        import handoff
+        session = {"transcript": [dict(r) for r in self.ROWS]}
+        with mock.patch.object(chat_sessions, "_local_system_prompt", return_value="sys"), \
+                mock.patch.object(chat_sessions, "_read_capped_context_log", return_value=""), \
+                mock.patch.object(chat_sessions.command_runs, "context_note", return_value=""):
+            messages = chat_sessions._build_local_messages(session, "new")
+        replayed = [m["content"] for m in messages[1:-1]]
+        self.assertEqual(replayed, self.KEPT)
+        handoff_text = handoff.build_handoff(self.ROWS, None, 10, 10000)
+        handed = [line.split(": ", 1)[1] for line in handoff_text.splitlines()
+                  if line.startswith(("User: ", "Assistant: "))]
+        self.assertEqual(handed, self.KEPT)
 
 
 if __name__ == "__main__":

@@ -10,10 +10,15 @@ import asyncio
 import logging
 import os
 import threading
+import time
+import uuid
 
+import best_model
+import cletus_bot_turns as cbt
 import cletus_library
 import cletus_community_profile as ccp
 import cletus_discord_config as cdc
+import cletus_down_watch
 import cletus_greeting
 import cletus_reply
 import cletus_requests
@@ -69,6 +74,14 @@ async def refresh_connected_status(client, gateway):
     return unreachable
 
 
+def load_bot_turns(path=None):
+    '''Read the listed-bot table (bots.json) once and return the bot turn rule built on it. A missing or bad file gives an
+    empty table, so the gateway starts and no bot is answered.'''
+    if path is None:
+        path = os.path.join(os.path.expanduser('~'), '.config', 'cletus-discord', 'bots.json')
+    return cbt.BotTurns(cbt.load_table(path), time.monotonic)
+
+
 class CletusGateway:
     def __init__(self, channel_id, opt_in_role_id, on_allowed_event=None, extra_channel_ids=()):
         refuse_placeholder(channel_id)
@@ -83,6 +96,10 @@ class CletusGateway:
         self.file_task = _file_transcript_failure
         self._write_failing = False
         self._tasks = set()
+        self.bot_turns = None  # the listed-bot table with the bot turn rule; set once at startup
+        self.down_watch = None  # cletus_down_watch.DownWatch, set at startup; None when no watch is wired
+        self.client_loop = None  # the event loop the live client runs on, set in on_ready
+        self.discord_client = None  # the live client; replaced on each restart
 
     def _in_place(self, channel_id, parent_id):
         return ccp.in_place(None if channel_id is None else str(channel_id), None if parent_id is None else str(parent_id), self.place)
@@ -139,9 +156,20 @@ class CletusGateway:
         author = message.author
         content = message.content or ''
         if author.bot:
-            if bot_user_id is not None and str(author.id) == str(bot_user_id) and self._in_place(channel.id, parent):
-                self.record(channel.id, {'direction': 'out', 'content': content, 'user': str(author.id), 'kind': 'reply'})
+            if bot_user_id is not None and str(author.id) == str(bot_user_id):
+                # Cletus's own message is recorded when in place and never routed.
+                if self._in_place(channel.id, parent):
+                    self.record(channel.id, {'direction': 'out', 'content': content, 'user': str(author.id), 'kind': 'reply'})
+                return
+            # A listed bot addressed to Cletus is handled like a member; any other bot, or a webhook, is dropped.
+            if getattr(message, 'webhook_id', None) or self.bot_turns is None or not self.bot_turns.listed(channel.id, parent, author.id):
+                return
+            if cletus_reply.is_addressed_to_cletus(message, bot_user_id) and self.handle_event('message', channel.id, parent, message):
+                self.record(channel.id, {'direction': 'in', 'content': content, 'user': str(author.id), 'kind': 'message'})
             return
+        if self.bot_turns is not None and self._in_place(channel.id, parent):
+            # A person spoke in a handled channel: reset that channel's bot turn count, addressed or not.
+            self.bot_turns.note_human(channel.id)
         is_owner = str(author.id) == str(self.owner_user_id)
         words = content.split()
         if words and words[0] in (REMOVE_COMMAND, CONFIRM_COMMAND) and self._in_place(channel.id, parent):
@@ -200,10 +228,19 @@ class CletusGateway:
     def on_disconnect(self):
         cdc.set_status('disconnected', 'reconnecting')
         log.warning('Discord gateway disconnected; discord.py will reconnect')
+        self.mark_down()
 
     def on_resumed(self):
         # The status is set by refresh_connected_status, which checks the configured channels first.
         log.info('Discord gateway resumed after a drop')
+
+    def mark_down(self):
+        if self.down_watch is not None:
+            self.down_watch.mark_down()
+
+    def mark_up(self):
+        if self.down_watch is not None:
+            self.down_watch.mark_up()
 
 
 async def greet_new_member(gateway, member):
@@ -223,7 +260,9 @@ def build_discord_client(gateway):
 
     class CletusClient(discord.Client):
         async def on_ready(self):
+            gateway.client_loop = asyncio.get_running_loop()
             await refresh_connected_status(self, gateway)
+            gateway.mark_up()
             hook = getattr(self, '_on_ready_hook', None)
             if hook is not None:
                 await hook()
@@ -238,7 +277,9 @@ def build_discord_client(gateway):
             gateway.on_disconnect()
 
         async def on_resumed(self):
+            gateway.client_loop = asyncio.get_running_loop()
             await refresh_connected_status(self, gateway)
+            gateway.mark_up()
             gateway.on_resumed()
 
     # No reply may ping anyone, whatever the model writes.
@@ -253,14 +294,77 @@ def describe_failure(exc):
     return known.get(name, f'connection stopped ({name})')
 
 
-def start_in_background(client, token):
-    '''Run client.start(token) on its own event loop in a daemon thread. Called once, at app startup.'''
+def _new_discord_client(gateway, handler, config):
+    '''Build one live client: the handler's !ping client, the opt-in role button, and the gateway's client reference.'''
+    client = build_discord_client(gateway)
+    if hasattr(handler, 'reply'):
+        # io-ok: only stores the client object on the handler (the function make_handler returns); no model call, no reload
+        handler.client = client  # the handler's !ping command passes it to handle_ping_one_member
+    gateway.discord_client = client
+    if config['opt_in_role_id']:
+        _attach_role_button(client, gateway, config)
+    return client
+
+
+def file_down_task(description, due_date=None):
+    '''The friction writer for DownWatch: one task per outage, filed through the voice task filer.'''
+    cletus_voice.file_once(os.path.join(cletus_requests.state_dir(), 'down-' + uuid.uuid4().hex),
+                           'Cletus was down', description)
+
+
+def _now_text():
+    return time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())
+
+
+def _log_owner_post_failure(future):
+    if future.cancelled() or future.exception() is None:
+        return
+    log.error('Could not post a down or back notice to the owner: %s', type(future.exception()).__name__)
+
+
+def make_owner_alert_sender(gateway, post_to_owner):
+    '''A sync alert sender for DownWatch. It schedules the owner post on the live client loop and returns at once,
+    so it never blocks the loop it runs on. Raises when that loop is not running; DownWatch logs the failure.'''
+    def send(text):
+        loop = gateway.client_loop
+        if loop is None or not loop.is_running():
+            raise RuntimeError('the gateway loop is not running')
+        asyncio.run_coroutine_threadsafe(post_to_owner(text), loop).add_done_callback(_log_owner_post_failure)
+    return send
+
+
+def start_in_background(client, token, gateway=None, client_factory=None, stop_event=None, backoff=None):
+    '''Run client.start(token) on its own event loop in a daemon thread. After a failed start, wait and then start a fresh
+    client, until stop_event is set. The fresh client comes from client_factory, or from build_discord_client(gateway) when
+    only a gateway is given. With neither, the single start attempt runs once, as before.'''
+    if client_factory is None and gateway is not None:
+        def client_factory():
+            return build_discord_client(gateway)
+    min_seconds, max_seconds = backoff if backoff is not None else cdc.restart_backoff()
+    stop_event = stop_event if stop_event is not None else threading.Event()
+
     def _run():
-        try:
-            asyncio.run(client.start(token))
-        except Exception as exc:
-            cdc.set_status('error', describe_failure(exc))
-            log.error('Discord gateway stopped with an error: %s: %s', type(exc).__name__, str(exc).replace(token, '***'))
+        current = client
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                if attempt > 1:
+                    cdc.set_status('connecting', f'restart attempt {attempt}')
+                    current = client_factory()
+                asyncio.run(current.start(token))
+                return
+            except Exception as exc:
+                cdc.set_status('error', describe_failure(exc))
+                log.error('Discord gateway stopped with an error: %s: %s', type(exc).__name__, str(exc).replace(token, '***'))
+                if gateway is not None:
+                    gateway.mark_down()
+            if client_factory is None or stop_event.is_set():
+                return
+            delay = min(max_seconds, min_seconds * 2 ** min(attempt - 1, 20))
+            log.info('Discord gateway will try again in %g seconds', delay)
+            if stop_event.wait(timeout=delay):  # poll-ok: retry wait after a failed start, runs only while down
+                return
     cdc.set_status('connecting')
     thread = threading.Thread(target=_run, name='discord-gateway', daemon=True)
     thread.start()
@@ -276,16 +380,20 @@ def start_discord_gateway(config_path=None, on_allowed_event=None):
         cdc.set_status('off', str(exc))
         raise RuntimeError(f'Discord gateway not started: {exc}') from None
 
+    bot_turns = load_bot_turns()
     handler = on_allowed_event or cletus_reply.make_handler(config['owner_user_id'],
+                                                             bot_turns=bot_turns,
                                                              history_chars=config['history_chars'],
                                                              voice_file=config['voice_file'],
                                                              pools_dir=config['pools_dir'],
                                                              channel_pools=config['channel_pools'],
                                                              use_pools=True,
                                                              library=cletus_library.CONFIG,
-                                                             book=config['book'])
+                                                             book=config['book'],
+                                                             owner_generate=best_model.for_reply)
     gateway = CletusGateway(config['channel_id'], config['opt_in_role_id'], handler, config['extra_channel_ids'])
     gateway.owner_user_id = config['owner_user_id']
+    gateway.bot_turns = bot_turns
     try:
         cletus_transcripts.set_transcript_dir(cdc.get_transcript_dir(config_path))
         gateway.recording = True
@@ -296,23 +404,23 @@ def start_discord_gateway(config_path=None, on_allowed_event=None):
     ccp.PLACE['channel_id'] = config['channel_id']
     ccp.PLACE['channel_ids'] = list(config['extra_channel_ids'])
     try:
-        client = build_discord_client(gateway)
+        client = _new_discord_client(gateway, handler, config)
     except ImportError:
         cdc.set_status('off', 'discord.py is not installed')
         raise RuntimeError('Discord gateway not started: discord.py is not installed.') from None
-    if hasattr(handler, 'reply'):
-        # io-ok: only stores the client object on the handler (the function make_handler returns); no model call, no reload
-        handler.client = client  # the handler's !ping command passes it to handle_ping_one_member
-
     async def _post_to_owner(text):
-        # A plain message in the owner's channel (the configured clankers channel).
-        channel = client.get_channel(int(config['channel_id'])) or await client.fetch_channel(int(config['channel_id']))
+        # A plain message in the owner's channel (the configured clankers channel), on the live client.
+        live = gateway.discord_client
+        channel = live.get_channel(int(config['channel_id'])) or await live.fetch_channel(int(config['channel_id']))
         await channel.send(text)
     gateway.notify_owner = _post_to_owner
+    gateway.down_watch = cletus_down_watch.DownWatch(_now_text, make_owner_alert_sender(gateway, _post_to_owner), file_down_task)
 
-    if config['opt_in_role_id']:
-        _attach_role_button(client, gateway, config)
-    return start_in_background(client, config['token']), gateway
+    def _fresh_client():
+        return _new_discord_client(gateway, handler, config)
+    return start_in_background(client, config['token'], gateway=gateway, client_factory=_fresh_client,
+                               backoff=(config.get('restart_min_seconds', cdc.RESTART_MIN_DEFAULT),
+                                       config.get('restart_max_seconds', cdc.RESTART_MAX_DEFAULT))), gateway
 
 
 def _attach_role_button(client, gateway, config):

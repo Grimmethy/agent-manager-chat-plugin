@@ -319,7 +319,7 @@ def request_body(payload, model):
 def _default_post(body):
     """POST to Ollama's /api/chat and yield each streamed JSON line."""
     req = urllib.request.Request(
-        f"{ollama_client.OLLAMA_URL}/api/chat",
+        f"{ollama_client.base_url()}/api/chat",
         data=json.dumps(body).encode("utf-8"),
         headers={"Content-Type": "application/json"},
         method="POST",

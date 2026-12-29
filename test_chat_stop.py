@@ -8,6 +8,7 @@ Run: .venv/bin/python -m unittest test_chat_stop -v
 import json
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -131,6 +132,62 @@ class RouteTest(unittest.TestCase):
             yield {"type": "final", "session": chat_sessions.get_session(storage, sid)}
         status, frames = self._post(fake)
         self.assertEqual([f["type"] for f in frames], ["chunk", "final"])
+
+    def _closed_page(self, fake):
+        """Post a message, read one frame, close the response as a browser that goes away does. Returns the event that is set when the turn ends."""
+        ended = threading.Event()
+        real_clear = chat_sessions._clear_stop_event
+
+        def clear(sid):
+            real_clear(sid)
+            ended.set()
+        for p in (mock.patch.object(chat_sessions, "get_session", return_value=_session()),
+                  mock.patch.object(chat_sessions, "stream_message", side_effect=fake),
+                  mock.patch.object(chat_sessions, "_clear_stop_event", side_effect=clear)):
+            p.start()
+            self.addCleanup(p.stop)
+        resp = self.client.post(f"/api/chat/{SID}/message", json={"message": "hi"}, buffered=False)
+        self.assertIn(b"chunk", next(iter(resp.response)))
+        resp.close()
+        return ended
+
+    def test_a_page_that_closes_does_not_end_the_turn(self):
+        go = threading.Event()
+        seen = []
+
+        def fake(storage, sid, message):
+            try:
+                yield {"type": "chunk", "text": "a"}
+                go.wait(10)
+                seen.append("answered")
+                yield {"type": "final", "session": None}
+                seen.append("finished")
+            except GeneratorExit:
+                seen.append("cut off")
+                raise
+        ended = self._closed_page(fake)
+        go.set()
+        self.assertTrue(ended.wait(10), "the turn ends by itself after the page is gone")
+        self.assertEqual(seen, ["answered", "finished"])
+
+    def test_stop_still_ends_a_turn_whose_page_is_gone(self):
+        go = threading.Event()
+        seen = []
+
+        def fake(storage, sid, message):
+            try:
+                yield {"type": "chunk", "text": "a"}
+                go.wait(10)
+                yield {"type": "chunk", "text": "b"}
+                seen.append("went on")
+            except GeneratorExit:
+                seen.append("cut off")
+                raise
+        ended = self._closed_page(fake)
+        self.assertEqual(self.client.post(f"/api/chat/{SID}/stop").status_code, 200)
+        go.set()
+        self.assertTrue(ended.wait(10))
+        self.assertEqual(seen, ["cut off"])
 
     def test_stop_while_waiting_for_the_gpu_never_starts_the_model(self):
         started = []

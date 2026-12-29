@@ -17,6 +17,14 @@
 .handler-page-error { color: #e5534b; margin-top: 4px; }
 .handler-page-empty { margin: 4px 0; opacity: 0.7; }
 
+/* 375 px phone width: one column, tap-sized summary, no hover-only reveal, no wide table. */
+@media (max-width: 375px) {
+  .handler-page { padding: 4px 8px; }
+  .handler-page summary { display: block; min-height: 44px; line-height: 44px; }
+  .handler-page-requests { display: flex; flex-direction: column; }
+  .handler-page-request { padding: 6px 0; }
+}
+
 .handler-page-requests { max-width: 100%; }
 .handler-page-request {
   padding: 4px 0;

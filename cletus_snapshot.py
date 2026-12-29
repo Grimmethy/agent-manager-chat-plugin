@@ -12,10 +12,12 @@ import asyncio
 import logging
 import os
 import re
+import threading
 
 import cletus_history
 import cletus_orders
 import cletus_requests
+import cletus_transcripts
 import outgoing_filter
 
 log = logging.getLogger('cletus_snapshot')
@@ -291,6 +293,28 @@ def parse(text):
     return first[1].strip() if len(first) > 1 else ''
 
 
+HANDOFF_EVENT_THREAD = 'handoff-events'  # the history thread the handoff block and unreadable events are written to
+_handoff_lock = threading.Lock()
+_handoff_event_count = 0  # handoff events written by this process
+
+
+def _record_handoff_event(message_id, kind, path, reason):
+    '''Append one handoff event to the history and count it. The event holds only the message id, path and reason, never the
+    text. A failure is logged; it changes nothing about the block decision the caller already made.'''
+    global _handoff_event_count
+    try:
+        event = {'direction': 'in', 'user': 'cletus_snapshot', 'content': kind, 'message_id': str(message_id), 'path': path,
+                 'reason': reason}
+        status = cletus_transcripts.safe_append_event(HANDOFF_EVENT_THREAD, event, alert=None, file_failure=None)
+        if status != cletus_transcripts.STATUS_OK:
+            log.error('Cletus could not write a %s event for message %s', kind, message_id)
+            return
+        with _handoff_lock:
+            _handoff_event_count += 1
+    except Exception:
+        log.exception('Cletus could not record a %s event for message %s', kind, message_id)
+
+
 def _privacy_ready():
     try:
         outgoing_filter.check('ready')
@@ -308,6 +332,7 @@ async def handle(message, owner_id, send, tripped):
         return False
     text = await _command_text(message, owner_id)
     if text is None:
+        _record_handoff_event(message.id, 'handoff_unreadable', 'file', 'unreadable')
         await send(message, UNREAD_LONG)
         return True
     title = parse(text)
@@ -318,22 +343,30 @@ async def handle(message, owner_id, send, tripped):
     if not _privacy_ready():
         await send(message, outgoing_filter.UNAVAILABLE_NOTICE)
         return True
-    content = (message.content or '').strip()
-    if content and tripped(content, str(message.id)):
+    text = await message_text(message)
+    path = 'typed' if (getattr(message, 'content', '') or '').strip() else 'file'
+    reason = None
+    try:
+        if bool(text) and tripped(text, str(message.id)):
+            reason = 'check_rejected'
+    except Exception:
+        log.exception('Cletus privacy check failed on a !handoff; it was not passed on')
+        reason = 'check_error'
+    if reason:
+        _record_handoff_event(message.id, 'handoff_blocked', path, reason)
         await send(message, TRIPPED)
         return True
-    await send(message, await _hand_off(message, owner_id, title))
+    await send(message, await _hand_off(message, owner_id, title, words=text))
     return True
 
 
-async def _hand_off(message, owner_id, title):
+async def _hand_off(message, owner_id, title, words):
     '''Save the discussion and file it. Returns the fixed sentence that says what happened.'''
     try:
         history, problems = await _discussion(message, owner_id)
         files = await attachments(message)
         if not all(complete for _name, _text, complete in files):
             problems.append('part of an attachment')
-        words = f'{COMMAND} {title}'.strip()
         await asyncio.to_thread(file_request, message, words, history, files, title=title, problems=problems, need_context=True)
         waiting = cletus_requests.handler_waiting()
     except OSError:

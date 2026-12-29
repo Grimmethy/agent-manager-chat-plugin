@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { holderName, questionRows, answerRow, answerWords, replyRole, createQuestionWatcher } from '../static/question-view.js';
+import { holderName, questionRows, answerRow, answerWords, heldRowWords, refusalWords, replyRole, createQuestionWatcher } from '../static/question-view.js';
 
 const read = (name) => readFileSync(new URL('../static/' + name, import.meta.url), 'utf8');
 const chatJs = read('chat.js');
@@ -30,6 +30,31 @@ test('a missing field gives empty words and a malformed timestamp gives an empty
     assert.equal(answerWords({ who: 'owner', text: 't', iso: 'not a time' }, now).age, '');
     assert.equal(answerWords({ who: 'owner', text: 't', iso: '2026-12-20T14:00:00Z' }, 'bad').age, '');
   });
+});
+
+test('a refusal with a reason shows that reason unchanged', () => {
+  assert.equal(refusalWords('refused', 'Question not sent: down'), 'Question not sent: down');
+});
+
+test('a refusal with no reason says the typed text is kept', () => {
+  assert.equal(refusalWords('refused', ''), 'Not sent. Your text is kept.');
+  assert.equal(refusalWords('refused', undefined), 'Not sent. Your text is kept.');
+  assert.equal(refusalWords('refused', null), 'Not sent. Your text is kept.');
+});
+
+test('a held row has its labels, placeholder, and sender, text and age, and never throws', () => {
+  const now = Date.parse('2026-12-20T14:30:00Z');
+  const words = heldRowWords({ who: 'ceo', text: 'Use 7420.', iso: '2026-12-20T14:02:00Z' }, now);
+  assert.equal(words.sender, 'the CEO');
+  assert.equal(words.text, 'Use 7420.');
+  assert.equal(words.age, '28 min ago');
+  assert.equal(words.open, 'Open');
+  assert.equal(words.answer, 'Answer as developer');
+  assert.equal(words.passUp, 'Pass up');
+  assert.equal(typeof words.placeholder, 'string');
+  assert.ok(words.placeholder.length > 0);
+  assert.doesNotThrow(() => heldRowWords({}, now));
+  assert.doesNotThrow(() => heldRowWords(null, now));
 });
 
 test('holders are named as people read them', () => {
