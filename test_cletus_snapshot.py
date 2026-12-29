@@ -131,6 +131,23 @@ class HandoffTests(SnapshotBase):
         self.assertEqual(rq.open_requests()[0]['title'], 'big idea')
         self.assertIn('detail detail', self.context())
 
+    def test_the_typed_text_wins_over_a_message_txt_file(self):
+        msg = sent('!handoff from the text', files=[attached('!handoff from the file')])
+        self.assertEqual(self.run_one(msg), cr.cletus_orders.QUEUED)
+        self.assertEqual(rq.open_requests()[0]['title'], 'from the text')
+
+    def test_a_handoff_file_keeps_its_whole_text_in_the_context_file(self):
+        body = 'detail ' * 5000 + 'the-last-line-of-the-file'
+        msg = sent('', files=[attached('!handoff big idea\n' + body)])
+        self.assertEqual(self.run_one(msg), cr.cletus_orders.QUEUED)
+        self.assertIn('the-last-line-of-the-file', self.context())
+
+    def test_only_the_first_line_of_a_handoff_file_is_the_title(self):
+        msg = sent('', files=[attached('!handoff\nthe body line')])
+        self.assertEqual(self.run_one(msg), cr.cletus_orders.QUEUED)
+        self.assertEqual(rq.open_requests()[0].get('title', ''), '')
+        self.assertIn('the body line', self.context())
+
     def test_a_member_can_never_trigger_it(self):
         for msg in (sent('!handoff Cletus', author=333), sent('', author=333, files=[attached('!handoff')])):
             self.assertEqual(self.run_one(msg), '')
