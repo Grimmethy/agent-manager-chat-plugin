@@ -7,6 +7,7 @@ Run: python3 -m unittest tests.test_chat_duty -v
 """
 import json
 import math
+import tempfile
 import sys
 import unittest
 from pathlib import Path
@@ -14,6 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+import chat_sessions  # noqa: E402
 import cletus_profiles  # noqa: E402
 
 MIN_DISTANCE = 30  # CIE76 units
@@ -68,6 +70,35 @@ class DevManagerTest(unittest.TestCase):
         reserved = [r['colour'] for r in self.data['reserved']]
         for other in others + reserved:
             self.assertGreaterEqual(_distance(mine, other), MIN_DISTANCE, f'{mine} is too close to {other}')
+
+
+class ChatDutyTest(unittest.TestCase):
+    def _chat(self, storage, profession):
+        s = chat_sessions._new_session([], storage, 'test', 'test-model', 'low')
+        s['profession'] = profession
+        s['transcript'] = [{'role': 'user', 'text': 'hello'}, {'role': 'assistant', 'text': 'hi'}]
+        chat_sessions._write_session(storage, s)
+        return s['id']
+
+    def test_listed_duty_is_stored_and_unlisted_duty_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            storage = Path(d)
+            sid = self._chat(storage, 'dev-manager')
+            self.assertIn('session', chat_sessions.set_duty(storage, sid, 'Unblocker'))
+            self.assertEqual(chat_sessions._read_session(storage, sid)['duty'], 'Unblocker')
+            self.assertIn('refused', chat_sessions.set_duty(storage, sid, 'First Failure'))
+            self.assertEqual(chat_sessions._read_session(storage, sid)['duty'], 'Unblocker')
+
+    def test_setting_role_and_duty_keeps_message_count_and_text(self):
+        with tempfile.TemporaryDirectory() as d:
+            storage = Path(d)
+            sid = self._chat(storage, 'developer')
+            before = chat_sessions._read_session(storage, sid)['transcript']
+            self.assertIn('session', chat_sessions.set_duty(storage, sid, 'First Failure'))
+            after = chat_sessions._read_session(storage, sid)
+            self.assertEqual(after['duty'], 'First Failure')
+            self.assertEqual(len(after['transcript']), len(before))
+            self.assertEqual(after['transcript'], before)
 
 
 if __name__ == '__main__':
