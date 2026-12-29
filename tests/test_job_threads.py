@@ -1,7 +1,7 @@
-"""FF-6 step 2: job progress and final message builders.
+'''FF-6 job progress/final builders and the job thread handler.
 
-Run: python3 -m unittest tests.test_job_threads
-"""
+Run: .venv/bin/python -m unittest tests.test_job_threads
+'''
 import sys
 import unittest
 from pathlib import Path
@@ -9,8 +9,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import job_messages  # noqa: E402
+import job_threads  # noqa: E402
 
 CONFIG = {'owner_id': '42'}
+THREAD_CONFIG = {
+    'owner_id': '42',
+    'clankers_channel_id': 'clankers-1',
+    'private_channel_id': 'private-1',
+}
 
 
 def event(state, **extra):
@@ -77,6 +83,125 @@ class ProgressTextTest(unittest.TestCase):
     def test_owner_mention_comes_from_config(self):
         text = job_messages.build_progress_text(event('merged'), CONFIG)
         self.assertIn('<@42>', text)
+
+
+class FakeDiscord:
+    def __init__(self, log, thread_id='thread-1', error=None):
+        self.log = log
+        self.thread_id = thread_id
+        self.error = error
+        self.created = []
+        self.posts = []
+
+    def create_thread(self, channel_id, name):
+        self.created.append((channel_id, name))
+        if self.error is not None:
+            raise self.error
+        return self.thread_id
+
+    def post_message(self, channel_id, text):
+        self.log.append('post')
+        self.posts.append((channel_id, text))
+
+
+class FakeStore:
+    def __init__(self, log):
+        self.log = log
+        self.threads = {}
+        self.errors = {}
+        self.set_calls = 0
+
+    def get_thread_id(self, job_id):
+        return self.threads.get(job_id)
+
+    def set_thread_id(self, job_id, thread_id):
+        self.log.append('set')
+        self.set_calls += 1
+        self.threads[job_id] = thread_id
+
+    def record_thread_error(self, job_id, reason):
+        self.errors[job_id] = reason
+
+
+class HandleTaskEventTest(unittest.TestCase):
+    def setUp(self):
+        self.log = []
+        self.discord = FakeDiscord(self.log)
+        self.store = FakeStore(self.log)
+
+    def test_repeated_event_for_same_job_creates_one_thread(self):
+        job_threads.handle_task_event(event('building'), THREAD_CONFIG,
+                                      self.discord, self.store)
+        job_threads.handle_task_event(event('in_review'), THREAD_CONFIG,
+                                      self.discord, self.store)
+        self.assertEqual(len(self.discord.created), 1)
+        self.assertEqual(self.store.set_calls, 1)
+        self.assertEqual([c for c, _ in self.discord.posts],
+                         ['thread-1', 'thread-1'])
+
+    def test_stored_thread_is_reused_without_create(self):
+        self.store.threads['job-7'] = 'thread-old'
+        job_threads.handle_task_event(event('building'), THREAD_CONFIG,
+                                      self.discord, self.store)
+        self.assertEqual(self.discord.created, [])
+        self.assertEqual(self.discord.posts[0][0], 'thread-old')
+
+    def test_thread_id_is_stored_before_progress_post(self):
+        job_threads.handle_task_event(event('building'), THREAD_CONFIG,
+                                      self.discord, self.store)
+        self.assertEqual(self.log[0], 'set')
+        self.assertEqual(self.log[1], 'post')
+
+    def test_public_progress_is_built_by_job_messages(self):
+        job_threads.handle_task_event(event('building'), THREAD_CONFIG,
+                                      self.discord, self.store)
+        self.assertEqual(
+            self.discord.posts[0],
+            ('thread-1', job_messages.build_progress_text(
+                event('building'), THREAD_CONFIG)))
+
+    def test_merged_public_job_also_posts_final_text(self):
+        ev = event('merged', merged_summary='done')
+        job_threads.handle_task_event(ev, THREAD_CONFIG,
+                                      self.discord, self.store)
+        self.assertEqual(self.discord.posts[1],
+                         ('thread-1', job_messages.build_final_text(ev)))
+
+    def test_private_job_opens_no_thread_and_posts_only_to_private(self):
+        ev = event('building', private=True)
+        job_threads.handle_task_event(ev, THREAD_CONFIG, self.discord, self.store)
+        self.assertEqual(self.discord.created, [])
+        self.assertEqual(self.store.set_calls, 0)
+        self.assertEqual(self.store.threads, {})
+        self.assertEqual(self.discord.posts, [(
+            'private-1',
+            job_messages.build_progress_text(ev, THREAD_CONFIG))])
+
+    def test_thread_failure_posts_to_source_and_records_reason(self):
+        self.discord.error = RuntimeError('discord 500')
+        job_threads.handle_task_event(event('building'), THREAD_CONFIG,
+                                      self.discord, self.store)
+        self.assertEqual(self.discord.posts, [(
+            'chan-1',
+            job_messages.build_progress_text(event('building'), THREAD_CONFIG))])
+        self.assertEqual(self.store.errors, {'job-7': 'discord 500'})
+        self.assertEqual(self.store.threads, {})
+        self.assertEqual(len(self.discord.created), 1)
+
+    def test_thread_returning_no_id_is_a_failure(self):
+        self.discord.thread_id = None
+        job_threads.handle_task_event(event('building'), THREAD_CONFIG,
+                                      self.discord, self.store)
+        self.assertEqual(self.discord.posts[0][0], 'chan-1')
+        self.assertEqual(self.store.errors,
+                         {'job-7': 'create_thread returned no id'})
+
+    def test_unknown_state_raises_before_any_call(self):
+        with self.assertRaises(ValueError):
+            job_threads.handle_task_event(event('bogus'), THREAD_CONFIG,
+                                          self.discord, self.store)
+        self.assertEqual(self.discord.created, [])
+        self.assertEqual(self.discord.posts, [])
 
 
 if __name__ == '__main__':
