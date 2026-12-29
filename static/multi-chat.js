@@ -363,7 +363,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       // lives in static/chat.css: one horizontal row, --strip-visible panes per screen.
       '.multi-chat-host { flex:1; min-height:0; overflow:hidden; position:relative; display:flex; flex-direction:column; }' +
       '.multi-chat-pane-body { flex:1; min-height:0; overflow-y:auto; }' +
-      '.multi-chat-minis { flex:0 0 auto; max-width:100%; box-sizing:border-box; padding:0 12px; overflow:hidden; }' +
+      '.multi-chat-minis { flex:0 0 auto; max-width:100%; min-width:0; box-sizing:border-box; padding:0 12px; overflow-x:auto; overflow-y:hidden; }' +
       '.mini-error { margin:4px 0; font-size:12px; opacity:0.85; }' +
       '.multi-chat-placeholder { border:2px dashed var(--border,#ccc); border-radius:8px; align-items:center; justify-content:center; background:transparent; }';
     document.head.appendChild(style);
