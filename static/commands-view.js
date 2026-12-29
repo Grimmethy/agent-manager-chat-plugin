@@ -22,15 +22,18 @@ function argvText(argv) {
 
 function proposalHtml(p) {
   const status = Object.prototype.hasOwnProperty.call(STATUS_TEXT, p.status) ? p.status : 'pending';
-  const actions = status === 'pending'
+  // A pending proposal without a digest cannot be sent: the owner must reload to see its current wording.
+  const sendable = status === 'pending' && typeof p.digest === 'string' && p.digest !== '';
+  const statusText = status === 'pending' && !sendable ? 'Reload to see the current wording -- nothing has run.' : STATUS_TEXT[status];
+  const actions = sendable
     ? `<div class="cmd-actions"><button type="button" class="action cmd-confirm">Confirm and run</button><button type="button" class="secondary cmd-deny">Deny</button></div>`
     : '';
-  return `<div class="cmd-card cmd-${status}" data-proposal="${esc(p.proposalId)}" data-status="${status}">`
+  return `<div class="cmd-card cmd-${status}" data-proposal="${esc(p.proposalId)}" data-status="${status}" data-digest="${esc(p.digest || '')}">`
     + '<div class="cmd-head">Command proposed</div>'
     + `<code class="cmd-argv">${esc(argvText(p.argv))}</code>`
     + `<div class="cmd-meta">in ${esc(p.repo)}</div>`
     + (p.why ? `<div class="cmd-why">${esc(p.why)}</div>` : '')
-    + `<div class="cmd-status">${esc(STATUS_TEXT[status])}</div>`
+    + `<div class="cmd-status">${esc(statusText)}</div>`
     + actions
     + '</div>';
 }

@@ -27,6 +27,11 @@ def compute_digest(kind: str, repo: str, argv, why: str) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def current_digest(proposal: dict) -> str:
+    """The digest of the command as it is stored NOW. A stored digest is not proof: it says what the command was when it was proposed."""
+    return compute_digest(proposal.get("kind"), proposal["repo"], proposal["argv"], proposal["why"])
+
+
 def record_proposals(entry: dict, proposals) -> None:
     """Stores core's accepted proposals ([{proposalId, repo, argv, why}]) on the assistant entry as pending; junk entries are skipped."""
     stored = []

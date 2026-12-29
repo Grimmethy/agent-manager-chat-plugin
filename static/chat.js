@@ -871,10 +871,17 @@ class ChatPane {
     const card = btn.closest('.cmd-card');
     if (!card) return;
     const confirm = btn.classList.contains('cmd-confirm');
+    const digest = card.dataset.digest || '';
+    if (!digest) {
+      showToast('Reload to see the current wording');
+      return;
+    }
     for (const b of card.querySelectorAll('button')) b.disabled = true;
     btn.textContent = confirm ? 'Running...' : 'Denying...';
     try {
-      const resp = await fetch(`api/chat/${encodeURIComponent(this.session.id)}/command/${encodeURIComponent(card.dataset.proposal)}/${confirm ? 'confirm' : 'deny'}`, { method: 'POST' });
+      const resp = await fetch(`api/chat/${encodeURIComponent(this.session.id)}/command/${encodeURIComponent(card.dataset.proposal)}/${confirm ? 'confirm' : 'deny'}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ digest }),
+      });
       const body = await resp.json().catch(() => ({}));
       if (!resp.ok) throw new Error(body.description || `HTTP ${resp.status}`);
       this.setSession(body.session);
