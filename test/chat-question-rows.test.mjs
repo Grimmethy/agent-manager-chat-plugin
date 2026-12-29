@@ -96,3 +96,35 @@ test('a non-string questionId falls back to the string id', () => {
   const html = toAnswerRowsHtml([{ ...item, questionId: 7, id: 'q-3' }], now, 's1').join('');
   assert.ok(html.includes('data-question-id="q-3"'), html);
 });
+
+// renderQuestions is a class method. Lift it the same way and run it in a vm context, so the toAnswerUnavailable branch is checked by what it renders, not by its source text.
+const renderQuestionsSrc = (() => {
+  const start = src.indexOf('  renderQuestions(note, toAnswer, toAnswerUnavailable) {');
+  assert.notEqual(start, -1, 'renderQuestions must exist');
+  return src.slice(start, src.indexOf('\n  }\n', start)) + '\n  }';
+})();
+const renderQuestions = vm.runInNewContext(
+  lift('escapeHtml') + '\n' + lift('toAnswerRowsHtml') + '\n;({\n' + renderQuestionsSrc + '\n}).renderQuestions',
+  { heldRowWords, questionRows: () => [] },
+);
+
+function renderWith(toAnswer, unavailable, note) {
+  const strip = { hidden: true, innerHTML: '' };
+  renderQuestions.call({ questionStrip: strip, questions: [], answering: false, sessionId: 's1' }, note, toAnswer, unavailable);
+  return strip;
+}
+
+test('renderQuestions with toAnswerUnavailable true shows the unavailable message and no held rows', () => {
+  const strip = renderWith([item], true, 'down');
+  assert.ok(strip.innerHTML.includes('Who holds it could not be read: down'), strip.innerHTML);
+  assert.ok(!strip.innerHTML.includes('chat-held-row'), strip.innerHTML);
+  assert.equal(strip.hidden, false);
+});
+
+test('renderQuestions with toAnswerUnavailable false or absent renders the held rows', () => {
+  for (const flag of [false, undefined]) {
+    const strip = renderWith([item], flag, undefined);
+    assert.ok(strip.innerHTML.includes('class="chat-question-row chat-held-row"'), strip.innerHTML);
+    assert.ok(!strip.innerHTML.includes('could not be read'), strip.innerHTML);
+  }
+});
