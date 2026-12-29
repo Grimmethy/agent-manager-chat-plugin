@@ -110,8 +110,10 @@ class CletusHandlerSkillPageTest(unittest.TestCase):
     def test_the_profile_names_the_chat_handler_skill_page_and_it_exists(self):
         profile, why = cletus_profiles.load_profile(PROFILE_PATH)
         self.assertIsNone(why)
-        self.assertIn('skills/chat-handler', profile['startingPages'])
+        self.assertEqual(profile['startingPages'], ['skills/chat-handler'])
         self.assertTrue(os.path.isfile(os.path.join(ROOT, 'skills', 'chat-handler.md')))
+        with open(os.path.join(ROOT, 'skills', 'chat-handler.md'), encoding='utf-8') as f:
+            self.assertTrue(f.read().strip(), 'skills/chat-handler.md is blank')
 
     def test_the_page_present_is_in_the_loaded_context(self):
         with open(os.path.join(self.skills, 'chat-handler.md'), 'w', encoding='utf-8') as f:
@@ -120,6 +122,22 @@ class CletusHandlerSkillPageTest(unittest.TestCase):
         self.assertIsNone(note)
         self.assertIn('HANDLER-SKILL-BODY', text)
         self.assertIn('[skills/chat-handler]', text)
+
+    def test_the_page_body_follows_its_label_in_the_loaded_text(self):
+        with open(os.path.join(self.skills, 'chat-handler.md'), 'w', encoding='utf-8') as f:
+            f.write('HANDLER-SKILL-BODY')
+        text, note = self.load()
+        self.assertIsNone(note)
+        self.assertEqual(text, self.pc.HEADER + '\n\n### chat-handler [skills/chat-handler]\n\nHANDLER-SKILL-BODY')
+
+    def test_another_profession_does_not_get_the_handler_page(self):
+        with open(os.path.join(self.skills, 'chat-handler.md'), 'w', encoding='utf-8') as f:
+            f.write('HANDLER-SKILL-BODY')
+        session = {'profession': 'developer', 'persona': self.session['persona']}
+        text, note = self.pc.load(session, profiles_dir=self.profiles, skills_dir=self.skills)
+        self.assertIsNone(note)
+        self.assertEqual(text, '')
+        self.assertNotIn('HANDLER-SKILL-BODY', text)
 
     def test_the_page_missing_gives_the_base_page_only_and_the_reason_on_every_load(self):
         for _ in range(2):

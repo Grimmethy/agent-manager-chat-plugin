@@ -71,6 +71,27 @@ class DropRepeatedCloserTests(unittest.TestCase):
         self.assertEqual(echo.drop_repeated_closer(statement, ["what's next on your mind"]), statement)
 
 
+class GuardClosingQuestionTests(unittest.TestCase):
+    def test_three_replies_in_order_through_guard_keep_the_question_once(self):
+        r1 = "Good lunch. What's next on your mind?"
+        r2 = "Long walk. What's next on your mind?"
+        r3 = "Tea time. What's next on your mind?"
+        recent = []
+        guarded = echo.guard(model(r1, r2, r3), 'what next?', '', recent)
+        with self.assertLogs('cletus_echo', level='INFO') as logs:
+            for _ in range(3):
+                recent.append(guarded('p', num_predict=1)['response'])
+        self.assertEqual(recent, [r1, 'Long walk.', 'Tea time.'])
+        info = [record for record in logs.records if record.levelname == 'INFO']
+        self.assertEqual(len(info), 2)
+        self.assertIn("What's next on your mind?", logs.output[0])
+
+    def test_guard_without_recent_replies_keeps_the_question(self):
+        text = "Long walk. What's next on your mind?"
+        guarded = echo.guard(model(text), SAID)
+        self.assertEqual(guarded('p', num_predict=1)['response'], text)
+
+
 class StripTests(unittest.TestCase):
     def test_a_copy_of_the_message_at_the_start_is_cut(self):
         for copy in (SAID, SAID.upper(), '"can you check what the queue is doing?"', '> can you check what the queue is doing?',
@@ -294,6 +315,45 @@ class NumberTests(unittest.TestCase):
         self.assertEqual(echo.numbers('1,200 tasks, 3.5 hours'), ['1,200', '3.5'])
         self.assertEqual(echo.numbers('1. first\n2) second'), [])
         self.assertEqual(echo.numbers('Done on 1.'), ['1'])
+
+
+class ModeBranchTests(unittest.TestCase):
+    '''Pins each branch of asks_again and guard with exact outputs. Stub generators only; no model client is imported.'''
+
+    def test_asks_again_is_true_for_a_repeat_request_and_false_otherwise(self):
+        self.assertTrue(echo.asks_again('can you repeat that?'))
+        self.assertTrue(echo.asks_again('please resend it'))
+        self.assertTrue(echo.asks_again('say that again'))
+        self.assertFalse(echo.asks_again(SAID))
+        self.assertFalse(echo.asks_again(''))
+        self.assertFalse(echo.asks_again(None))
+
+    def test_a_reply_that_does_not_echo_the_prompt_passes_through_unchanged(self):
+        generate = model('All quiet.')
+        guarded = echo.guard(generate, SAID, '', [])
+        result = guarded('X\n\nCletus:', num_predict=5)
+        self.assertEqual(result['response'], 'All quiet.')
+        self.assertEqual(len(generate.calls), 1)
+
+    def test_an_echoed_prompt_gives_the_exact_notice_wording(self):
+        generate = model(SAID, SAID)
+        with self.assertLogs('cletus_echo', 'WARNING'):
+            result = echo.guard(generate, SAID)('X\n\nCletus:', num_predict=5)['response']
+        self.assertEqual(result, '(I only repeated your message back instead of answering it, so I did not post that. Please try again.)')
+        self.assertEqual(len(generate.calls), 2)
+
+    def test_a_repeated_earlier_post_gives_the_exact_repeat_notice_wording(self):
+        generate = model(EARLIER, EARLIER)
+        with self.assertLogs('cletus_echo', 'WARNING'):
+            result = echo.guard(generate, SAID, own(EARLIER))('X\n\nCletus:', num_predict=5)['response']
+        self.assertEqual(result, '(I only had one of my earlier replies again, not an answer to this message, so I did not post it. Please try again.)')
+        self.assertEqual(len(generate.calls), 2)
+
+    def test_an_earlier_post_is_allowed_when_the_message_asks_for_it_again(self):
+        generate = model(EARLIER)
+        result = echo.guard(generate, 'please repeat that', own(EARLIER))('X\n\nCletus:', num_predict=5)['response']
+        self.assertEqual(result, EARLIER)
+        self.assertEqual(len(generate.calls), 1)
 
 
 if __name__ == '__main__':

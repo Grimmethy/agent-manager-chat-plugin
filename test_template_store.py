@@ -147,6 +147,47 @@ class TemplateStoreTests(unittest.TestCase):
             self.assertEqual(p["status"], "failed")
             self.assertIn("missing", p["message"])
 
+    def _many_blocks(self, n):
+        names = ["alpha", "bravo", "charlie", "delta"]
+        return "\n\n".join(
+            f"SAVE-TEMPLATE: scene | room {names[i]}\nempty room {names[i]}, wide establishing view, rows of desks, chalkboard\nEND-TEMPLATE"
+            for i in range(n))
+
+    def test_per_turn_cap_keeps_first_blocks_and_notes_the_rest(self):
+        text, props = ts.extract_proposals(self._many_blocks(4))
+        self.assertEqual(len(props), ts.MAX_BLOCKS_PER_TURN)
+        self.assertEqual([p["key"] for p in props], ["room alpha", "room bravo", "room charlie"])
+        self.assertIn("1 more were dropped", text)
+
+    def test_exactly_cap_blocks_has_no_dropped_note(self):
+        text, props = ts.extract_proposals(self._many_blocks(ts.MAX_BLOCKS_PER_TURN))
+        self.assertEqual(len(props), ts.MAX_BLOCKS_PER_TURN)
+        self.assertNotIn("dropped", text)
+
+    def test_app_refusal_is_reported_not_success(self):
+        with mock.patch.object(ts.requests, "post", side_effect=[
+            FakeResp({"value": ""}),                      # initial get: empty
+            FakeResp({"error": "entry too long"}, status=400),  # add refused
+        ]) as post:
+            out = ts.save_template({"kind": "scene", "key": "classroom",
+                                   "text": "a classroom with many desks and a chalkboard"})
+        self.assertFalse(out["ok"])
+        self.assertTrue(out["message"].startswith("PromptForge refused it:"), out["message"])
+        self.assertIn("entry too long", out["message"])
+        self.assertEqual(post.call_count, 2)
+
+    def test_success_message_names_kind_key_app_and_location(self):
+        text = "a classroom with many desks and a chalkboard"
+        with mock.patch.object(ts.requests, "post", side_effect=[
+            FakeResp({"value": ""}),
+            FakeResp({"saved": True}),
+            FakeResp({"value": text}),
+        ]):
+            out = ts.save_template({"kind": "scene", "key": "classroom", "text": text})
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["message"],
+                         "Saved scene template 'classroom' to PromptForge -- it now appears in the Setting dropdown.")
+
 
 if __name__ == "__main__":
     unittest.main()

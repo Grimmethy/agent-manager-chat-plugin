@@ -96,6 +96,18 @@ def _index(config, package):
     return {p['slug']: p.get('title') or p['slug'] for p in pages if p.get('readable')}
 
 
+def _shares(lengths, room):
+    '''How many characters each page gets out of `room`. A page no longer than an equal share gets it whole; what that leaves
+    goes on to the longer pages, so the room is shared and none is wasted.'''
+    shares = [0] * len(lengths)
+    left = room
+    order = sorted(range(len(lengths)), key=lambda i: lengths[i])
+    for done, i in enumerate(order):
+        shares[i] = min(lengths[i], max(0, left) // (len(order) - done))
+        left -= shares[i]
+    return shares
+
+
 def _open(config, package, slug):
     return _run(config, package, 'package-open', slug, '--by', 'system', '--reason', 'needed-for-work', '--source', 'chat')['text']
 
@@ -193,32 +205,57 @@ def wrap(generate, member, room, path=CONFIG):
             answer = generate(_add(prompt, f'{block}\n(Not on the list as you wrote it: {missed}. Copy the slug exactly.)'), **kwargs)
         budget, given, opened = [room], set(), []
 
+        def open_page(slug):
+            return _open(config, package, slug) if slug in pages else _open_found(config, slug)
+
         def read_round(names):
-            texts = []
+            # Every page of the round is opened first. A page whose open timed out is tried once more after the others.
+            # Then the room left is shared among the pages that opened: a short one whole, the rest split what it leaves.
+            slots, timed_out = [], []
             for name in names:
                 slug = _resolve(name, known)
                 if slug is None:
                     log.info('Cletus asked for a page not on his list: %r (member: %s)', name, member)
-                    texts.append(f'[{name}] is not on your list.')
+                    slots.append(f'[{name}] is not on your list.')
                     continue
                 if slug in given:
                     log.info('Cletus asked again for a page already given: %s', slug)
                     continue
                 if budget[0] <= 0:
                     log.info('Cletus had no room left for: %s', slug)
-                    texts.append(f'[{known[slug]}] was not opened: no more room.')
+                    slots.append(f'[{known[slug]}] was not opened: no more room.')
                     continue
+                page = {'slug': slug, 'text': None}
+                slots.append(page)
                 try:
-                    text = _open(config, package, slug) if slug in pages else _open_found(config, slug)
+                    page['text'] = open_page(slug)
+                except subprocess.TimeoutExpired:
+                    log.warning('Cletus timed out opening a page; trying it once more: %s', slug)
+                    timed_out.append(page)
                 except (OSError, ValueError, KeyError, subprocess.SubprocessError):
                     log.exception('Cletus could not open a page')
-                    texts.append(f'[{known[slug]}] could not be opened just now.')
-                    continue
-                given.add(slug)
-                opened.append(slug)
-                cut = text[:budget[0]]
-                budget[0] -= len(cut)
-                texts.append(f'[{known[slug]}]\n{cut}' + ('\n(cut short: no more room)' if len(cut) < len(text) else ''))
+            for page in timed_out:
+                try:
+                    page['text'] = open_page(page['slug'])
+                except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+                    log.exception('Cletus could not open a page the second time')
+            readable = [page for page in slots if isinstance(page, dict) and page['text'] is not None]
+            for page, share in zip(readable, _shares([len(page['text']) for page in readable], budget[0])):
+                page['cut'] = page['text'][:share]
+                budget[0] -= len(page['cut'])
+                given.add(page['slug'])
+                opened.append(page['slug'])
+            texts = []
+            for item in slots:
+                if isinstance(item, str):
+                    texts.append(item)
+                elif item['text'] is None:
+                    texts.append(f"[{known[item['slug']]}] could not be opened just now.")
+                elif not item['cut'] and item['text']:
+                    texts.append(f"[{known[item['slug']]}] was not opened: no more room.")
+                else:
+                    cut = item['cut']
+                    texts.append(f"[{known[item['slug']]}]\n{cut}" + ('\n(cut short: no more room)' if len(cut) < len(item['text']) else ''))
             return texts
 
         def finish(answer):
