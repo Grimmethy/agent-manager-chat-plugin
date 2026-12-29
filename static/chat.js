@@ -675,7 +675,7 @@ class ChatPane {
     try {
       const resp = await fetch('api/chat/new', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider: this.providerChoice }),
+        body: JSON.stringify({ provider: this.providerChoice, fromPage: true }),
       });
       const body = await resp.json().catch(() => ({}));
       if (!resp.ok) throw new Error(body.description || `HTTP ${resp.status}`);
