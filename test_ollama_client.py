@@ -165,5 +165,31 @@ class OllamaClientDoneReason(unittest.TestCase):
         self.assertEqual(result["thinking"], "")
 
 
+class OllamaClientBaseUrl(unittest.TestCase):
+    """base_url() is the single owner of the Ollama URL and is read from the env on every call."""
+
+    def test_base_url_default_and_env_change_between_calls(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(ollama_client.base_url(), "http://localhost:11434")
+        with mock.patch.dict(os.environ, {"OLLAMA_URL": "http://example.test:9999"}, clear=True):
+            self.assertEqual(ollama_client.base_url(), "http://example.test:9999")
+
+    def test_generate_posts_to_base_url_with_api_generate(self):
+        seen = {}
+
+        def fake_urlopen(req, timeout=None):
+            seen["url"] = req.full_url
+            return _Resp(json.dumps({"response": "ok"}).encode("utf-8"))
+
+        with mock.patch.dict(os.environ, {"OLLAMA_URL": "http://example.test:9999", "LOCAL_MODEL": "m"}, clear=True), \
+                mock.patch("urllib.request.urlopen", fake_urlopen):
+            ollama_client.generate("p")
+        self.assertEqual(seen["url"], "http://example.test:9999/api/generate")
+
+    def test_module_constant_still_importable(self):
+        self.assertTrue(hasattr(ollama_client, "OLLAMA_URL"))
+        self.assertIsInstance(ollama_client.OLLAMA_URL, str)
+
+
 if __name__ == "__main__":
     unittest.main()

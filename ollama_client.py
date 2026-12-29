@@ -37,6 +37,12 @@ def pinned_num_ctx() -> int:
     return n if n > 0 else DEFAULT_PINNED_NUM_CTX
 
 
+def base_url() -> str:
+    """The Ollama server URL, read from the environment on every call (not frozen at import),
+    so a later change to OLLAMA_URL is seen by the next request."""
+    return os.environ.get("OLLAMA_URL", "http://localhost:11434")
+
+
 def generate(prompt: str, think: bool = False, temperature: float = 0.4, num_predict: int = 900) -> dict:
     """POSTs to Ollama's /api/generate. Returns {"response": str, "thinking": str, "done_reason": str | None}.
 
@@ -45,7 +51,7 @@ def generate(prompt: str, think: bool = False, temperature: float = 0.4, num_pre
     """
     # Read per-call so callers that mutate os.environ (e.g. tests, multi-tenant
     # workers) see the current value without re-importing the module.
-    base_url = os.environ.get("OLLAMA_URL", "http://localhost:11434")
+    url_root = base_url()
     arbiter_class = os.environ.get("OLLAMA_ARBITER_CLASS", "interactive")
     body = {
         "model": MODEL(),
@@ -59,7 +65,7 @@ def generate(prompt: str, think: bool = False, temperature: float = 0.4, num_pre
     if arbiter_class:
         headers["X-Arbiter-Class"] = arbiter_class
     req = urllib.request.Request(
-        f"{base_url}/api/generate",
+        f"{url_root}/api/generate",
         data=json.dumps(body).encode("utf-8"),
         headers=headers,
         method="POST",
