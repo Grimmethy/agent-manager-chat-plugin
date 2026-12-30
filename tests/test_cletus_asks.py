@@ -1,6 +1,5 @@
 '''The handler chat asks the owner with a button: real list, real queue, real chat store and real gateway code; Discord and the model are stand-ins.'''
 import asyncio
-import json
 import os
 import threading
 import time
@@ -25,9 +24,15 @@ class AskTests(wake_tests.WakeTests):
 
     def setUp(self):
         super().setUp()
-        self.offered, self.frozen = [], False
+        self.offered, self.frozen, self.places = [], False, []
+
+        def place(name, asked_in):
+            self.places.append((name, asked_in))
+            return 555, 'events on Our Server'
         for patch in (mock.patch.dict(os.environ, {cletus_handler_wake.BUTTONS: '1'}),
                       mock.patch.object(cletus_handler_wake, 'offer_owner', self.offered.append),
+                      mock.patch.object(cletus_handler_wake, 'find_place', place),
+                      mock.patch.object(cletus_handler_wake.outgoing_filter, 'check', lambda text: types.SimpleNamespace(blocked='secret' in text)),
                       mock.patch.object(cletus_freeze_gate, 'is_frozen', lambda: self.frozen)):
             patch.start()
             self.addCleanup(patch.stop)
@@ -40,8 +45,9 @@ class AskTests(wake_tests.WakeTests):
     def _press(self, ask, action=0, account=7):
         return cletus_asks.press(cletus_asks.button_ids(ask)[action], account, '7')
 
-    def _tell(self, ask, reply='done'):
+    def _tell(self, ask, reply='done', state=cletus_asks.POSTED):
         self.reply = reply
+        ask = cletus_asks.settle(ask, state)[0]
         told = cletus_handler_wake.answered(ask)
         for thread in self.threads:
             thread.join(20)
@@ -51,20 +57,20 @@ class AskTests(wake_tests.WakeTests):
         ask = self._ask()
         self.assertEqual([(a['text'], a['request'], a['chat'], a['place']) for a in self.offered], [(POST, '1001', wake_tests.CHAT, WHERE)])
         self.assertIn('tickets are $5.\nBring your dice.', cletus_asks.message(ask))
-        self.assertIn(WHERE, cletus_asks.message(ask))
+        self.assertIn('Request 1001: may I post this in `events on Our Server`?', cletus_asks.message(ask))
+        self.assertEqual((ask['channel'], self.places[0][0], len(self.places)), ('555', WHERE, 1))
         self.assertEqual(self.told, [])
         self.assertFalse(any(row.get('failed') for row in cletus_requests.open_requests()))
 
-    def test_an_approval_wakes_the_handler_with_exactly_that_text(self):
+    def test_an_approval_wakes_the_handler_with_what_came_of_it(self):
         ask = self._ask()
         answered, said = self._press(ask)
         self.assertEqual((answered['state'], answered['by']), ('approved', '7'))
         self.assertIn('Approved', said)
         self.assertTrue(self._tell(answered, lambda: self._close('1001') or 'done'))
         self.assertEqual(len(self.seen), 2)
-        self.assertIn('pressed Approve', self.seen[1])
-        self.assertIn(json.dumps(cletus_asks.words(ask)), self.seen[1])
-        self.assertNotIn('approves nothing', self.seen[1])
+        self.assertIn('posted already. Do not post it again', self.seen[1])
+        self.assertIn('approves nothing', self.seen[1])
         self.assertEqual(self.told, [])
 
     def test_a_refusal_says_do_not(self):
@@ -72,7 +78,7 @@ class AskTests(wake_tests.WakeTests):
         self.assertEqual(answered['state'], 'refused')
         self._tell(answered)
         self.assertIn('Do not post it', self.seen[1])
-        self.assertNotIn('pressed Approve', self.seen[1])
+        self.assertNotIn('posted already', self.seen[1])
         self.assertIn('approves nothing', self.seen[1])
 
     def test_only_the_owners_account_counts(self):
@@ -82,19 +88,28 @@ class AskTests(wake_tests.WakeTests):
                 self.assertIsNone(cletus_asks.press(cletus_asks.button_ids(ask)[0], account, owner)[0])
         self.assertEqual(len(cletus_asks.waiting('1001')), 1)
 
-    def test_only_a_stored_press_makes_an_approval(self):
+    def test_only_an_approved_question_is_settled_and_once(self):
         ask = self._ask()
-        good = f"cletus-1001{cletus_handler_wake.PRESSED}{ask['id']}"
-        self.assertIsNone(cletus_handler_wake.approval(good))  # nobody pressed yet
-        self._press(ask)
-        self.assertIn('pressed Approve', cletus_handler_wake.approval(good))
-        for wrong in ('cletus-1001', f"cletus-1002{cletus_handler_wake.PRESSED}{ask['id']}", f'cletus-1001{cletus_handler_wake.PRESSED}', good + 'x'):
-            self.assertIsNone(cletus_handler_wake.approval(wrong))
-        self.reply = 'done'
-        with cletus_asks._locked() as path:
-            cletus_asks._append(path, dict(ask, state='waiting'))
-        self._tell(dict(ask, state='approved'))  # a hand-over that says approved without a stored press
-        self.assertIn('approves nothing', self.seen[-1])
+        self.assertEqual(cletus_asks.settle(ask, cletus_asks.POSTED)[0]['state'], 'waiting')
+        answered = self._press(ask)[0]
+        self.assertEqual(cletus_asks.settle(answered, cletus_asks.POSTED)[1], True)
+        now, changed = cletus_asks.settle(answered, cletus_asks.NOT_POSTED)
+        self.assertEqual((now['state'], changed), (cletus_asks.POSTED, False))
+
+    def test_a_place_without_a_channel_and_a_held_back_text_get_no_button(self):
+        for error, words in ((LookupError('I know no channel of that name'), 'I know no channel'), (RuntimeError('secret detail'), 'look up the channel')):
+            with self.subTest(words), mock.patch.object(cletus_handler_wake, 'find_place', side_effect=error), self.assertLogs(cletus_handler_wake.log):
+                self._ask(request_id='41' + str(len(self.told)))
+                self.assertIn(words, self.told[-1])
+                self.assertNotIn('secret detail', self.told[-1])
+        with self.assertLogs(cletus_handler_wake.log):
+            self._ask(f'ask the owner (post in {WHERE}): a\\nsecret', request_id='4200')
+        self.assertIn('sharing filter', self.told[-1])
+        with mock.patch.object(cletus_handler_wake.outgoing_filter, 'check', side_effect=RuntimeError('no index')), self.assertLogs(cletus_handler_wake.log):
+            self._ask(request_id='4300')
+        self.assertIn('4300', self.told[-1])
+        self.assertIn('could not check the text', self.told[-1])
+        self.assertEqual(self.offered, [])
 
     def test_a_question_is_answered_once(self):
         ask = self._ask()
@@ -139,12 +154,12 @@ class AskTests(wake_tests.WakeTests):
 
     def test_only_a_post_gets_a_button(self):
         for place in ('plugins.json', '~/.bashrc', 'the terminal', 'the bank transfer form', 'GitHub main branch', '#events after making Bob an admin', '#a (b)',
-                      '#events, then delete the old post', '#', '# a', '#a\u0430', '#a\n'):
+                      '#events, then delete the old post', '#', '# a', '#a`b', '#a\u200b', '#a\n'):
             self.assertFalse(cletus_asks.by_button(place, 'hello'), place)
         self.assertEqual(cletus_asks.parse('ask the owner (post in #a (b)): x'), [('#a (b)', 'x')])
         for line in ('(other): remove all old messages for good', '(public): make Bob an admin', '(money): transfer 500 to Bob', '(dashboard): turn on the auto poster',
-                     '(): x', '(posting in #a): x', '(post in ): x', '(post in #a): ', '(post in `#a`): x', '(post in #a\u200b): x', f"(post in {'a' * 81}): x",
-                     f"(post in #a): {'a' * 1701}", '(post in #a): a ``` b', '(post in #a): left \u202e right', '(post in #a): a\u3164b', '(post in #a): a\U000e0141b', '(post in #a): a\u034fb', '(post in #a): \\n\\n', '(post in #a): \\n\\nhello', '(post in #a): a\u2028b',
+                     '(): x', '(posting in #a): x', '(post in ): x', '(post in #a): ', '(post in `#a`): x', '(post in #a\u200b): x', f"(post in #{'a' * 101}): x",
+                     f"(post in #a): {'a' * 1701}", '(post in #a): a ``` b', '(post in #a): left \u202e right', '(post in #a): a\u3164b', '(post in #a): a\U000e0141b', '(post in #a): a\u034fb', '(post in #a): a\ufe01b', '(post in #a): \\n\\n', '(post in #a): \\n\\nhello', '(post in #a): a\u2028b',
                      '(post in #a): Hello all,\nyour order is ready.', '(post in #a): Hello all,\n\nyour order is ready.', '(post in #a): a\x0bb', '(post in #a): a\x85b'):
             with self.subTest(line[:60]):
                 asked = cletus_asks.parse('ask the owner ' + line)
@@ -156,6 +171,7 @@ class AskTests(wake_tests.WakeTests):
         self.assertIn('dashboard', self.told[0])
 
     def test_ordinary_shop_posts_get_a_button(self):
+        self.assertTrue(cletus_asks.by_button('#📣-général.neu', 'Hallo ❤️'))
         for text in ('We are setting up the tables at six', 'It is paid entry, bring your tokens', 'You can buy it in the store', 'ask the owner (post in #x): y'):
             self.assertTrue(cletus_asks.by_button(*cletus_asks.parse(f'ask the owner (post in {WHERE}): {text}')[0]))
 
@@ -198,7 +214,8 @@ class AskTests(wake_tests.WakeTests):
         self.assertEqual((len(self.offered), self.told), (2, []))
 
     def test_the_channel_of_the_request_is_a_place(self):
-        self.assertIn('the channel of the request', cletus_asks.message(self._ask(f'ask the owner (post in the channel of the request): {POST}')))
+        self._ask(f'ask the owner (post in the channel of the request): {POST}')
+        self.assertEqual(self.places, [(cletus_asks.HERE, cletus_requests.open_requests()[0]['channel_id'])])
 
     def test_two_quick_answers_give_no_false_notice(self):
         self._ask(f'ask the owner (post in {WHERE}): A\nask the owner (post in {WHERE}): B')
@@ -208,31 +225,64 @@ class AskTests(wake_tests.WakeTests):
         self._tell(second, lambda: self._close('1001') or 'did B')
         self.assertEqual(self.told, [])
 
-    def test_an_answer_cut_off_by_a_restart_is_handed_over_once(self):
-        self._press(self._ask())
+    def _resume(self):
         self.reply = lambda: self._close('1001') or 'done'
         for _ in range(2):
             cletus_handler_wake.resume_answers()
             for thread in self.threads:
                 thread.join(20)
-        self.assertEqual(len(self.seen), 2)
-        self.assertIn('pressed Approve', self.seen[1])
 
-    def test_a_freeze_or_the_switch_holds_back_an_approval_on_its_way(self):
-        for name in ('frozen', 'switch'):
-            with self.subTest(name):
-                self.offered.clear(), self.told.clear(), self.seen.clear()
-                request = '2001' if name == 'frozen' else '2002'
-                answered = self._press(self._ask(request_id=request))[0]
-                if name == 'frozen':
-                    self.frozen = True
-                else:
-                    os.environ[cletus_handler_wake.BUTTONS] = ''
-                with self.assertLogs(cletus_handler_wake.log):
-                    self._tell(answered)
-                self.assertEqual(len(self.seen), 1)
-                self.assertIn(f'Your answer for request {request} did not get through', self.told[-1])
-                self.frozen = False
+    def test_a_post_cut_off_by_a_restart_is_told_and_never_tried_again(self):
+        ask = self._press(self._ask())[0]
+        cletus_handler_wake.posting[ask['id']] = 1  # another thread posts it right now: that is no cut
+        try:
+            self._resume()
+        finally:
+            cletus_handler_wake.posting.clear()
+        self.assertEqual((len(self.seen), self.told), (1, []))
+        self._resume()
+        self.assertEqual((len(self.seen), len(self.told)), (2, 1))
+        self.assertIn('cut off while posting', self.told[0])
+        self.assertIn('Do not post it yourself', self.seen[1])
+
+    def test_a_post_that_ends_while_the_list_is_read_is_not_called_cut_off(self):
+        ask = self._press(self._ask())[0]
+        with mock.patch.object(cletus_asks, 'cut_off', lambda: [cletus_asks.settle(ask, cletus_asks.POSTED) and ask]):
+            self._resume()
+        self.assertEqual(self.told, [])
+
+    def test_a_reconnect_between_the_press_and_the_post_changes_nothing(self):
+        ask, press = self._ask(), cletus_asks.press
+
+        def press_then_reconnect(*given):
+            answer = press(*given)
+            cletus_handler_wake.resume_answers()
+            return answer
+        with mock.patch.object(cletus_asks, 'press', press_then_reconnect):
+            message = self._gateway_press(cletus_asks.button_ids(ask)[0])
+        self.assertIn('It is posted in', message.reply.call_args[0][0])
+        self.assertEqual((self.told, cletus_asks.find(ask['id'])['state'], len(self.seen)), ([], cletus_asks.POSTED, 2))
+
+    def test_a_client_that_stops_during_the_post_is_told_at_the_next_connect(self):
+        ask = self._ask()
+        with self.assertRaises(asyncio.CancelledError):
+            self._gateway_press(cletus_asks.button_ids(ask)[0], error=asyncio.CancelledError())
+        self._resume()
+        self.assertEqual(len(self.told), 1)
+        self.assertIn('cut off while posting', self.told[0])
+
+    def test_an_answer_that_was_not_handed_over_is_handed_over_once(self):
+        cletus_asks.settle(self._press(self._ask())[0], cletus_asks.POSTED)
+        self._resume()
+        self.assertEqual((len(self.seen), self.told), (2, []))
+        self.assertIn('posted already', self.seen[1])
+
+    def test_a_handler_turn_that_fails_after_the_answer_is_told(self):
+        ask = self._press(self._ask())[0]
+        cletus_asks.settle(ask, cletus_asks.POSTED)
+        with self.assertLogs(cletus_handler_wake.log):
+            cletus_handler_wake._returned(cletus_handler_wake._name(ask), 'the model failed', False)
+        self.assertIn('Your answer for request 1001 counts', self.told[-1])
 
     def test_a_question_for_a_closed_request_is_told(self):
         self._ask(lambda: self._close('1001') or f'ask the owner (post in {WHERE}): {POST}')
@@ -248,15 +298,15 @@ class AskTests(wake_tests.WakeTests):
         self.assertIsNone(self._press(ask)[0])
 
     def test_an_unreadable_file_is_told_and_stops_no_ordinary_request(self):
-        answered = self._press(self._ask())[0]
+        self._press(self._ask())
         with open(os.path.join(self.lists, 'asks.jsonl'), 'ab') as f:
             f.write(b'\xff\xfe\n')
         with self.assertLogs(cletus_handler_wake.log):
-            self._tell(answered)
+            cletus_handler_wake.resume_answers()
         self.assertEqual(len(self.seen), 1)
-        self.assertIn('1001', self.told[-1])
         self._add('1008')
         self.assertIn('1008', self.told[-1])
+        self.assertTrue([row for row in cletus_requests.open_requests() if row['id'] == '1008'][0].get('failed'))
         os.environ[cletus_handler_wake.BUTTONS] = ''
         self._add('1009')
         self.assertIn('Request 1009', self.seen[-1])
@@ -300,9 +350,12 @@ class AskTests(wake_tests.WakeTests):
             self._tell(answered, 'I forgot to close it')
         self.assertEqual(len(self.told), 1)
 
-    def _gateway_press(self, pressed_id, account=7, guild=None):
+    def _gateway_press(self, pressed_id, account=7, guild=None, error=None):
         gateway = discord_gateway.CletusGateway('111', '')
         gateway.owner_user_id = '7'
+        self.channel = mock.AsyncMock()
+        self.channel.send.side_effect = error
+        gateway.discord_client = types.SimpleNamespace(get_channel=lambda number: self.channel if number == 555 else None, fetch_channel=mock.AsyncMock())
         press = types.SimpleNamespace(guild_id=guild, data={'custom_id': pressed_id}, user=types.SimpleNamespace(id=account),
                                       response=mock.AsyncMock(), message=mock.AsyncMock())
         self.reply = lambda: self._close('1001') or 'done'
@@ -312,16 +365,49 @@ class AskTests(wake_tests.WakeTests):
         return press.message
 
     def test_a_press_in_discord_goes_the_whole_way(self):
-        yes, _ = cletus_asks.button_ids(self._ask())
-        stranger = self._gateway_press(yes, 8)
-        stranger.edit.assert_not_awaited()
-        self._gateway_press(yes, guild=5).edit.assert_not_awaited()
+        ask = self._ask()
+        yes, _ = cletus_asks.button_ids(ask)
+        for account, guild in ((8, None), (7, 5)):
+            self._gateway_press(yes, account, guild).edit.assert_not_awaited()
+            self.channel.send.assert_not_awaited()
         self.assertEqual(len(self.seen), 1)
         message = self._gateway_press(yes)
         message.edit.assert_awaited_once_with(view=None)
-        self.assertIn('Approved', message.reply.call_args[0][0])
+        self.assertIn('Approved. It is posted in events on Our Server.', message.reply.call_args[0][0])
+        self.channel.send.assert_awaited_once_with(cletus_asks.words(ask), nonce=int(ask['id'], 16))
+        self._gateway_press(yes)
+        self.channel.send.assert_not_awaited()
         self.assertEqual(len(self.seen), 2)
         self.assertEqual(cletus_requests.open_requests(), [])
+
+    def test_a_post_that_fails_is_said_and_not_tried_again(self):
+        ask = self._ask()
+        yes, no = cletus_asks.button_ids(ask)
+        with self.assertLogs(discord_gateway.log):
+            self.assertIn('could not see it go out', self._gateway_press(yes, error=RuntimeError('x')).reply.call_args[0][0])
+        self.assertEqual((cletus_asks.find(ask['id'])['state'], cletus_handler_wake.posting[ask['id']]), (cletus_asks.NOT_POSTED, 0))
+        self.assertIn('Do not post it yourself', self.seen[1])
+
+    def test_a_refusal_in_discord_posts_nothing(self):
+        self._gateway_press(cletus_asks.button_ids(self._ask())[1])
+        self.channel.send.assert_not_awaited()
+        self.assertIn('Do not post it and do not ask', self.seen[1])
+
+    def test_a_place_is_one_real_channel_that_may_be_written_in(self):
+        def channel(name, number, write=True, **more):
+            allowed = types.SimpleNamespace(view_channel=True, send_messages=write, send_messages_in_threads=not write)
+            return types.SimpleNamespace(name=name, id=number, permissions_for=lambda me: allowed, **more)
+        guild = types.SimpleNamespace(name='Our `Server`', me='me')
+        guild.text_channels = [channel('events', 1, guild=guild), channel('twice', 2, guild=guild), channel('twice', 3, guild=guild), channel('closed', 4, False, guild=guild)]
+        others = {5: channel('dm', 5), 6: channel('a thread', 6, False, guild=guild, parent_id=1)}
+        client = types.SimpleNamespace(guilds=[guild], get_channel=others.get, fetch_channel=mock.AsyncMock())
+        with mock.patch.object(discord_gateway, '_on_client_loop', lambda gateway, call, *given: asyncio.run(call(*given))):
+            find = discord_gateway.make_place_finder(types.SimpleNamespace(discord_client=client))
+            self.assertEqual(find('#events', '5'), (1, '#events on Our  Server '))
+            self.assertEqual(find(cletus_asks.HERE, '6')[0], 6)
+            for place, asked_in in (('#twice', '1'), ('#closed', '1'), ('#none', '1'), (cletus_asks.HERE, '5')):
+                with self.subTest(place), self.assertRaises(LookupError):
+                    find(place, asked_in)
 
     def test_a_handler_that_cannot_be_told_is_said(self):
         yes, _ = cletus_asks.button_ids(self._ask())
@@ -356,6 +442,7 @@ class AskTests(wake_tests.WakeTests):
     def test_the_gateway_is_wired(self):
         source = open(discord_gateway.__file__, encoding='utf-8').read()
         self.assertIn('cletus_handler_wake.offer_owner = make_owner_offer(gateway)', source)
+        self.assertIn('cletus_handler_wake.find_place = make_place_finder(gateway)', source)
         self.assertIn('asyncio.to_thread(cletus_handler_wake.resume_answers)', source)
 
 

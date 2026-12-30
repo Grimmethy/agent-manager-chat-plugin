@@ -10,6 +10,7 @@ handler asks with a line of its own, outside code blocks, as the last thing in i
     ask the owner (post in the channel of the request): <the exact words to post>
 
 A line break in the post is written as \\n. Any other kind, and a text that cannot be shown whole, is decided in the dashboard.
+After the press this service posts the text itself, in the channel it showed. The handler only hears how it went: no approval is ever handed on.
 One file, asks.jsonl, in the handler's state folder. The newest line of an id is what holds.
 '''
 import contextlib
@@ -25,11 +26,12 @@ import secrets
 import cletus_requests
 
 WAITING, UNSENT, APPROVED, REFUSED = 'waiting', 'unsent', 'approved', 'refused'
+POSTED, NOT_POSTED = 'posted', 'approved, but perhaps not posted'  # what became of an approved text
 MAX_TEXT = 1700  # Discord's limit for a message is 2000, and the owner must see all of it
 HERE = 'the channel of the request'
-_CHANNEL = re.compile(r'#[A-Za-z0-9_-]{1,80}')
+_CHANNEL = re.compile(r'#[^\s`]{1,100}')  # the real channel is looked up, and that one is shown
 _POST = 'post in '
-_BLANK = re.compile('[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\uffa0\U000e0100-\U000e01ef]')  # printable for Python, nothing to see
+_BLANK = re.compile('[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0e\uffa0\U000e0100-\U000e01ef]')  # printable for Python, nothing to see
 log = logging.getLogger(__name__)
 _LINE = re.compile(r'^ask the owner \((.*?)\):[ \t]*(.*)$', re.I)
 _FENCE = re.compile(r'^\s*(`{3,}|~{3,})([^`]*)$')
@@ -67,7 +69,7 @@ def _lines(text):
 def by_button(place, text):
     '''True when it is a post in one channel and the owner can see every word. The place is a channel's name, never free text: an order would fit in that.'''
     shown = _lines(text)
-    return (place is not None and (place == HERE or _CHANNEL.fullmatch(place) is not None) and text.isprintable() and '```' not in text
+    return (place is not None and (place == HERE or place.isprintable() and _CHANNEL.fullmatch(place) is not None) and text.isprintable() and '```' not in text
             and len(text) <= MAX_TEXT and not _BLANK.search(text) and bool(shown) and shown == shown.strip())
 
 
@@ -95,11 +97,13 @@ def _append(path, row):
 
 
 def digest(ask):
-    return hashlib.sha256(json.dumps([ask['id'], ask['request'], ask['chat'], ask['place'], ask['text']]).encode()).hexdigest()[:16]
+    return hashlib.sha256(json.dumps([ask[key] for key in ('id', 'request', 'chat', 'place', 'channel', 'shown', 'text')]).encode()).hexdigest()[:16]
 
 
-def add(request_id, chat_id, place, text):
-    ask = {'id': secrets.token_hex(8), 'request': str(request_id), 'chat': str(chat_id), 'place': place, 'text': text, 'state': WAITING}
+def add(request_id, chat_id, place, text, channel, shown):
+    '''channel and shown: the id of the real channel, and its name as the owner reads it.'''
+    ask = {'id': secrets.token_hex(8), 'request': str(request_id), 'chat': str(chat_id), 'place': place, 'channel': str(channel), 'shown': shown,
+           'text': text, 'state': WAITING}
     with _locked() as path:
         _append(path, ask)
     return ask
@@ -128,7 +132,23 @@ def asked_before(request_id):
 
 def answers():
     '''The questions the owner answered.'''
-    return [ask for ask in _latest().values() if ask.get('state') in (APPROVED, REFUSED)]
+    return [ask for ask in _latest().values() if ask.get('state') in (APPROVED, REFUSED, POSTED, NOT_POSTED)]
+
+
+def cut_off():
+    '''Approved, and nothing says what became of the post.'''
+    return [ask for ask in _latest().values() if ask.get('state') == APPROVED]
+
+
+def settle(ask, state):
+    '''Stores what became of an approved text, once: (the question as it stands now, True when this call changed it).'''
+    with _locked() as path:
+        now = _latest()[ask['id']]
+        changed = now['state'] == APPROVED
+        if changed:
+            now = dict(now, state=state)
+            _append(path, now)
+    return now, changed
 
 
 def words(ask):
@@ -136,7 +156,7 @@ def words(ask):
 
 
 def message(ask):
-    return f"May I post this in `{ask['place']}`? Exactly this, once.\n```\n{words(ask)}\n```"
+    return f"Request {ask['request']}: may I post this in `{ask['shown']}`? Exactly this, once.\n```\n{words(ask)}\n```"
 
 
 def button_ids(ask):
@@ -145,6 +165,12 @@ def button_ids(ask):
 
 def is_ours(pressed_id):
     return isinstance(pressed_id, str) and pressed_id.startswith('ask1:')
+
+
+def asked_id(pressed_id):
+    '''The id of the question a button belongs to, or None.'''
+    found = _ID.fullmatch(pressed_id)
+    return found and found.group(2)
 
 
 def press(pressed_id, account_id, owner_user_id):
@@ -169,4 +195,4 @@ def press(pressed_id, account_id, owner_user_id):
             return None, 'That request is closed. Nothing was decided.'
         ask = dict(ask, state=APPROVED if found.group(1) == 'a' else REFUSED, by=str(account_id))
         _append(path, ask)
-    return ask, 'Approved. My handler posts it now.' if ask['state'] == APPROVED else 'Refused. It will not be posted.'
+    return ask, 'Approved.' if ask['state'] == APPROVED else 'Refused. It will not be posted.'
