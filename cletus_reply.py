@@ -883,6 +883,10 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
         except Exception as exc:
             cdc.set_status('error', f'a reply could not be sent ({type(exc).__name__})')
             log.exception('Cletus reply could not be sent')
+            try:
+                await _answer(message, UNAVAILABLE_NOTICE)
+            except Exception:
+                log.exception('Cletus could not send the owner the notice that a reply failed')
             return
         if cdc.get_status()['state'] == 'error' and not poster.failed:
             cdc.set_status('connected')
