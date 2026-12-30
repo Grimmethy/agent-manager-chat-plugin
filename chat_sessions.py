@@ -739,6 +739,7 @@ def list_sessions(storage_dir: Path) -> list:
         "provider": s.get("provider"),
         "model": s.get("model"),
         "profession": s.get("profession"),
+        "duty": s.get("duty"),
         "status": s.get("status"),
         "startedAt": s.get("startedAt"),
         "lastActivityAt": s.get("lastActivityAt"),
