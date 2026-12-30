@@ -188,18 +188,21 @@ def set_chosen_project(storage_dir: Path, session_id: str, project: str):
     Persists the session, appends a one-line system note to the transcript (so the
     model and the UI both see the change), and returns the updated session -- or
     None if the session does not exist or is no longer active."""
-    session = _read_session(storage_dir, session_id)
-    if session is None or session.get("status") != "active":
-        return None
-    session["chosen_project"] = project
-    # Transcript rows use `text` (see _build_local_messages's replay loop) and `role`;
-    # a system row replays as a user-side note the model can still see each turn.
-    session.setdefault("transcript", []).append(
-        {"role": "system", "text": f"Project changed to: {project} (chosen)"}
-    )
-    _touch(session)
-    _write_session(storage_dir, session)
-    return session
+    # Read, change and write under the busy marker so another writer cannot store a row between them.
+    # Raises ChatBusyError while the chat is busy (no wait).
+    with hold_session(storage_dir, session_id):
+        session = _read_session(storage_dir, session_id)
+        if session is None or session.get("status") != "active":
+            return None
+        session["chosen_project"] = project
+        # Transcript rows use `text` (see _build_local_messages's replay loop) and `role`;
+        # a system row replays as a user-side note the model can still see each turn.
+        session.setdefault("transcript", []).append(
+            {"role": "system", "text": f"Project changed to: {project} (chosen)"}
+        )
+        _touch(session)
+        _write_session(storage_dir, session)
+        return session
 
 
 # Set on the turn's own copy of the chat for one turn only; _write_session never saves it, so a chat's Edits setting is never touched.
@@ -563,44 +566,46 @@ def swap_session(storage_dir: Path, session_id: str, provider: str, model: str,
     assumed resumable on another account or after a local-provider interlude -- the
     new backend gets its history from the transcript (piece 6), never from --resume.
     """
-    session = _read_session(storage_dir, session_id)
-    if not session or session.get("status") != "active":
-        return None
-    if provider not in (PROVIDER_LOCAL, PROVIDER_CLAUDE):
-        raise ValueError(f"invalid swap provider: {provider!r} "
-                         f"(expected {PROVIDER_LOCAL!r} or {PROVIDER_CLAUDE!r})")
-    from_side = {
-        "provider": session.get("provider"),
-        "model": session.get("model"),
-        "account": session.get("account"),
-    }
-    session["provider"] = provider
-    session["model"] = model
-    # account only means something for the Claude provider -- local has no account.
-    session["account"] = account if provider == PROVIDER_CLAUDE else None
-    session.pop("ownerPage", None)  # a model the person chose is kept; the owner-page policy no longer applies
-    if effort is not None:
-        session["effort"] = effort
-    session["claudeSessionId"] = None
-    iso = _now_iso()
-    to_side = {
-        "provider": provider,
-        "model": model,
-        "account": session["account"],
-    }
-    session.setdefault("swaps", []).append({"at": iso, "from": from_side, "to": to_side})
-    # The marker row is the transcript's durable audit record of this swap. It is
-    # skipped in the local model replay (see _build_local_messages) but kept in the
-    # human-visible transcript forever -- never deleted or edited.
-    session["transcript"].append({
-        "role": "assistant",
-        "text": f"Switched from {_swap_label(from_side)} to {_swap_label(to_side)}.",
-        "marker": True,
-        "timestamp": iso,
-    })
-    _touch(session)
-    _write_session(storage_dir, session)
-    return session
+    # Read, swap and write under the busy marker. Raises ChatBusyError while the chat is busy (no wait).
+    with hold_session(storage_dir, session_id):
+        session = _read_session(storage_dir, session_id)
+        if not session or session.get("status") != "active":
+            return None
+        if provider not in (PROVIDER_LOCAL, PROVIDER_CLAUDE):
+            raise ValueError(f"invalid swap provider: {provider!r} "
+                             f"(expected {PROVIDER_LOCAL!r} or {PROVIDER_CLAUDE!r})")
+        from_side = {
+            "provider": session.get("provider"),
+            "model": session.get("model"),
+            "account": session.get("account"),
+        }
+        session["provider"] = provider
+        session["model"] = model
+        # account only means something for the Claude provider -- local has no account.
+        session["account"] = account if provider == PROVIDER_CLAUDE else None
+        session.pop("ownerPage", None)  # a model the person chose is kept; the owner-page policy no longer applies
+        if effort is not None:
+            session["effort"] = effort
+        session["claudeSessionId"] = None
+        iso = _now_iso()
+        to_side = {
+            "provider": provider,
+            "model": model,
+            "account": session["account"],
+        }
+        session.setdefault("swaps", []).append({"at": iso, "from": from_side, "to": to_side})
+        # The marker row is the transcript's durable audit record of this swap. It is
+        # skipped in the local model replay (see _build_local_messages) but kept in the
+        # human-visible transcript forever -- never deleted or edited.
+        session["transcript"].append({
+            "role": "assistant",
+            "text": f"Switched from {_swap_label(from_side)} to {_swap_label(to_side)}.",
+            "marker": True,
+            "timestamp": iso,
+        })
+        _touch(session)
+        _write_session(storage_dir, session)
+        return session
 
 
 def set_profession(storage_dir: Path, session_id: str, choice: dict, labels: dict):
@@ -1910,14 +1915,22 @@ def get_session(storage_dir: Path, session_id: str):
                 proposal["digest"] = command_runs.current_digest(proposal)
     if session.get("status") != "ended" or is_busy(session_id):  # a command that is just finishing stores its own copy
         return session
-    before = json.dumps(session.get("transcript") or [], sort_keys=True)
-    command_runs.reconcile_on_load(session, session_ended=True)
-    if json.dumps(session.get("transcript") or [], sort_keys=True) != before:
-        try:
-            _write_session(storage_dir, session)
-        except OSError as e:  # reading a chat must work on a full disk too; the next load settles it
-            print(f"[chat-sessions] ended proposals not stored in {session_id}: {e}", file=sys.stderr, flush=True)
-    return session
+    # Settle and write under the busy marker, on a copy read under the hold so the write is not based on an older copy.
+    try:
+        with hold_session(storage_dir, session_id):
+            session = _read_session(storage_dir, session_id)
+            if session is None or session.get("status") != "ended":
+                return session
+            before = json.dumps(session.get("transcript") or [], sort_keys=True)
+            command_runs.reconcile_on_load(session, session_ended=True)
+            if json.dumps(session.get("transcript") or [], sort_keys=True) != before:
+                try:
+                    _write_session(storage_dir, session)
+                except OSError as e:  # reading a chat must work on a full disk too; the next load settles it
+                    print(f"[chat-sessions] ended proposals not stored in {session_id}: {e}", file=sys.stderr, flush=True)
+            return session
+    except ChatBusyError:  # a turn or command holds the chat now: return the copy already read, settle on a later load
+        return session
 
 
 def inject_user_message(storage_dir: Path, session_id: str, text: str):
@@ -1929,13 +1942,15 @@ def inject_user_message(storage_dir: Path, session_id: str, text: str):
     what app.py's POST /api/chat/inject endpoint calls so dashboard "Send to chat"
     buttons (task detail, Brain Dump) can push a task log / brain-dump dump into the
     conversation for follow-up without triggering a model turn."""
-    session = _read_session(storage_dir, session_id)
-    if not session or session.get("status") != "active":
-        return None
-    session["transcript"].append({"role": "user", "text": text, "timestamp": _now_iso()})
-    _touch(session)
-    _write_session(storage_dir, session)
-    return session
+    # Read, append and write under the busy marker. Raises ChatBusyError while the chat is busy (no wait).
+    with hold_session(storage_dir, session_id):
+        session = _read_session(storage_dir, session_id)
+        if not session or session.get("status") != "active":
+            return None
+        session["transcript"].append({"role": "user", "text": text, "timestamp": _now_iso()})
+        _touch(session)
+        _write_session(storage_dir, session)
+        return session
 
 
 def record_turn_error(storage_dir: Path, session_id: str, error_text: str):
