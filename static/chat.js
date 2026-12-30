@@ -34,6 +34,7 @@ import { providerLabel, swapOptions, offerText, swapBody } from "./swap-view.js"
 import { renderToolsHtml } from "./tools-view.js";
 // The Edits mark and toggle in the pane's header band: what to show and say lives in edits-view.js, this file does the DOM and the fetches.
 import { editsFromResponse, editsBand, editsPatchBody, editsToggleOutcome } from "./edits-view.js";
+import { premiumFromResponse, premiumBand, premiumPatchBody, premiumToggleOutcome } from "./premium-view.js";
 import { roundsBand, roundsRefusal, wakeBand, wakeOutcome } from "./wake-view.js";
 // The profession selector in the pane's header band: what to show and say lives in profession-view.js, this file does the DOM and the fetches.
 import { professionsFromResponse, professionBand, professionOutcome, roleDutyText } from "./profession-view.js";
@@ -337,6 +338,7 @@ class ChatPane {
     // The header band row: the Edits mark and its toggle (renderEditsBand). editsFor is the chat whose state was last asked for.
     this.bandEl = q('.chat-header-band');
     this.editsView = null; this.editsFor = ''; this.editsNote = ''; this.editsBusy = false;
+    this.premiumView = null; this.premiumFor = ''; this.premiumNote = ''; this.premiumBusy = false;
     this.wakeNote = ''; this.wakeBusy = false;
     this.bandEl.onclick = (ev) => { if (ev.target && ev.target.closest && ev.target.closest('.chat-edits-btn')) this.toggleEdits(); };
     this.bandEl.addEventListener('click', (ev) => { if (ev.target && ev.target.closest && ev.target.closest('.chat-wake-btn')) this.toggleWake(); });
@@ -1403,6 +1405,77 @@ class ChatPane {
     const out = editsToggleOutcome(status, body);
     if (out.ok) { this.editsView = out.view; this.editsNote = ''; } else { this.editsNote = out.note; }
     this.renderEditsBand();
+  }
+
+  // Premium toggle (premium-view.js). Read once for each chat shown; a state that cannot be read says why in the band (the chat user sees it).
+  async loadPremium() {
+    const id = this.sessionId;
+    if (!id) return;
+    let status = 0; let body = null;
+    try {
+      const resp = await fetch(`api/chat/${encodeURIComponent(id)}/premium-toggle`);
+      status = resp.status;
+      body = await resp.json().catch(() => null);
+    } catch (e) { /* no answer: premiumFromResponse words it */ }
+    if (this.sessionId !== id) return; // another chat is on screen now
+    this.premiumView = premiumFromResponse(status, body);
+    this.premiumFor = id;
+    this.premiumNote = '';
+    this.renderPremiumBand();
+  }
+
+  async togglePremium() {
+    const id = this.sessionId;
+    if (!id || !this.premiumView || !this.premiumView.read || this.premiumBusy) return;
+    const patch = premiumPatchBody(this.premiumView);
+    if (!patch) return;
+    this.premiumBusy = true;
+    this.renderPremiumBand();
+    let status = 0; let body = null;
+    try {
+      const resp = await fetch(`api/chat/${encodeURIComponent(id)}/premium-toggle`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch),
+      });
+      status = resp.status;
+      body = await resp.json().catch(() => null);
+    } catch (e) { /* no answer: premiumToggleOutcome words it */ }
+    this.premiumBusy = false;
+    if (this.sessionId !== id) return;
+    const out = premiumToggleOutcome(status, body);
+    if (out.ok) { this.premiumView = out.view; this.premiumNote = ''; } else { this.premiumNote = out.note; }
+    this.renderPremiumBand();
+  }
+
+  renderPremiumBand() {
+    if (!this.bandEl) return;
+    const shown = this.premiumFor === this.sessionId ? this.premiumView : null; // never the state of the chat shown before
+    const band = premiumBand(shown, this.premiumBusy, this.premiumNote);
+    let row = this.bandEl.querySelector('.chat-premium-row');
+    if (!row) {
+      row = document.createElement('div');
+      row.className = 'chat-premium-row';
+      this.bandEl.appendChild(row);
+    }
+    row.textContent = '';
+    const label = document.createElement('span');
+    label.className = 'chat-premium-label';
+    label.textContent = band.label + (band.on ? ' on' : ' off');
+    label.style.color = band.colors.text;
+    row.appendChild(label);
+    if (band.button) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'secondary chat-premium-btn';
+      btn.textContent = band.button.label;
+      btn.disabled = band.button.disabled;
+      row.appendChild(btn);
+    }
+    if (band.note) {
+      const note = document.createElement('div');
+      note.className = 'chat-premium-note';
+      note.textContent = band.note;
+      row.appendChild(note);
+    }
   }
 
   renderEditsBand() {
