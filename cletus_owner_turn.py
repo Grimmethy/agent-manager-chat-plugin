@@ -6,7 +6,9 @@ Edits switch, profession and limits are its own and nothing here changes them. A
 '''
 import fcntl
 import json
+import logging
 import os
+import re
 
 import cletus_requests
 
@@ -19,12 +21,127 @@ WHY = {'busy': 'That chat is busy with another reply right now.',
        'failed': 'Something went wrong while I worked on this.'}
 WHERE = {True: 'a direct message only the owner reads', False: 'a server channel that other people read'}
 HOW = ('\n\n(This came from the owner in Discord. Your answer is posted there, in {}: keep it short, with no file paths, mail addresses, '
-       'keys, client names or other private details. Say plainly what you did, and what you could not do.)')
+       'keys, client names or other private details. Say plainly what you did, and what you could not do. If the owner asked for work that a pipeline task now covers, write one line per task as `JOB: <task_id> <project>`, with the task id and project exactly as given to you, and nothing else on that line.)')
 
 
 def acts_on(env=None):
     '''True only when the owner switched it on (CLETUS_OWNER_ACTS is 1, true, on or yes).'''
     return str((os.environ if env is None else env).get(SWITCH, '')).strip().lower() in ('1', 'true', 'on', 'yes')
+
+
+JOB_LINE = re.compile(r'JOB:[ \t]+(\S+)[ \t]+(\S+)')
+TASK_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,199}')
+LOG = logging.getLogger(__name__)
+
+
+def take_jobs(text):
+    '''Strip the JOB: lines from a reply. Returns (clean_text, [(task_id, project), ...]). A malformed JOB: line is dropped and logged.'''
+    jobs = []
+    kept = []
+    for line in str(text or '').split('\n'):
+        if not line.startswith('JOB:'):
+            kept.append(line)
+            continue
+        m = JOB_LINE.fullmatch(line.rstrip())
+        if m:
+            jobs.append((m.group(1), m.group(2)))
+        else:
+            LOG.warning('dropped malformed JOB line: %r', line[:200])
+    return '\n'.join(kept), jobs
+
+
+def agent_manager_root(env=None):
+    '''The agent-manager repo root: AGENT_MANAGER_REPO_ROOT when set, else the sibling folder named agent-manager.'''
+    env = os.environ if env is None else env
+    root = str(env.get('AGENT_MANAGER_REPO_ROOT', '') or '').strip()
+    if root:
+        return root
+    plugin_parent = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(plugin_parent, 'agent-manager')
+
+
+def _project_entries(root):
+    '''The entries of root/projects.json, or None when the file is missing or unreadable.'''
+    try:
+        with open(os.path.join(root, 'projects.json'), encoding='utf-8') as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, list):
+        return None
+    return [e for e in data if isinstance(e, dict) and isinstance(e.get('label'), str)]
+
+
+def _queue_roots(entries, project):
+    '''The root of each queue of the project: pipelineDir when the entry has one, else repoRoot. A label may occur in more than one entry.'''
+    roots = []
+    for e in entries:
+        if e['label'] != project:
+            continue
+        root = e.get('pipelineDir') or e.get('repoRoot')
+        if isinstance(root, str) and root.strip():
+            roots.append(root.strip())
+    return roots
+
+
+def _named(folder, task_id):
+    '''True when the folder holds a file named after the task.'''
+    return any(n == task_id or n.startswith(task_id + '.') for n in os.listdir(folder))
+
+
+def _has_queue_record(task_id, roots):
+    '''True when a queue of one of the roots holds the task, in a state folder or in a lane folder under drafting. Reads no deeper. A folder that cannot be read is logged and counts as not found.'''
+    for root in roots:
+        queue = os.path.join(root, 'queue')
+        try:
+            states = os.listdir(queue)
+        except OSError as e:
+            LOG.warning('could not read queue folder %s: %s', queue, e)
+            continue
+        for state in states:
+            folder = os.path.join(queue, state)
+            if not os.path.isdir(folder):
+                continue
+            try:
+                if _named(folder, task_id):
+                    return True
+                if state == 'drafting':
+                    for lane in os.listdir(folder):
+                        lane_folder = os.path.join(folder, lane)
+                        if os.path.isdir(lane_folder) and _named(lane_folder, task_id):
+                            return True
+            except OSError as e:
+                LOG.warning('could not read queue folder %s: %s', folder, e)
+    return False
+
+
+def link_jobs(jobs, channel_id, private, store, manager_root=None):
+    '''Link each (task_id, project) to the request in channel_id through store.link. Returns (linked, skipped): linked is a list of task ids, skipped a list of (task_id, project, reason). Does not raise for a bad job or a failed write.'''
+    root = manager_root or agent_manager_root()
+    entries = _project_entries(root)
+    labels = None if entries is None else {e['label'] for e in entries}
+    linked, skipped = [], []
+    for task_id, project in jobs:
+        if not TASK_ID.fullmatch(str(task_id)):
+            skipped.append((task_id, project, 'invalid task id'))
+            continue
+        if labels is None:
+            skipped.append((task_id, project, 'projects.json unreadable'))
+            continue
+        if project not in labels:
+            skipped.append((task_id, project, 'unknown project'))
+            continue
+        if not _has_queue_record(task_id, _queue_roots(entries, project)):
+            skipped.append((task_id, project, 'no queue record'))
+            continue
+        try:
+            store.link(task_id, project, channel_id, private)
+        except OSError as e:
+            LOG.warning('could not link job %s: %s', task_id, e)
+            skipped.append((task_id, project, 'store write failed'))
+            continue
+        linked.append(task_id)
+    return linked, skipped
 
 
 def _rows(f):
