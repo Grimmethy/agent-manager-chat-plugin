@@ -72,6 +72,11 @@ def handler_posts():
     return {str(e['posted']) for e in _lines('log.jsonl') if e.get('posted')}
 
 
+def is_direct(message):
+    '''True for a direct message: the one test the bot has for it. A request keeps the answer as `private`.'''
+    return getattr(message, 'guild', None) is None
+
+
 def add(message_id, asker_id, channel_id, words, asker='owner', now=None, extra=None):
     '''Put one request on the list; a message already there is not added again. Returns True when it was added.
     `extra` adds fields (where it was said, the context file; see cletus_snapshot) and never replaces a basic one.

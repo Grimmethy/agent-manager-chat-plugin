@@ -216,7 +216,7 @@ def file_request(message, words, history='', files=(), asker='owner', pass_sente
     parent = getattr(channel, 'parent_id', None)
     reply_to = getattr(getattr(message, 'reference', None), 'message_id', None)
     where = {'link': str(getattr(message, 'jump_url', '') or ''), 'parent_channel_id': str(parent or ''), 'reply_to_id': str(reply_to or ''),
-             'pass_sentence': pass_sentence}
+             'pass_sentence': pass_sentence, 'private': cletus_requests.is_direct(message)}
     not_said_list = not_said(pass_sentence, words)
     if not_said_list:
         where['not_said'] = not_said_list

@@ -182,7 +182,8 @@ class CletusGateway:
             elif is_owner:
                 await self._confirm_removal(message, words)
             return
-        if is_owner or cletus_reply.is_addressed_to_cletus(message, bot_user_id):
+        # A message in a linked job's thread is kept as a comment, so it is routed also without his name.
+        if is_owner or cletus_reply.is_addressed_to_cletus(message, bot_user_id) or cletus_reply.job_of(message) is not None:
             if self.handle_event('message', channel.id, parent, message):
                 self.record(channel.id, {'direction': 'in', 'content': content, 'user': str(author.id), 'kind': 'message'})
 
