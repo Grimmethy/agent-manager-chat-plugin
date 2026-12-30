@@ -218,6 +218,30 @@ def writes_enabled(session: dict) -> bool:
     return not chat_sandbox.edits_locked(session.get("profession"))[0]
 
 
+def wake_on_events(session: dict) -> bool:
+    """Is this chat set to wake on journal events? Only when its stored 'wakeOnEvents' field is exactly True; a missing field is off."""
+    return session.get("wakeOnEvents") is True
+
+
+def set_wake_on_events(storage_dir: Path, chat_id: str, value: bool):
+    """Store the 'wakeOnEvents' flag on a chat's session record. Only a real True turns it on. Returns {'session': ...} when stored,
+    {'busy': True} while a turn of this chat runs, or None when the session does not exist or is no longer active."""
+    with _busy_lock:
+        if chat_id in _busy_sessions:
+            return {"busy": True}
+        return _set_wake_on_events(storage_dir, chat_id, value)
+
+
+def _set_wake_on_events(storage_dir: Path, chat_id: str, value: bool):
+    session = _read_session(storage_dir, chat_id)
+    if session is None or session.get("status") != "active":
+        return None
+    session["wakeOnEvents"] = value is True
+    _touch(session)
+    _write_session(storage_dir, session)
+    return {"session": session}
+
+
 def set_edits(storage_dir: Path, session_id: str, on: bool):
     """The per-chat Edits toggle (chat toggles FF-1). Off by default: a session with no 'edits' key is off. Persists the flag, appends a
     one-line system note so the model and the UI both see the change, and returns {'session', 'policy'}; or None when the session does not
