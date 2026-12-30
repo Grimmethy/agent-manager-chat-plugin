@@ -94,3 +94,66 @@ test('a pane built by render() with an existing chat id gets its text back at co
   assert.ok(src.includes("this.input.value = typedText.open(this.initialSessionId, null, '');"));
   assert.ok(multi.includes('initialSessionId: isNew ? null : id'));
 });
+
+// The truth table of open(): the stored text, the previous chat and the typed text each decide the box.
+test('open: stored text wins; a previous chat blanks an unsaved box; otherwise typed text stays', () => {
+  const store = createTypedText();
+  store.keep('a', 'own');
+  assert.equal(store.open('a', null, 'early'), 'own');
+  assert.equal(store.open('a', 'b', 'early'), 'own');
+  assert.equal(store.open('a', 'b', ''), 'own');
+  assert.equal(store.open('c', null, 'early'), 'early');
+  assert.equal(store.open('c', 'b', 'early'), '');
+  assert.equal(store.open('c', null, ''), '');
+  assert.equal(store.open('c', null, undefined), '');
+  assert.equal(store.open('c', 'b', undefined), '');
+});
+
+test('keep: without a chat id nothing is kept, and empty text forgets only that chat', () => {
+  const store = createTypedText();
+  store.keep(null, 'lost');
+  assert.equal(store.open(null, null, ''), '');
+  store.keep('a', 'one');
+  store.keep('b', 'two');
+  store.keep('a', '');
+  assert.equal(store.open('a', null, ''), '');
+  assert.equal(store.open('b', null, ''), 'two');
+});
+
+// Runs the page's own setSession on a stand-in pane; the methods it calls are stubbed out.
+const setSessionBody = (() => {
+  const start = src.indexOf('  setSession(session) {');
+  return src.slice(start, src.indexOf('\n  }\n', start) + 4);
+})();
+function sessionPane() {
+  const Pane = new Function(`return class { ${setSessionBody}
+    readRounds() {} setSwapOpen() {} setAnswering() {} renderQuestions() {} refreshQuestions() {}
+    loadManagerLink() {} setHandbackStatus() {} renderHandbacks() {} drawHandlerPage() {} onSessionChange() {} }`)();
+  const pane = new Pane();
+  pane.sessionId = null;
+  pane.session = null;
+  pane.handbackInput = { value: '' };
+  return pane;
+}
+
+test('setSession: a finished turn keeps its failed and cancelled rows only for the same chat', () => {
+  const pane = sessionPane();
+  pane.setSession({ id: 'a', waitingMessages: [{ state: 'failed', text: 'x' }, { state: 'queued' }, { state: 'cancelled', text: 'y' }] });
+  pane.setSession({ id: 'a' });
+  assert.deepEqual(pane.session.waitingMessages, [{ state: 'failed', text: 'x' }, { state: 'cancelled', text: 'y' }]);
+  pane.setSession({ id: 'b' });
+  assert.equal(pane.session.waitingMessages, undefined);
+});
+
+test('setSession: a pending swap offer and the hand-back box survive a reload, but not a switch to another chat', () => {
+  const pane = sessionPane();
+  pane.setSession({ id: 'a' });
+  pane.pendingSwapOffer = { to: 'x' };
+  pane.handbackInput.value = 'typed back';
+  pane.setSession({ id: 'a' });
+  assert.deepEqual(pane.pendingSwapOffer, { to: 'x' });
+  assert.equal(pane.handbackInput.value, 'typed back');
+  pane.setSession({ id: 'b' });
+  assert.equal(pane.pendingSwapOffer, null);
+  assert.equal(pane.handbackInput.value, '');
+});
