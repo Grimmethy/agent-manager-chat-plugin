@@ -2,11 +2,14 @@
 
 start(gateway, config, store) starts one background thread. It waits with inotify (no timer) on the state folder, where
 the job store file lives, and on each linked project's queue folder and queue-events folder. Each pass reads the new
-journal rows past a saved byte position (job-watch-positions.json in the state folder), so a restart neither loses nor
-repeats a row. A job linked after the start gets its earlier journal rows read at once.
+journal rows past a saved byte position (job-watch-positions.json in the state folder), so a restart does not lose a
+row. An event that could not be posted is kept in that file and posted at the next wake, before later events of its job; one
+that Discord refuses for good (403, 404) is given up and the owner is told. A damaged file is set aside and the watch starts
+from the end of each journal. A job linked after the start gets its earlier journal rows read at once.
 
 The switch is threads_on(): the environment variable CLETUS_JOB_THREADS must be exactly '1'.
-config needs owner_id, clankers_channel_id and private_channel_id (None when the owner has no private channel).
+config needs owner_id, clankers_channel_id and private_channel_id (None when the owner has no private channel: the progress of
+private jobs then goes to the owner as a private message). Call start when the Discord client is ready.
 '''
 import asyncio
 import ctypes
@@ -15,6 +18,7 @@ import logging
 import os
 import tempfile
 import threading
+import time
 
 import cletus_owner_turn
 import cletus_requests
@@ -27,6 +31,7 @@ log = logging.getLogger('job_watch')
 _IN_MODIFY, _IN_CLOSE_WRITE, _IN_MOVED_TO, _IN_CREATE = 0x2, 0x8, 0x80, 0x100
 _WATCH_MASK = _IN_MODIFY | _IN_CLOSE_WRITE | _IN_MOVED_TO | _IN_CREATE
 POSITIONS_NAME = 'job-watch-positions.json'
+REFUSED_TEXT = 'Discord refused a job update for good (no access, or the place is gone). The log names the job.'
 ALERT_TEXT = 'My job watch stopped, so job progress is not reaching Discord. Look at the logs.'
 
 
@@ -65,15 +70,20 @@ def _title_reader(project):
 
     def title_of(task_id):
         for root in roots:
-            for dirpath, _dirs, files in os.walk(os.path.join(root, 'queue')):
-                if task_id + '.json' in files:
-                    try:
-                        with open(os.path.join(dirpath, task_id + '.json'), encoding='utf-8') as fh:
-                            record = json.load(fh)
-                    except (OSError, ValueError):
-                        return None
-                    title = record.get('title') if isinstance(record, dict) else None
-                    return title if isinstance(title, str) and title.strip() else None
+            queue = os.path.join(root, 'queue')
+            try:
+                folders = [os.path.join(queue, name) for name in sorted(os.listdir(queue))]
+            except OSError:
+                continue
+            for folder in folders:  # one look per state folder; a queue holds thousands of files, so it is never walked
+                try:
+                    with open(os.path.join(folder, task_id + '.json'), encoding='utf-8') as fh:
+                        record = json.load(fh)
+                except (OSError, ValueError):
+                    continue
+                title = record.get('title') if isinstance(record, dict) else None
+                if isinstance(title, str) and title.strip():
+                    return title
         return None
 
     return title_of
@@ -85,18 +95,33 @@ def _load_positions(path):
             data = json.load(fh)
     except FileNotFoundError:
         return None
-    if not isinstance(data, dict) or not isinstance(data.get('journals'), dict) or not isinstance(data.get('known'), list):
+    if not isinstance(data, dict) or not isinstance(data.get('journals'), dict) or not isinstance(data.get('known'), list) \
+            or not isinstance(data.get('unsent', []), list):
         raise ValueError('job watch positions file has an unexpected layout: %s' % path)
     return data
 
 
-def _save_positions(path, journals, known):
+def _load_or_set_aside(path):
+    '''The saved positions, or None when there are none or the file is damaged; a damaged file is kept beside it.'''
+    try:
+        data = _load_positions(path)
+        if data is not None:
+            {str(k): int(v) for k, v in data['journals'].items()}
+        return data
+    except (ValueError, TypeError) as exc:
+        aside = '%s.damaged-%d' % (path, time.time_ns())
+        os.replace(path, aside)
+        log.error('job watch: the positions file was damaged (%s) and is set aside; the watch starts from the end of each journal', type(exc).__name__)
+        return None
+
+
+def _save_positions(path, journals, known, unsent):
     directory = os.path.dirname(os.path.abspath(path))
     os.makedirs(directory, exist_ok=True)
     fd, tmp_path = tempfile.mkstemp(dir=directory, prefix='.job-watch-', suffix='.tmp')
     try:
         with os.fdopen(fd, 'w', encoding='utf-8') as fh:
-            json.dump({'journals': journals, 'known': sorted(known)}, fh, sort_keys=True)
+            json.dump({'journals': journals, 'known': sorted(known), 'unsent': unsent}, fh, sort_keys=True)
             fh.flush()
             os.fsync(fh.fileno())
         os.replace(tmp_path, path)
@@ -117,12 +142,14 @@ class _Watcher(object):
         self.discord = job_discord.JobDiscord(gateway, config['owner_id'])
         self.journal_pos = {}
         self.known = None  # None until the first pass; then the job ids already handled
+        self.unsent = []  # events that could not be posted yet, oldest first
         self._saved = None
-        data = _load_positions(positions_path)
+        data = _load_or_set_aside(positions_path)
         if data is not None:
             self.journal_pos = {str(k): int(v) for k, v in data['journals'].items()}
             self.known = {str(j) for j in data['known']}
-            self._saved = (dict(self.journal_pos), set(self.known))
+            self.unsent = [e for e in data.get('unsent', []) if isinstance(e, dict) and e.get('job_id')]
+            self._saved = (dict(self.journal_pos), set(self.known), list(self.unsent))
 
     def _project_of(self, job_id):
         job = self.store.by_task(job_id)
@@ -134,14 +161,28 @@ class _Watcher(object):
             event = job_events.to_event(row, self.store, title_of)
             if event is None:
                 continue
-            if event['private'] and not self.config.get('private_channel_id'):
-                # A private job never goes to a public channel; without a private channel its progress is not posted.
-                log.warning('job watch: a private job has no private channel; its progress is not posted')
-                continue
+            self._post(event)
+
+    def _post(self, event):
+        '''Posts one event, or keeps it: also when an earlier event of the same job still waits, so the order stays.'''
+        if any(e['job_id'] == event['job_id'] for e in self.unsent):
+            self.unsent.append(event)
+            return
+        try:
             job_threads.handle_task_event(event, self.config, self.discord, self.store)
+        except Exception as exc:
+            if getattr(exc, 'status', None) in (403, 404):
+                log.error('job watch: Discord refused an update of %s for good (%s)', event['job_id'], type(exc).__name__)
+                self._alert_owner(REFUSED_TEXT)
+                return
+            log.warning('job watch: an update of %s could not be posted (%s); it is kept', event['job_id'], type(exc).__name__)
+            self.unsent.append(event)
 
     def run_pass(self):
         '''One pass over every journal of every linked project. Reads only what is new, then saves the positions if changed.'''
+        waiting, self.unsent = self.unsent, []
+        for event in waiting:
+            self._post(event)
         current = self.store.job_ids()
         new = set() if self.known is None else current - self.known
         for path, project in sorted(_journals(self.store.projects()).items()):
@@ -156,9 +197,9 @@ class _Watcher(object):
                 history, _ = job_events.read_new(path, 0)
                 self._deliver([r for r in history if job_events._task_id_of(r) in wanted], project)
         self.known = current
-        state = (dict(self.journal_pos), set(current))
+        state = (dict(self.journal_pos), set(current), list(self.unsent))
         if state != self._saved:
-            _save_positions(self.positions_path, self.journal_pos, current)
+            _save_positions(self.positions_path, self.journal_pos, current, self.unsent)
             self._saved = state
 
     def _watch_forever(self):
@@ -178,13 +219,13 @@ class _Watcher(object):
         finally:
             os.close(fd)
 
-    def _alert_owner(self):
+    def _alert_owner(self, text):
         loop = self.gateway.client_loop
         if self.gateway.notify_owner is None or loop is None or not loop.is_running():
             log.error('job watch: no owner channel to alert')
             return
         try:
-            asyncio.run_coroutine_threadsafe(self.gateway.notify_owner(ALERT_TEXT), loop).result(timeout=30)
+            asyncio.run_coroutine_threadsafe(self.gateway.notify_owner(text), loop).result(timeout=30)
         except Exception:
             log.exception('job watch: could not alert the owner')
 
@@ -194,11 +235,11 @@ class _Watcher(object):
         except Exception as exc:
             # Logged by name only: no titles or message text in logs.
             log.error('job watch stopped: %s', type(exc).__name__)
-            self._alert_owner()
+            self._alert_owner(ALERT_TEXT)
 
 
 def start(gateway, config, store):
-    '''Start the one job watch thread. The store is the process's shared store (job_store.default_store()).'''
+    '''Start the one job watch thread, once the client is ready. The store is the process's shared store (job_store.default_store()).'''
     watcher = _Watcher(gateway, config, store, os.path.join(cletus_requests.state_dir(), POSITIONS_NAME))
     thread = threading.Thread(target=watcher.run, name='job-watch', daemon=True)
     thread.start()

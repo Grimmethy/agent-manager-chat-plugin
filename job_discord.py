@@ -33,7 +33,7 @@ class JobDiscord:
         if loop is None or not loop.is_running():
             coro.close()
             raise RuntimeError('the gateway loop is not running')
-        return asyncio.run_coroutine_threadsafe(coro, loop).result()
+        return asyncio.run_coroutine_threadsafe(coro, loop).result(timeout=30)  # a loop that ends meanwhile never answers
 
     def _filtered(self, text):
         verdict = outgoing_filter.check(text)
@@ -49,6 +49,21 @@ class JobDiscord:
             return str(thread.id)
 
         return self._run(_create())
+
+    def post_to_owner(self, text):
+        '''A private message to the owner, for a private job when no private channel is set.'''
+        out = self._filtered(text)
+        import cletus_reply
+
+        async def _send():
+            client = self.gateway.discord_client
+            if client is None:
+                raise RuntimeError('the discord client is not ready')
+            user = client.get_user(int(self.owner_id)) or await client.fetch_user(int(self.owner_id))
+            for part in cletus_reply.split_for_channel(out):
+                await user.send(part)
+
+        self._run(_send())
 
     def post_message(self, channel_id, text):
         import discord
