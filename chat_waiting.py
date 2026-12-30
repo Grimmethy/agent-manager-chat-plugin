@@ -112,6 +112,16 @@ def cancel_for_chat(storage_dir, chat_id):
     return cancelled
 
 
+def rows(storage_dir, chat_id):
+    '''The rows the chat page shows: waiting, sending, failed and cancelled, as {clientId, text, state, error}. Writes nothing.'''
+    shown = (WAITING, SENDING, FAILED, CANCELLED)
+    with _lock:
+        stored = _read(storage_dir, chat_id)
+    return [{'clientId': r.get('clientId'), 'text': r.get('text') or '', 'state': r.get('state'),
+             'error': r.get('error') or ''}
+            for r in stored if r.get('state') in shown]
+
+
 def replay_on_start(storage_dir):
     '''Run once at startup: a sending row is sent again unless the transcript already holds its clientId; waiting rows are sent.'''
     folder = Path(storage_dir) / 'waiting'

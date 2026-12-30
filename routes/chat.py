@@ -456,6 +456,8 @@ def api_chat_get(session_id):
         abort(404)
     from cletus_handler_page import handler_page, is_handler_chat
     answer = dict(session)  # a copy: the stored session is never changed by this GET
+    import chat_waiting
+    answer["waitingMessages"] = chat_waiting.rows(CHAT_STORAGE_DIR, session_id)
     if is_handler_chat(session):
         answer["handlerPage"] = handler_page()
     return jsonify(answer)
