@@ -21,6 +21,7 @@ import cletus_community_profile as ccp
 import cletus_discord_config as cdc
 import cletus_down_watch
 import cletus_greeting
+import cletus_handler_wake
 import cletus_reply
 import cletus_requests
 import cletus_transcripts
@@ -290,6 +291,7 @@ def build_discord_client(gateway):
             gateway.client_loop = asyncio.get_running_loop()
             await refresh_connected_status(self, gateway)
             gateway.mark_up()
+            cletus_handler_wake.tell_waiting()
             hook = getattr(self, '_on_ready_hook', None)
             if hook is not None:
                 await hook()
@@ -444,6 +446,7 @@ def start_discord_gateway(config_path=None, on_allowed_event=None):
         channel = live.get_channel(int(config['channel_id'])) or await live.fetch_channel(int(config['channel_id']))
         await channel.send(text)
     gateway.notify_owner = _post_to_owner
+    cletus_handler_wake.tell_owner = make_owner_alert_sender(gateway, _post_to_owner)
     gateway.down_watch = cletus_down_watch.DownWatch(_now_text, make_owner_alert_sender(gateway, _post_to_owner), file_down_task)
 
     def _fresh_client():

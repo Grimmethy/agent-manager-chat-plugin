@@ -84,6 +84,11 @@ def add(message_id, asker_id, channel_id, words, asker='owner', now=None, extra=
         at = (now or datetime.datetime.now(datetime.timezone.utc)).isoformat(timespec='seconds')
         row = {'id': str(message_id), 'asker': asker, 'asker_id': str(asker_id), 'channel_id': str(channel_id), 'words': words, 'at': at}
         f.write(json.dumps({**(extra or {}), **row}, ensure_ascii=False) + '\n')
+    try:
+        import cletus_handler_wake  # imported here: the command line and the tests of this list need no chat store
+        cletus_handler_wake.wake(row)
+    except Exception as exc:  # noqa: BLE001 -- the request is on the list, and that is what the caller asked for
+        print(f'[cletus-requests] the handler could not be woken: {type(exc).__name__}', file=sys.stderr, flush=True)
     return True
 
 
@@ -150,7 +155,10 @@ def _lock_file():
 
 
 def handler_waiting():
-    '''True while some handler is inside wait(), so a new request is picked up at once.'''
+    '''True while some handler is inside wait() or its chat can be woken, so a new request is picked up at once.'''
+    import cletus_handler_wake
+    if cletus_handler_wake.handler_chat():
+        return True
     with _lock_file() as f:
         try:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)

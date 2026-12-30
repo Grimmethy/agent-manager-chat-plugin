@@ -230,12 +230,14 @@ async def handle_ping_command(message, owner_id, client=None):
     if parsed is None or message.author.bot:
         return False
     member, text = parsed
-    refused = not cletus_orders.is_owner(message, owner_id) or not member
+    by_owner = cletus_orders.is_owner(message, owner_id)
+    refused = not by_owner or not member
     if not refused:
         refused = await handle_ping_one_member(client, message.channel, message.author, member, text) is not None
     if refused:
         try:
-            cletus_snapshot.file_request(message, message.content, files=await cletus_snapshot.attachments(message))
+            cletus_snapshot.file_request(message, message.content, files=await cletus_snapshot.attachments(message),
+                                         asker='owner' if by_owner else 'member')
         except OSError:
             log.exception('Cletus could not file a refused ping on his handler list')
     return True
