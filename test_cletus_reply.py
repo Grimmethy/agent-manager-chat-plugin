@@ -333,6 +333,10 @@ class CharacterBookTests(unittest.TestCase):
         file_once.assert_not_called()
         self.assertFalse(any(cr.cletus_characters.MISSING_NOTE in part for part in sent))
 
+    def test_member_path_still_sends_the_normal_reply_when_the_character_book_loads(self):
+        sent, _file_once = self._member_book_reply(('Character page.', False))
+        self.assertEqual(sent, ['Member answer here.'])
+
 
 def addressed_message(text='hello there', mentions=(), reference=None, author='333', bot=False):
     return types.SimpleNamespace(id=1, content=text, mentions=list(mentions), reference=reference, webhook_id=None, channel=Channel(), author=types.SimpleNamespace(id=int(author), bot=bot))
