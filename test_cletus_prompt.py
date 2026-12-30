@@ -1219,5 +1219,31 @@ class FenceHistoryAndScenarioTests(unittest.TestCase):
             self.assertGreaterEqual(len(found[sid]), 2)
 
 
+class SameLineSourcesAndEmptyBoldTests(unittest.TestCase):
+    """Through generate_stream: a SOURCES marker that follows text on the same line is withheld, its ids come back, and empty bold pairs are dropped."""
+
+    LESSON = {"kind": "lesson", "lessonId": "c1-u08", "sectionId": "c1-u08-s01"}
+
+    def test_same_line_sources_marker_in_one_chunk_is_withheld(self):
+        text, found = run(payload(), lines("Cap rate is income over price. SOURCES: lesson:c1-u08-s01"))
+        self.assertEqual(text, "Cap rate is income over price.")
+        self.assertEqual(found, [self.LESSON])
+
+    def test_same_line_sources_marker_split_across_chunks_is_withheld(self):
+        text, found = run(payload(), lines("Cap rate is income over price. SOURCES", ": lesson:c1-u08-s01"))
+        self.assertEqual(text, "Cap rate is income over price.")
+        self.assertEqual(found, [self.LESSON])
+
+    def test_empty_bold_pair_in_one_chunk_is_dropped(self):
+        text, found = run(payload(), lines("Cap rate is ****income over price."))
+        self.assertEqual(text, "Cap rate is income over price.")
+        self.assertEqual(found, [])
+
+    def test_empty_bold_pair_split_across_chunks_is_dropped(self):
+        text, found = run(payload(), lines("Cap rate is **", " **income over price."))
+        self.assertEqual(text, "Cap rate is income over price.")
+        self.assertEqual(found, [])
+
+
 if __name__ == "__main__":
     unittest.main()
