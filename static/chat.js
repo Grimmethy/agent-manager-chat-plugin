@@ -1531,6 +1531,7 @@ class SessionSwitcher {
     this.chimeEnabled = readChimeSetting();
     this.audioCtx = null;
     this.slot.innerHTML = `
+      <div class="chat-handoffs-line" hidden><span class="chat-handoffs-text" role="status"></span><button type="button" class="secondary chat-handoffs-stop">Stop</button></div>
       <button type="button" class="secondary chat-switcher-btn" aria-haspopup="listbox" aria-expanded="false"></button>
       <div class="chat-switcher-menu" hidden></div>`;
     this.btn = this.slot.querySelector('.chat-switcher-btn');
@@ -1540,6 +1541,11 @@ class SessionSwitcher {
     this.menu.innerHTML = '<input type="text" class="chat-switcher-filter" placeholder="Filter chats" aria-label="Filter chats" autocomplete="off"><div class="chat-switcher-list"></div>';
     this.filterInput = this.menu.querySelector('.chat-switcher-filter');
     this.list = this.menu.querySelector('.chat-switcher-list');
+    this.handoffsLine = this.slot.querySelector('.chat-handoffs-line');
+    this.handoffsText = this.slot.querySelector('.chat-handoffs-text');
+    this.handoffsStop = this.slot.querySelector('.chat-handoffs-stop');
+    this.handoffs = { enabled: false, queued: 0, error: '' };
+    this.handoffsStop.onclick = (e) => { e.stopPropagation(); this.pressHandoffStop(); };
     this.filterInput.addEventListener('input', () => { this.filterQuery = this.filterInput.value; this.jumpedKey = null; this.render(); });
     this.btn.onclick = (e) => { e.stopPropagation(); this.setOpen(!this.open); };
     this.menu.addEventListener('click', (e) => this.onMenuClick(e));
@@ -1654,12 +1660,48 @@ class SessionSwitcher {
     }
   }
 
+  // Reads the handoff count (GET api/chat/handoffs) and shows it. A failed read shows its reason in the line.
+  async readHandoffs() {
+    try {
+      const h = await fetchJson('api/chat/handoffs');
+      this.handoffs = { enabled: !!h.enabled, queued: Number(h.queued) || 0, error: '' };
+    } catch (e) {
+      this.handoffs = Object.assign({}, this.handoffs, { error: 'Handoffs could not be read: ' + e.message });
+    }
+    this.renderHandoffs();
+  }
+
+  renderHandoffs() {
+    const h = this.handoffs || {};
+    const show = !!h.error || h.queued > 0;
+    this.handoffsLine.hidden = !show;
+    this.handoffsText.textContent = h.error || ('Handoffs: ' + h.queued + ' queued');
+  }
+
+  // One press: POST the stop, then read the count again. A failed press shows its reason and the button works again.
+  async pressHandoffStop() {
+    this.handoffsStop.disabled = true;
+    try {
+      const r = await fetch('api/chat/handoffs/stop', { method: 'POST' });
+      const body = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(body.error || ('HTTP ' + r.status));
+    } catch (e) {
+      this.handoffs = Object.assign({}, this.handoffs, { error: 'Stop failed: ' + e.message });
+      this.renderHandoffs();
+      this.handoffsStop.disabled = false;
+      return;
+    }
+    this.handoffsStop.disabled = false;
+    await this.readHandoffs();
+  }
+
   async _refreshNow() {
     try {
       this.rows = orderSessions(await fetchJson('api/chat/sessions'));
     } catch (e) {
       // Keep the last known rows; the dropdown just goes stale until the next tick.
     }
+    await this.readHandoffs(); // the count follows the same refresh as the list
     try {
       const t = await fetchJson('api/chat/terminal-sessions');
       this.terminal = {

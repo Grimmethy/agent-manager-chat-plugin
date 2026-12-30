@@ -254,6 +254,24 @@ def api_chat_stop(session_id):
     abort(404)
 
 
+@chat_bp.route("/api/chat/handoffs", methods=["GET"])
+def api_chat_handoffs():
+    """The chat-to-chat handoff switch and how many pieces are waiting (the chat page's Handoffs line)."""
+    from chat_handoff import handoff_enabled, waiting_count
+    return jsonify({"enabled": handoff_enabled(), "queued": waiting_count()})
+
+
+@chat_bp.route("/api/chat/handoffs/stop", methods=["POST"])
+def api_chat_handoffs_stop():
+    """Cancel every queued handoff piece. No origin check: the owner presses Stop from a phone on the dashboard's network address."""
+    from chat_handoff import cancel_all
+    try:
+        cancelled = cancel_all()
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+    return jsonify({"cancelled": cancelled})
+
+
 @chat_bp.route("/api/chat/active", methods=["GET"])
 def api_chat_active():
     """Loads (or creates, if none exists yet) the most recently used conversation --

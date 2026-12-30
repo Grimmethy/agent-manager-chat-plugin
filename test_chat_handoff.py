@@ -30,6 +30,22 @@ class ChatHandoffTest(unittest.TestCase):
     def state(self, handoff_id):
         return ch._latest(ch._rows(self.folder))[handoff_id]['state']
 
+    def test_waiting_count_is_zero_with_no_file(self):
+        self.assertEqual(ch.waiting_count(), 0)
+
+    def test_waiting_count_counts_queued_pieces_only(self):
+        ch.enqueue('A', 'B', 'queued one', 'h1')
+        ch.enqueue('A', 'C', 'sent one', 'h2')
+        self.assertEqual(len(ch.drain('C', self.send)), 1)
+        self.assertEqual(ch.waiting_count(), 1)
+
+    def test_waiting_count_is_zero_after_cancel_all(self):
+        ch.enqueue('A', 'B', 'one', 'h1')
+        ch.enqueue('A', 'B', 'two', 'h2')
+        self.assertEqual(ch.waiting_count(), 2)
+        ch.cancel_all()
+        self.assertEqual(ch.waiting_count(), 0)
+
     def test_piece_is_sent_once_and_only_to_its_chat(self):
         ch.enqueue('A', 'B', 'hello', 'h1')
         self.assertEqual(ch.drain('A', self.send), [])

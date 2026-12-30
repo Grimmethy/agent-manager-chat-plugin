@@ -49,6 +49,10 @@ body {
 .chat-header button, .multi-chat-close { height: 30px; padding: 0 10px; font-size: 12px; white-space: nowrap; }
 .chat-header .chat-provider-label { flex: 0 0 auto; }
 .chat-switcher-btn { width: 100%; text-align: left; font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-handoffs-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; max-width: 100%; box-sizing: border-box; font-size: 13px; }
+.chat-handoffs-line[hidden] { display: none; }
+.chat-handoffs-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.chat-handoffs-stop { min-height: 44px; min-width: 44px; padding: 0 12px; }
 .chat-switcher-menu { position: absolute; top: calc(100% + 4px); left: 0; right: 0; min-width: 280px; max-height: 60vh; overflow-y: auto; background: var(--panel); border: 2px solid var(--border); border-radius: 6px; z-index: 100; box-shadow: 0 4px 16px rgba(0,0,0,.35); }
 .chat-switcher-menu[hidden] { display: none; }
 .chat-switcher-new { padding: 8px 12px; cursor: pointer; color: var(--accent); font-weight: 600; border-bottom: 1px solid var(--border); }
