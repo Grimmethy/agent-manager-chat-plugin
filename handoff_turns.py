@@ -14,6 +14,7 @@ import chat_handoff
 import chat_sessions
 import handoff_directive
 import question_link
+messages = {}  # a sender that is no chat -> function(handoff id): the whole message when the usual opening would be wrong, else None
 outside = {}  # a sender that is no chat -> function(handoff id, text, done): it is told instead of a chat
 _lock = threading.Lock()
 _draining = {}  # chat id -> True when a drain was asked for while one runs
@@ -139,10 +140,15 @@ def _send(storage_dir, rec):
     # The `answer` mark is the one an arriving answer carries, so neither the title nor last_owner_text takes this for the owner's words.
     mark = {"questionId": f"handoff:{handoff_id}", "by": "", "who": sender, "text": rec["text"], "question": ""}
     extra = {"handoff": {"from": asking, "id": handoff_id}, "answer": mark}
+    try:
+        message = (messages[asking](handoff_id) if asking in messages else None) or _message(sender, rec["text"])
+    except Exception as e:  # noqa: BLE001 -- whatever it is, the sender is told and nothing is sent
+        _tell(storage_dir, asking, "Handoff", f"This could not be handed over: {type(e).__name__}: {e}", handoff_id)
+        raise
     stop = chat_sessions._register_stop_event(target)
     final, failure, busy, stopped = None, "", False, False
     try:
-        stream = chat_sessions.stream_message(storage_dir, target, _message(sender, rec["text"]), user_extra=extra)
+        stream = chat_sessions.stream_message(storage_dir, target, message, user_extra=extra)
         for event in stream:
             if event.get("type") == "final":
                 final = event.get("session")
