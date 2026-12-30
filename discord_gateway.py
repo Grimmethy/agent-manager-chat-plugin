@@ -228,6 +228,17 @@ class CletusGateway:
         self.record(self.place['channel_id'], {'direction': 'out', 'user': 'cletus', 'kind': 'tool_call',
                                                'content': f"{'added' if add else 'removed'} the opt-in role for member {getattr(member, 'id', '?')}"})
 
+    async def _post_approved(self, ask):
+        '''Posts an approved text itself, in the channel the owner saw: (the question as it stands then, what to say). It is tried once, never again.'''
+        try:
+            channel = self.discord_client.get_channel(int(ask['channel'])) or await self.discord_client.fetch_channel(int(ask['channel']))
+            await channel.send(cletus_asks.words(ask), nonce=int(ask['id'], 16))  # the nonce: a retry inside the library makes no second post
+            state, said = cletus_asks.POSTED, f" It is posted in {ask['shown']}."
+        except Exception as exc:
+            log.error('an approved text was not posted: %s', type(exc).__name__)
+            state, said = cletus_asks.NOT_POSTED, f" But I could not see it go out. Look in {ask['shown']} whether it is there; I do not try again."
+        return (await asyncio.to_thread(cletus_asks.settle, ask, state))[0], said
+
     async def on_press(self, interaction):
         '''A button press. Only the approval buttons are handled here; the account and the wording are judged in cletus_approval_buttons.press.'''
         pressed_id = (getattr(interaction, 'data', None) or {}).get('custom_id')
@@ -244,7 +255,15 @@ class CletusGateway:
                 if getattr(interaction, 'guild_id', None) is not None:
                     decided, text = None, 'This counts only in a private message. Nothing was decided.'
                 else:
-                    decided, text = await asyncio.to_thread(cletus_asks.press, pressed_id, interaction.user.id, self.owner_user_id)
+                    busy, one = cletus_handler_wake.posting, cletus_asks.asked_id(pressed_id)
+                    busy[one] += 1  # before the press is stored: a reconnect in between must not take it for a post that was cut off
+                    try:
+                        decided, text = await asyncio.to_thread(cletus_asks.press, pressed_id, interaction.user.id, self.owner_user_id)
+                        if decided and decided['state'] == cletus_asks.APPROVED:
+                            decided, said = await self._post_approved(decided)
+                            text += said
+                    finally:  # also when the client stops in the middle: the next connect tells the owner
+                        busy[one] -= 1
                 if decided and not await asyncio.to_thread(cletus_handler_wake.answered, decided):
                     text += ' (My handler could not be told: tell it in its chat in the dashboard.)'
             else:
@@ -384,17 +403,42 @@ def make_owner_offer(gateway):
         user = live.get_user(owner) or await live.fetch_user(owner)
         await user.send(cletus_asks.message(ask), view=cletus_approval_buttons.make_view(*cletus_asks.button_ids(ask)))
 
-    def offer(ask):
-        loop = gateway.client_loop
-        if loop is None or not loop.is_running():
-            raise RuntimeError('the gateway loop is not running')
-        sending = asyncio.run_coroutine_threadsafe(_send(ask), loop)
-        try:
-            sending.result(30)
-        except TimeoutError:
-            sending.cancel()
-            raise
-    return offer
+    return lambda ask: _on_client_loop(gateway, _send, ask)
+
+
+def _on_client_loop(gateway, call, *given):
+    loop = gateway.client_loop
+    if loop is None or not loop.is_running():
+        raise RuntimeError('the gateway loop is not running')
+    running = asyncio.run_coroutine_threadsafe(call(*given), loop)
+    try:
+        return running.result(30)
+    except TimeoutError:
+        running.cancel()
+        raise
+
+
+def make_place_finder(gateway):
+    '''A sync function(place, channel id of the request) -> (channel id, its name and server for the owner). LookupError says why there is none.'''
+    async def _find(place, asked_in):
+        live = gateway.discord_client
+        if place == cletus_asks.HERE:
+            channel = live.get_channel(int(asked_in)) or await live.fetch_channel(int(asked_in))
+        else:
+            named = [channel for guild in live.guilds for channel in guild.text_channels if '#' + channel.name == place]
+            if len(named) != 1:
+                raise LookupError('more than one channel has that name' if named else 'I know no channel of that name')
+            channel = named[0]
+        guild = getattr(channel, 'guild', None)
+        if guild is None:
+            raise LookupError('the request came in a private message, so that is no channel to post in')
+        allowed = channel.permissions_for(guild.me)
+        if not (allowed.view_channel and (allowed.send_messages_in_threads if getattr(channel, 'parent_id', None) else allowed.send_messages)):
+            raise LookupError('I may not write in that channel')
+        shown = f'#{channel.name} on {guild.name}'
+        return channel.id, ''.join(mark if mark.isprintable() and mark != '`' else ' ' for mark in shown)
+
+    return lambda place, asked_in: _on_client_loop(gateway, _find, place, asked_in)
 
 
 def start_in_background(client, token, gateway=None, client_factory=None, stop_event=None, backoff=None):
@@ -480,6 +524,7 @@ def start_discord_gateway(config_path=None, on_allowed_event=None):
     gateway.notify_owner = _post_to_owner
     cletus_handler_wake.tell_owner = make_owner_alert_sender(gateway, _post_to_owner)
     cletus_handler_wake.offer_owner = make_owner_offer(gateway)
+    cletus_handler_wake.find_place = make_place_finder(gateway)
     gateway.down_watch = cletus_down_watch.DownWatch(_now_text, make_owner_alert_sender(gateway, _post_to_owner), file_down_task)
 
     def _fresh_client():
