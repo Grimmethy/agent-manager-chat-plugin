@@ -7,6 +7,7 @@ Every write goes to a temp file in the same directory, is fsynced, then os.repla
 onto the store file, under one lock. A damaged store file raises ValueError on open
 and is never overwritten, because no JobStore object exists to write it.
 '''
+import cletus_requests
 import copy
 import datetime
 import json
@@ -15,6 +16,9 @@ import tempfile
 import threading
 
 COMMENT_KINDS = ('owner', 'member')
+
+_default_store = None
+_default_store_lock = threading.Lock()
 
 
 class JobStore(object):
@@ -108,3 +112,17 @@ class JobStore(object):
                 'timestamp': datetime.datetime.now(datetime.timezone.utc).isoformat(),
             })
             self._write(jobs)
+
+
+def default_store():
+    '''Return the one process-wide JobStore, building it on first call.
+
+    If building it fails (state dir cannot be created, or jobs.json is damaged),
+    the exception reaches the caller and nothing is cached, so the next call tries again.
+    '''
+    global _default_store
+    with _default_store_lock:
+        if _default_store is None:
+            path = os.path.join(cletus_requests.state_dir(), 'jobs.json')
+            _default_store = JobStore(path)
+        return _default_store

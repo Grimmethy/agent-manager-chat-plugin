@@ -6,6 +6,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import cletus_requests  # noqa: E402
 import job_store  # noqa: E402
 
 
@@ -80,6 +81,45 @@ class JobStoreTest(unittest.TestCase):
         store.record_thread_error('T1', 'Missing Permissions')
         job = job_store.JobStore(self.path).by_task('T1')
         self.assertEqual(job['thread_error'], 'Missing Permissions')
+
+
+class DefaultStoreTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self._env = mock.patch.dict(os.environ, {'CHAT_HANDLER_STATE': self._tmp.name})
+        self._env.start()
+        job_store._default_store = None
+
+    def tearDown(self):
+        job_store._default_store = None
+        self._env.stop()
+        self._tmp.cleanup()
+
+    def test_two_calls_return_same_object(self):
+        self.assertIs(job_store.default_store(), job_store.default_store())
+
+    def test_path_is_jobs_json_in_state_dir(self):
+        store = job_store.default_store()
+        expected = os.path.join(cletus_requests.state_dir(), 'jobs.json')
+        self.assertEqual(store._path, expected)
+        self.assertEqual(store._path, os.path.join(self._tmp.name, 'jobs.json'))
+
+    def test_concurrent_calls_share_one_instance(self):
+        import threading
+        barrier = threading.Barrier(8)
+        results = []
+
+        def worker():
+            barrier.wait()
+            results.append(job_store.default_store())
+
+        threads = [threading.Thread(target=worker) for _ in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(len(results), 8)
+        self.assertEqual(len({id(r) for r in results}), 1)
 
 
 if __name__ == '__main__':
