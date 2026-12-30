@@ -383,3 +383,20 @@ class ListedBotTests(unittest.TestCase):
             with self.assertLogs('cletus_reply', level='ERROR'):
                 table = dg.load_bot_turns(path).table
         self.assertEqual(table, {})
+
+    def test_listed_bot_in_another_channel_is_dropped(self):
+        other = FakeMessage(FakeAuthor(self.LISTED, True), FakeChannel('444'), 'Cletus, hi')
+        with mock.patch.object(dg.cletus_reply, 'is_addressed_to_cletus', return_value=True), \
+                mock.patch.object(self.gw, 'record') as record:
+            self.run_msg(other)
+        self.assertEqual(self.seen, [])
+        record.assert_not_called()
+
+    def test_human_message_resets_the_real_turn_count(self):
+        self.gw.bot_turns = cbt.BotTurns({CHANNEL: [self.LISTED]}, clock=lambda: 0, max_turns=1, gap_seconds=0)
+        turns = self.gw.bot_turns
+        outcomes = [turns.decide(CHANNEL), turns.decide(CHANNEL)]
+        with mock.patch.object(dg.cletus_reply, 'is_addressed_to_cletus', return_value=False):
+            self.run_msg(self.msg('333', content='just chatting'))
+        outcomes.append(turns.decide(CHANNEL))
+        self.assertEqual(outcomes, ['answer', 'close', 'answer'])
