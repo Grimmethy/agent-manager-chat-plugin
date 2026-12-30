@@ -12,6 +12,7 @@ would drift apart over time on the one part that actually matters. One implement
 of the dangerous part, called from two languages.
 """
 import json
+import logging
 import os
 import signal
 import subprocess
@@ -43,6 +44,29 @@ TEXT_ONLY_CLAUDE_BIN = Path(__file__).resolve().parent / "claude_text_only.sh"
 # Node startup itself -- the JS side already enforces its own timeout on the `claude`
 # subprocess; this is the outer bound on the `node` process wrapping it.
 SUBPROCESS_TIMEOUT_S = 330
+
+_log = logging.getLogger(__name__)
+
+# Warning lines claude-client.js writes to stderr on every run. They are not the cause of a failure, so they are dropped from the error text the chat shows (the full stderr still goes to the service log).
+_NOISE_PREFIXES = ("lanes: ", "dashboard-settings: ")
+_TIMEOUT_MARKERS = ("ETIMEDOUT", "timed out")
+_TIMEOUT_SENTENCE = 'This reply ran out of time and was stopped. Send "continue" to pick it up.'
+
+
+def _client_error_text(full_text):
+    """Turn claude-client.js's stripped stderr into the message the chat shows.
+    Drops warning lines; if none were dropped, or nothing is left, returns full_text unchanged.
+    On a timeout, puts the plain sentence first."""
+    lines = full_text.splitlines()
+    kept = [ln for ln in lines if not ln.strip().startswith(_NOISE_PREFIXES)]
+    if len(kept) == len(lines):
+        return full_text
+    rest = "\n".join(kept).strip()
+    if not rest:
+        return full_text
+    if any(m in rest for m in _TIMEOUT_MARKERS):
+        return _TIMEOUT_SENTENCE + "\n" + rest
+    return rest
 
 # Node's largest timer value (2**31-1 ms). A watched Chat turn sends this as timeoutMs so the Node side's own
 # timer cannot fire first: a watched turn can legitimately run longer than any fixed bound, and the Python silence
@@ -319,7 +343,9 @@ def generate(prompt: str, model: str = None, effort: str = None, think: bool = F
         # claude-client.js's CLI mode writes its error message to stderr on failure
         # (auth guard, CLI exit failure, non-JSON output) -- already actionable text,
         # not a generic subprocess-failed message.
-        raise ClaudeClientError((result.stderr or "claude-client.js failed with no stderr output").strip())
+        full_text = (result.stderr or "claude-client.js failed with no stderr output").strip()
+        _log.error("claude-client.js exited %s: %s", result.returncode, full_text)
+        raise ClaudeClientError(_client_error_text(full_text))
 
     try:
         parsed = json.loads(result.stdout)

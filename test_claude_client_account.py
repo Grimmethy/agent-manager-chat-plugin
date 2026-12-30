@@ -139,5 +139,44 @@ class TokenFileAccountTests(unittest.TestCase):
                 self.assertNotIn(FAKE_TOKEN, line)
 
 
+class ClientErrorTextTests(unittest.TestCase):
+    def _raise_with_stderr(self, stderr, returncode=1):
+        m = mock.MagicMock()
+        m.returncode = returncode
+        m.stdout = ""
+        m.stderr = stderr
+        with mock.patch("claude_client.subprocess.run", return_value=m):
+            with self.assertRaises(ClaudeClientError) as ctx:
+                claude_client.generate("hello")
+        return str(ctx.exception)
+
+    def test_warning_lines_plus_timeout_gives_sentence_then_timeout_line(self):
+        stderr = (
+            "lanes: lanes registry entry #2 ... taskClasses list is ignored; removing\n"
+            "dashboard-settings: unknown top-level key 'foo'\n"
+            "Claude call timed out"
+        )
+        msg = self._raise_with_stderr(stderr)
+        self.assertEqual(
+            msg,
+            'This reply ran out of time and was stopped. Send "continue" to pick it up.\nClaude call timed out',
+        )
+        self.assertNotIn("lanes: ", msg)
+        self.assertNotIn("dashboard-settings: ", msg)
+
+    def test_only_warning_lines_raised_unchanged(self):
+        stderr = (
+            "lanes: lanes registry entry #2 ... taskClasses list is ignored; removing\n"
+            "dashboard-settings: unknown top-level key 'foo'"
+        )
+        msg = self._raise_with_stderr(stderr)
+        self.assertEqual(msg, stderr)
+
+    def test_error_without_warning_lines_raised_unchanged(self):
+        stderr = "CLAUDE_CODE_OAUTH_TOKEN is not set"
+        msg = self._raise_with_stderr(stderr)
+        self.assertEqual(msg, stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
