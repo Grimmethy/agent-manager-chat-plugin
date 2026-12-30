@@ -35,6 +35,7 @@ import cletus_snapshot
 import cletus_status
 import cletus_voice
 import job_store
+import job_watch
 import ollama_client
 import outgoing_filter
 
@@ -415,7 +416,8 @@ class _LocalModel:
         # Only when _pass_on below does not file it already (it files on asks or handoff), so nothing is listed twice.
         if not (asks or handoff) and self._order and self._message and cletus_orders.needs_pass(self._order, reply):
             try:
-                cletus_requests.add(self._message.id, self._message.author.id, self._message.channel.id, self._order)
+                cletus_requests.add(self._message.id, self._message.author.id, self._message.channel.id, self._order,
+                                    extra={'private': cletus_requests.is_direct(self._message)})
             except Exception as exc:
                 log.error('Cletus could not put owner message %s on his handler list: %s', self._message.id, type(exc).__name__)
         # The list holds the owner's own words, never the model's or anything quoted.
@@ -740,7 +742,7 @@ async def _owner_turn(message, owner_id, order, content, history, poster, lock, 
     except OSError:
         log.exception('Cletus could not record an owner request; answering it the ordinary way')
         return False
-    private = getattr(message, 'guild', None) is None
+    private = cletus_requests.is_direct(message)
     try:
         await _answer(message, cletus_owner_turn.NEXT if lock.locked() else cletus_owner_turn.ON_IT)
         async with lock:  # one at a time, in the order they came
@@ -802,6 +804,32 @@ async def _owner_turn(message, owner_id, order, content, history, poster, lock, 
     return True
 
 
+def job_of(message):
+    '''The linked job whose thread this message is in, or None: with job threads off, and when the store cannot be read (logged). Never raises.'''
+    if not job_watch.threads_on():
+        return None
+    try:
+        return job_store.default_store().by_thread(str(message.channel.id))
+    except Exception as exc:  # noqa: BLE001 -- a damaged store must not silence Cletus
+        log.error('the job store cannot be read: %s', type(exc).__name__)
+        return None
+
+
+def _keep_job_comment(message, owner_id):
+    '''True when the message is in the thread of a linked job: its text is kept on the job, as the owner's or a member's, and it is not
+    answered. A comment is information only. A failed save is logged and the message is still not answered.'''
+    job = job_of(message)
+    if job is None:
+        return False
+    kind = 'owner' if cletus_orders.is_owner(message, owner_id) else 'member'
+    try:
+        if message.content:
+            job_store.default_store().add_comment(job['job_id'], str(message.author.id), message.content, kind)
+    except Exception as exc:  # noqa: BLE001
+        log.error('a comment in the thread of job %s could not be kept: %s', job['job_id'], type(exc).__name__)
+    return True
+
+
 def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status.report, history_chars=None, voice_file='', pools_dir='', channel_pools=None,
                  use_pools=False, book=None, bot_user_id=None,
                  library='', ack_window=None, bot_turns=None, owner_generate=None):
@@ -818,6 +846,9 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
         if not await cletus_freeze_gate.admit(message, owner_id, _answer):
             return
         if await cletus_freeze_commands.handle(message, owner_id, _answer):
+            return
+        # Before the member path and before the 'not addressed' drop: a comment in a job thread needs no name and gets no answer.
+        if await asyncio.to_thread(_keep_job_comment, message, owner_id):
             return
         if await cletus_grill_flow.handle(message, owner_id, _answer, generate, cletus_snapshot.file_request):
             return
