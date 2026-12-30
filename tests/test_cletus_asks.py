@@ -151,6 +151,9 @@ class AskTests(wake_tests.WakeTests):
         with cletus_asks._locked() as path:
             cletus_asks._append(path, dict(ask, text='post something else'))
         self.assertIsNone(self._press(ask)[0])
+        with cletus_asks._locked() as path:
+            cletus_asks._append(path, dict(ask, channel='556'))
+        self.assertIsNone(self._press(ask)[0])
 
     def test_only_a_post_gets_a_button(self):
         for place in ('plugins.json', '~/.bashrc', 'the terminal', 'the bank transfer form', 'GitHub main branch', '#events after making Bob an admin', '#a (b)',
