@@ -527,6 +527,12 @@ def start_discord_gateway(config_path=None, on_allowed_event=None):
     cletus_handler_wake.find_place = make_place_finder(gateway)
     gateway.down_watch = cletus_down_watch.DownWatch(_now_text, make_owner_alert_sender(gateway, _post_to_owner), file_down_task)
 
+    import job_watch
+    if job_watch.threads_on():  # CLETUS_JOB_THREADS must be exactly '1'; independent of the owner-turn switch
+        import job_store
+        job_watch.start(gateway, {'owner_id': config['owner_user_id'], 'clankers_channel_id': config['channel_id'],
+                                  'private_channel_id': config.get('private_channel_id')}, job_store.default_store())
+
     def _fresh_client():
         return _new_discord_client(gateway, handler, config)
     return start_in_background(client, config['token'], gateway=gateway, client_factory=_fresh_client,

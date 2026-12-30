@@ -57,8 +57,12 @@ class JobDiscord:
             everyone=False, roles=False,
             users=[discord.Object(id=int(self.owner_id))])
 
+        import cletus_reply
+        parts = cletus_reply.split_for_channel(out)  # the filter already checked the whole text
+
         async def _send():
             channel = await _channel(self.gateway.discord_client, channel_id)
-            await channel.send(out, allowed_mentions=allowed)
+            for part in parts:
+                await channel.send(part, allowed_mentions=allowed)
 
         self._run(_send())
