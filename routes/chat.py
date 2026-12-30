@@ -320,6 +320,9 @@ def api_chat_stop(session_id):
     """Stop the live turn of ONE chat: 200 {"status": "stopping"} when a turn was live (it ends at its next frame, with a `stopped` frame then the
     session), 404 when no turn is running for that chat. Stops nothing else; Stop all on the dashboard calls this once per listed running chat."""
     from chat_sessions import stop_session
+    import chat_waiting
+    from app import CHAT_STORAGE_DIR
+    chat_waiting.cancel_for_chat(CHAT_STORAGE_DIR, session_id)  # kept messages are cancelled with their text, never sent
     if stop_session(session_id):
         return jsonify({"status": "stopping"}), 200
     abort(404)
@@ -564,7 +567,15 @@ def api_chat_message(session_id):
         abort(404)
     from chat_sessions import is_busy
     if is_busy(session_id):  # an answer from up the chain can start a turn the screen did not start
-        abort(409, description="A reply is already running in this chat. Wait for it, then send again.")
+        if body.get("wait") is not True:
+            abort(409, description="A reply is already running in this chat. Wait for it, then send again.")
+        import chat_waiting
+        client_id = str(body.get("clientId") or "").strip()
+        if not client_id:
+            abort(400, description="clientId is required with wait")
+        chat_waiting.keep(CHAT_STORAGE_DIR, session_id, client_id, message)
+        chat_waiting.start_send(CHAT_STORAGE_DIR, session_id)  # sent at once if the turn has ended meanwhile
+        return jsonify({"waiting": True}), 202
 
     # 2026-08-26 (Open WebUI investigation, Grimmethy: "vastly improve the chat
     # system... streaming"): this used to be a single blocking send_message() call
