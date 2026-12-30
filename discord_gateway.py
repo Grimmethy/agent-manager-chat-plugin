@@ -239,9 +239,39 @@ class CletusGateway:
             state, said = cletus_asks.NOT_POSTED, f" But I could not see it go out. Look in {ask['shown']} whether it is there; I do not try again."
         return (await asyncio.to_thread(cletus_asks.settle, ask, state))[0], said
 
+    async def _change_press(self, interaction, pressed_id):
+        '''The Change button. Only the owner in a private message gets the form with the present text; nothing is written here.'''
+        async def _say(text):
+            try:
+                await interaction.response.send_message(text, ephemeral=True)
+            except Exception:
+                log.exception('Could not answer a Change press')
+        if getattr(interaction, 'guild_id', None) is not None:
+            await _say('This counts only in a private message. Nothing was decided.')
+            return
+        if not self.owner_user_id or str(interaction.user.id) != str(self.owner_user_id):
+            await _say('Only the owner can answer this. Nothing was decided.')
+            return
+        found = cletus_asks._ID.fullmatch(pressed_id)
+        ask = cletus_asks._latest().get(found.group(2)) if found else None
+        if ask is None or cletus_asks.digest(ask) != found.group(3):
+            await _say('That question is gone or has changed. Nothing was decided.')
+            return
+        import discord
+        form = discord.ui.Modal(title='Change the text', custom_id=f'change-modal:{pressed_id}')
+        form.add_item(discord.ui.TextInput(label='The text to post', style=discord.TextStyle.paragraph,
+                                           default=cletus_asks.words(ask), max_length=cletus_asks.MAX_TEXT, required=True))
+        try:
+            await interaction.response.send_modal(form)
+        except Exception:
+            log.exception('Could not open the Change form')
+
     async def on_press(self, interaction):
         '''A button press. Only the approval buttons are handled here; the account and the wording are judged in cletus_approval_buttons.press.'''
         pressed_id = (getattr(interaction, 'data', None) or {}).get('custom_id')
+        if isinstance(pressed_id, str) and pressed_id.startswith('ask1:c:'):
+            await self._change_press(interaction, pressed_id)
+            return
         asked = cletus_asks.is_ours(pressed_id)
         if not asked and not cletus_approval_buttons.is_ours(pressed_id):
             return
@@ -401,7 +431,7 @@ def make_owner_offer(gateway):
     async def _send(ask):
         live, owner = gateway.discord_client, int(gateway.owner_user_id)
         user = live.get_user(owner) or await live.fetch_user(owner)
-        await user.send(cletus_asks.message(ask), view=cletus_approval_buttons.make_view(*cletus_asks.button_ids(ask)))
+        await user.send(cletus_asks.message(ask), view=cletus_approval_buttons.make_view(*cletus_asks.button_ids(ask), cletus_asks.change_id(ask)))
 
     return lambda ask: _on_client_loop(gateway, _send, ask)
 
