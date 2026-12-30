@@ -301,7 +301,12 @@ class CletusGateway:
         if old is None or text is None:
             await _say('That question is gone or has changed. Nothing was decided.')
             return
-        new, said = await asyncio.to_thread(cletus_asks.apply_change, pressed_id, interaction.user.id, self.owner_user_id, text)
+        try:
+            new, said = await asyncio.to_thread(cletus_asks.apply_change, pressed_id, interaction.user.id, self.owner_user_id, text)
+        except Exception:
+            log.exception('Could not write down a change')
+            await _say('The change could not be saved, so nothing is posted. The question stays in the dashboard.')
+            return
         if new is None:
             await _say(said)
             return

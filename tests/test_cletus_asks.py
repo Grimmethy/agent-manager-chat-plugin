@@ -448,6 +448,47 @@ class AskTests(wake_tests.WakeTests):
         ask = self._ask()
         self.assertEqual(cletus_asks.change_id(ask), f"ask1:c:{ask['id']}:{cletus_asks.digest(ask)}")
 
+    def _submit(self, gateway, ask, sender, text='Another text.'):
+        response, followup, old_message = mock.AsyncMock(), mock.AsyncMock(), mock.AsyncMock()
+        pressed = cletus_asks.change_id(ask)
+        gateway.__dict__['change_messages'] = {pressed: old_message}
+        interaction = types.SimpleNamespace(guild_id=None, data={'custom_id': 'change-modal:' + pressed, 'components': [{'components': [{'value': text}]}]},
+                                            user=types.SimpleNamespace(id=7), response=response, followup=followup)
+        with mock.patch.object(discord_gateway, 'make_owner_sender', return_value=sender):
+            asyncio.run(gateway.on_press(interaction))
+        return response, followup, old_message
+
+    def _owner_gateway(self):
+        gateway = discord_gateway.CletusGateway('111', '')
+        gateway.owner_user_id = '7'
+        return gateway
+
+    def test_a_change_of_the_owner_sends_the_new_question_and_then_takes_the_old_buttons_off(self):
+        ask, sender = self._ask(), mock.AsyncMock()
+        _, followup, old_message = self._submit(self._owner_gateway(), ask, sender)
+        new = sender.await_args.args[0]
+        self.assertEqual((cletus_asks.words(new), cletus_asks.find(new['id'])['state']), ('Another text.', cletus_asks.WAITING))
+        self.assertEqual(cletus_asks.find(ask['id'])['state'], cletus_asks.CHANGED)
+        old_message.edit.assert_awaited_once_with(view=None)
+        self.assertIn('Changed.', followup.send.await_args.args[0])
+
+    def test_a_changed_question_that_cannot_be_sent_brings_the_old_one_back_with_its_buttons(self):
+        ask, sender = self._ask(), mock.AsyncMock(side_effect=RuntimeError('no connection'))
+        with self.assertLogs(discord_gateway.log):
+            _, followup, old_message = self._submit(self._owner_gateway(), ask, sender)
+        self.assertEqual(cletus_asks.find(ask['id'])['state'], cletus_asks.WAITING)
+        self.assertEqual(cletus_asks.find(sender.await_args.args[0]['id'])['state'], cletus_asks.UNSENT)
+        old_message.edit.assert_not_awaited()
+        self.assertIn('Restored.', followup.send.await_args.args[0])
+
+    def test_a_change_that_cannot_be_saved_is_told_to_the_owner_and_sends_nothing(self):
+        ask, sender = self._ask(), mock.AsyncMock()
+        with mock.patch.object(cletus_asks, 'apply_change', side_effect=OSError('disk full')), self.assertLogs(discord_gateway.log):
+            response, _, old_message = self._submit(self._owner_gateway(), ask, sender)
+        self.assertIn('could not be saved', response.send_message.await_args.args[0])
+        sender.assert_not_awaited()
+        old_message.edit.assert_not_awaited()
+
     def test_a_change_submitted_by_another_account_or_in_a_server_is_refused_and_writes_nothing(self):
         ask = self._ask()
         path = os.path.join(cletus_requests.state_dir(), 'asks.jsonl')
