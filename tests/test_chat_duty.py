@@ -7,6 +7,8 @@ Run: python3 -m unittest tests.test_chat_duty -v
 """
 import json
 import math
+import shutil
+import subprocess
 import tempfile
 import sys
 import unittest
@@ -150,6 +152,27 @@ class DutySkillTest(unittest.TestCase):
             second = chat_sessions._duty_skill(s, skill_dirs=(Path(d),))
             self.assertIsNotNone(first[1])
             self.assertEqual(second, ('', None))
+
+
+class RoleDutyRenderTest(unittest.TestCase):
+    """The header and list show the role beside the duty (roleDutyText in static/profession-view.js), or the role alone."""
+
+    def _text(self, session):
+        if shutil.which('node') is None:
+            self.skipTest('node is not installed')
+        url = (ROOT / 'static' / 'profession-view.js').as_uri()
+        js = ('import { roleDutyText } from ' + json.dumps(url) + ';\n'
+              "const list = { items: [{ id: 'dev-manager', label: 'Dev Manager', colour: '#000000' }] };\n"
+              'process.stdout.write(roleDutyText(list, JSON.parse(process.argv[1])));\n')
+        out = subprocess.run(['node', '--input-type=module', '-e', js, json.dumps(session)],
+                             capture_output=True, text=True, encoding='utf-8', check=True)
+        return out.stdout
+
+    def test_chat_with_a_duty_shows_role_then_duty(self):
+        self.assertEqual(self._text({'profession': 'dev-manager', 'duty': 'Unblocker'}), 'Dev Manager · Unblocker')
+
+    def test_chat_without_a_duty_shows_the_role_alone(self):
+        self.assertEqual(self._text({'profession': 'dev-manager', 'duty': None}), 'Dev Manager')
 
 
 if __name__ == '__main__':

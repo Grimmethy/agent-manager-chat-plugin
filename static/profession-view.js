@@ -32,6 +32,17 @@ export function professionBand(list, session, busy, changeNote) {
   };
 }
 
+// The role and duty a chat's header and list row show: "Role · Duty", or the role alone for a chat without a duty. The role name comes from the profession list, never from this file.
+export function roleDutyText(list, session) {
+  if (!list || !session) return '';
+  const current = typeof session.profession === 'string' ? session.profession : '';
+  if (!current) return '';
+  const found = Array.isArray(list.items) ? list.items.find((p) => p.id === current) : null;
+  const role = found ? found.label : current;
+  const duty = typeof session.duty === 'string' && session.duty ? session.duty : '';
+  return duty ? role + ' · ' + duty : role;
+}
+
 // The answer to the PATCH: only a 200 with ok and a session is a change; anything else keeps the old profession and says why.
 export function professionOutcome(status, body) {
   const b = body && typeof body === 'object' ? body : {};

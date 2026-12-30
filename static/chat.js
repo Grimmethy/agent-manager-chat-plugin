@@ -35,7 +35,7 @@ import { renderToolsHtml } from "./tools-view.js";
 // The Edits mark and toggle in the pane's header band: what to show and say lives in edits-view.js, this file does the DOM and the fetches.
 import { editsFromResponse, editsBand, editsPatchBody, editsToggleOutcome } from "./edits-view.js";
 // The profession selector in the pane's header band: what to show and say lives in profession-view.js, this file does the DOM and the fetches.
-import { professionsFromResponse, professionBand, professionOutcome } from "./profession-view.js";
+import { professionsFromResponse, professionBand, professionOutcome, roleDutyText } from "./profession-view.js";
 // Stop and End for the running turn (header band and mini tile): the state and wording live in stop-view.js.
 import { runStore } from "./stop-view.js";
 // Caps how often the switcher hits the network (2026-11-02 request storm); see refresh-gate.js.
@@ -282,6 +282,7 @@ class ChatPane {
   <div class="chat-header">
     <div class="chat-switcher-slot"></div>
     <span class="chat-pane-title"></span>
+    <span class="chat-role-duty" hidden></span>
     <span class="chat-provider-container"></span>
     <span class="chat-provider-label" hidden></span>
     <span class="chat-swap-slot">
@@ -331,6 +332,7 @@ class ChatPane {
     const q = (sel) => this.root.querySelector(sel);
     this.switcherSlot = q('.chat-switcher-slot');
     this.titleEl = q('.chat-pane-title');
+    this.roleDutyEl = q('.chat-role-duty');
     // The header band row: the Edits mark and its toggle (renderEditsBand). editsFor is the chat whose state was last asked for.
     this.bandEl = q('.chat-header-band');
     this.editsView = null; this.editsFor = ''; this.editsNote = ''; this.editsBusy = false;
@@ -676,6 +678,7 @@ class ChatPane {
     this.titleText = typeof text === 'string' ? text : '';
     this.titleFor = this.sessionId;
     this.titleEl.textContent = this.titleText || (this.session ? fullTitle(this.session.title) : '');
+    this.renderRoleDuty(this.session);
   }
 
   syncProviderToggle() {
@@ -1425,6 +1428,14 @@ class ChatPane {
     }
   }
 
+  // The role beside the duty in the header (roleDutyText in profession-view.js decides the words); hidden when there is nothing to show.
+  renderRoleDuty(session) {
+    if (!this.roleDutyEl) return;
+    const text = roleDutyText(this.professionList, session);
+    this.roleDutyEl.textContent = text;
+    this.roleDutyEl.hidden = !text;
+  }
+
   render() {
     const session = this.session;
     this.syncSwapHeader();
@@ -1437,6 +1448,7 @@ class ChatPane {
     }
     // A loaded session has no `title` (only the sessions list does), so the host page hands the real title in through setTitle(); it counts only while this pane still shows that chat.
     this.titleEl.textContent = this.titleText && this.titleFor === this.sessionId ? this.titleText : (session ? fullTitle(session.title) : '');
+    this.renderRoleDuty(session);
     this.renderProjectRow();
     if (session && session.provider && this.providerChoice !== session.provider) {
       this.providerChoice = session.provider;
@@ -1489,8 +1501,9 @@ class ChatPane {
 // lives in sessions-view.js; this class only does DOM + fetches. The list re-fetches every
 // 5s while the dropdown is open and after any action.
 class SessionSwitcher {
-  constructor(slot, { getSelectedId, onSelect, onNew, onClose, getRoots, buttonLabel }) {
+  constructor(slot, { getSelectedId, onSelect, onNew, onClose, getRoots, getProfessions, buttonLabel }) {
     this.slot = slot;
+    this.getProfessions = getProfessions || (() => null); // the profession list, for the role beside each row's duty
     this.buttonLabel = buttonLabel || null; // a fixed button text (the multi-chat bar's 'All chats'); null shows the selected chat's title
     this.getSelectedId = getSelectedId;
     this.onSelect = onSelect;
@@ -1741,11 +1754,14 @@ class SessionSwitcher {
   // One dropdown row. `fmt.context` is the reserved slot for a later context-token figure
   // (plugin chats do not report one yet) -- render it here when sessions-view.js starts
   // returning a value.
-  renderRow(fmt, selected) {
+  renderRow(fmt, selected, row) {
+    const roleDuty = roleDutyText(this.getProfessions(), row || {});
+    const roleHtml = roleDuty ? `<div class="chat-switcher-role">${escapeHtml(roleDuty)}</div>` : '';
     const contextHtml = fmt.context ? `<span class="chat-switcher-context">${escapeHtml(fmt.context)}</span>` : '';
     return `<div class="chat-switcher-row${selected ? ' selected' : ''}" role="option" data-id="${escapeHtml(fmt.id)}" aria-selected="${selected}">
       <div class="chat-switcher-main" title="${escapeHtml(fmt.fullTitle)}">
         <div class="chat-switcher-title">${escapeHtml(fmt.title)}</div>
+        ${roleHtml}
         <div class="chat-switcher-meta">
           <span>${escapeHtml(fmt.provider)}</span>
           <span class="chat-switcher-status${fmt.busy ? ' busy' : ''}">${escapeHtml(fmt.status)}</span>
@@ -1902,7 +1918,7 @@ class SessionSwitcher {
     const chatsEmpty = this.rows.length && !chats.length
       ? '<div class="chat-switcher-empty">No chats match</div>' : '';
     this.list.innerHTML = `<div class="chat-switcher-new" role="option">+ New chat</div>`
-      + chats.map((r) => this.renderRow(formatRow(r, now), r.id === selectedId)).join('') + chatsEmpty
+      + chats.map((r) => this.renderRow(formatRow(r, now), r.id === selectedId, r)).join('') + chatsEmpty
       + this.renderArchiveSection(now)
       + this.renderTerminalSection(now)
       + this.renderChimeSetting();
@@ -2045,6 +2061,7 @@ function mountChat() {
   let switcher = null;
   const pane = new ChatPane(root, { onSessionChange: () => { if (switcher) switcher.refresh(); } });
   switcher = new SessionSwitcher(pane.switcherSlot, {
+    getProfessions: () => pane.professionList,
     getSelectedId: () => pane.sessionId,
     getRoots: () => (pane.session && Array.isArray(pane.session.roots) ? pane.session.roots : []),
     onSelect: (id) => (id === pane.sessionId ? true : pane.loadSession(id)),
