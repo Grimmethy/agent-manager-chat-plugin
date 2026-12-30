@@ -2,7 +2,8 @@
 
 The text is a fixed template from this machine's Cletus settings (cletus_discord_config.py): no model writes it. It names the
 new member with a real mention, says who Cletus is, and points to the start channel with a channel mention. Nothing else is
-mentioned. A member is greeted once: greeted ids are kept in one file in the handler's state folder, so a rejoin or a restart
+mentioned. Only the home server (the one that holds the configured channel_id) is greeted; a join in any other server is ignored: no post,
+no status, no request. With no home channel given, nobody is greeted. A member is greeted once: greeted ids are kept in one file in the handler's state folder, so a rejoin or a restart
 does not greet again. The post goes through outgoing_filter.guard_and_send_async, the one guarded send path every Cletus post uses (never a raw
 channel.send). A frozen Cletus (cletus_freeze_gate.is_frozen) does not greet. When the privacy check is unavailable or Discord
 refuses the post, the status line shows an error and one request is filed on the handler's list.
@@ -52,12 +53,16 @@ def _remember(member_id):
 
 
 class Greeter:
-    def __init__(self, start_channel_id, welcome_channel_id='', template='', mentions=_discord_mentions):
+    def __init__(self, start_channel_id, welcome_channel_id='', template='', mentions=_discord_mentions, home_channel_id=''):
         self.start_channel_id = str(start_channel_id)
         self.welcome_channel_id = str(welcome_channel_id or '')
         self.template = template or DEFAULT_TEMPLATE
         self.mentions = mentions
+        self.home_channel_id = str(home_channel_id or '')
         self._in_flight = set()
+
+    def _is_home(self, guild):
+        return bool(self.home_channel_id) and guild.get_channel(int(self.home_channel_id)) is not None
 
     def _channel(self, guild):
         if self.welcome_channel_id:
@@ -83,6 +88,8 @@ class Greeter:
 
     async def _greet(self, member):
         member_id = str(member.id)
+        if not self._is_home(member.guild):
+            return  # another server: Cletus does nothing there by himself
         if member.bot or member_id in self._in_flight or member_id in greeted_ids():
             return
         if cletus_freeze_gate.is_frozen():

@@ -617,7 +617,8 @@ def start_discord_gateway(config_path=None, on_allowed_event=None):
     except (cdc.ConfigError, KeyError) as exc:
         log.error('Cletus transcripts are off: the transcript directory could not be read (%s)', type(exc).__name__)
     if config.get('start_channel_id'):  # without a start channel nobody is greeted
-        gateway.greeter = cletus_greeting.Greeter(config['start_channel_id'], config.get('welcome_channel_id', ''), config.get('greeting_text', ''))
+        gateway.greeter = cletus_greeting.Greeter(config['start_channel_id'], config.get('welcome_channel_id', ''), config.get('greeting_text', ''),
+                                                  home_channel_id=config['channel_id'])
     ccp.PLACE['channel_id'] = config['channel_id']
     ccp.PLACE['channel_ids'] = list(config['extra_channel_ids'])
     try:
