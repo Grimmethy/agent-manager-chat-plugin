@@ -101,7 +101,7 @@ def _last_own_reply(transcript):
         if row.get('marker'):
             continue  # a note of the page, for example that the model was changed
         if row.get('role') == 'assistant':
-            if row.get('error') or row.get('pending'):
+            if row.get('error') or row.get('streaming') or row.get('pending'):  # 'pending' is the legacy name, kept for rows stored before the rename
                 return row, came_in
             reply = reply or row
         elif row.get('handoffId'):
@@ -143,7 +143,7 @@ def _look(storage_dir, chat, forced=False, sending=None):
     if forced:
         return '', ''
     last, came_in = _last_own_reply(session.get('transcript'))
-    if last is None or last.get('error') or last.get('pending'):
+    if last is None or last.get('error') or last.get('streaming') or last.get('pending'):  # 'pending' is the legacy name, kept for rows stored before the rename
         return 'its last reply failed or was stopped', ''
     good = next((key for key in came_in if rows.get(key, {}).get('state') == chat_handoff.SENT), '')
     if not good:

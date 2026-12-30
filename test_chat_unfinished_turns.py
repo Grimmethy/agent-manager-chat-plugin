@@ -128,7 +128,7 @@ class CutOffTest(Base):
         with mock.patch.object(chat_sessions.local_tool_client, "stream_plan_with_tools", fake_stream):
             stream = chat_sessions.stream_message(self.storage, SID, QUESTION)
             next(stream)
-            self.assertTrue(self.rows()[-1]["pending"])
+            self.assertTrue(self.rows()[-1]["streaming"])
             stream.close()
         user, reply = self.rows()
         self.assertEqual(user["text"], QUESTION)
@@ -207,6 +207,59 @@ class StartupTest(Base):
                 mock.patch.object(chat_sessions, "close_unfinished_turns", guarded_sweep):
             runpy.run_path(str(Path(__file__).parent / "app.py"), run_name="__main__")
         self.assertEqual(seen_at_serve, [True])
+
+
+class InterruptCheckpointTest(Base):
+    def test_pop_interrupt_reason_removes_the_key_and_falls_back_to_the_default(self):
+        chat_sessions._set_interrupt_reason("reason-test-id", "stopped")
+        self.assertEqual(chat_sessions._pop_interrupt_reason("reason-test-id", "error"), "stopped")
+        self.assertEqual(chat_sessions._pop_interrupt_reason("reason-test-id", "error"), "error")
+
+    def test_mark_partial_checkpoint_skips_empty_or_whitespace_text(self):
+        session = _session([_user(), _placeholder("   ")])
+        self.assertFalse(chat_sessions._mark_partial_checkpoint(self.storage, session, "stopped"))
+        self.assertNotIn("partial", session["transcript"][-1])
+
+    def test_mark_partial_checkpoint_marks_only_the_last_assistant_entry(self):
+        session = _session([_user(), _placeholder("First"), _user(), _placeholder("Second")])
+        self.assertTrue(chat_sessions._mark_partial_checkpoint(self.storage, session, "disconnect"))
+        self.assertNotIn("partial", session["transcript"][1])
+        self.assertTrue(session["transcript"][3]["partial"])
+        self.assertEqual(session["transcript"][3]["reason"], "disconnect")
+        self.assertEqual(chat_sessions.get_session(self.storage, SID)["transcript"][3]["reason"], "disconnect")
+
+    def test_a_streaming_placeholder_from_a_restart_is_recovered_as_partial(self):
+        self.seed([_user(), _placeholder("Half an answer", streaming=True)])
+        reply = self.rows()[-1]
+        self.assertTrue(reply["partial"])
+        self.assertEqual(reply["reason"], "restart")
+        self.assertNotIn("streaming", reply)
+        self.assertEqual(reply["text"], "Half an answer")
+
+    def test_a_streaming_placeholder_of_a_live_turn_is_left_alone(self):
+        self.seed([_user(), _placeholder("Still going", streaming=True)])
+        with chat_sessions._busy_lock:
+            chat_sessions._busy_sessions.add(SID)
+        try:
+            self.assertFalse(chat_sessions._recover_interrupted(self.storage, _session(self.rows())))
+            self.assertTrue(self.rows()[-1]["streaming"])
+        finally:
+            with chat_sessions._busy_lock:
+                chat_sessions._busy_sessions.discard(SID)
+
+    def test_the_interruption_note_is_added_only_to_partial_replies(self):
+        session = _session([
+            _user(),
+            _placeholder("Half", partial=True, reason="stopped"),
+            _user(),
+            _placeholder("Full answer", display_text="Full answer"),
+        ])
+        messages = chat_sessions._build_local_messages(session, "next question")
+        replayed = [m["content"] for m in messages if m["role"] == "assistant"]
+        self.assertEqual(len(replayed), 2)
+        self.assertTrue(replayed[0].startswith("Half"))
+        self.assertTrue(replayed[0].endswith(" [this reply was interrupted: stopped]"))
+        self.assertEqual(replayed[1], "Full answer")
 
 
 if __name__ == "__main__":

@@ -371,6 +371,55 @@ def _write_sessions(storage_dir: Path, sessions: dict):
 _busy_sessions = set()
 _busy_lock = threading.Lock()
 
+# Why a chat turn was interrupted, session id -> reason (one of INTERRUPT_REASONS). Process-local, like _busy_sessions.
+INTERRUPT_REASONS = ('stopped', 'disconnect', 'timeout', 'error', 'restart')
+_interrupt_reasons = {}
+_interrupt_lock = threading.Lock()
+
+
+def _set_interrupt_reason(session_id: str, reason: str):
+    with _interrupt_lock:
+        _interrupt_reasons[session_id] = reason
+
+
+def _pop_interrupt_reason(session_id: str, default: str) -> str:
+    with _interrupt_lock:
+        return _interrupt_reasons.pop(session_id, default)
+
+
+def _last_assistant_entry(session: dict):
+    for entry in reversed(session.get("transcript") or []):
+        if isinstance(entry, dict) and entry.get("role") == "assistant" and entry.get("marker") is not True:
+            return entry
+    return None
+
+
+def _mark_partial_checkpoint(storage_dir: Path, session: dict, reason: str) -> bool:
+    """Marks the LAST assistant entry as an interrupted reply, but only when it has text. Persists and returns True when it marked."""
+    entry = _last_assistant_entry(session)
+    if entry is None or not (entry.get("text") or "").strip():
+        return False
+    entry["partial"] = True
+    entry["reason"] = reason
+    _write_session(storage_dir, session)
+    return True
+
+
+def _recover_interrupted(storage_dir: Path, session: dict) -> bool:
+    """A placeholder still `streaming` on load, in a session with no live turn in THIS process, was cut off by a restart: mark it partial.
+    Returns True when it changed (and persisted) anything."""
+    with _busy_lock:
+        if session.get("id") in _busy_sessions:
+            return False
+    entry = _last_assistant_entry(session)
+    if entry is None or entry.get("streaming") is not True:
+        return False
+    entry.pop("streaming", None)
+    entry["partial"] = True
+    entry["reason"] = "restart"
+    _write_session(storage_dir, session)
+    return True
+
 # Called with (storage_dir, chat id) each time a turn ends, however it ended, once the chat is no longer busy (question_link.py).
 turn_listeners = []
 # Called with (storage_dir, session, reply) once a finished reply is saved (question_link.raise_from_reply).
@@ -1219,7 +1268,10 @@ def _build_local_messages(session: dict, message: str, context: str = "") -> lis
             # handoff.is_plain_row, shared with the hand-off builder, so the two cannot drift.
             continue
         role = "assistant" if turn["role"] == "assistant" else "user"
-        messages.append({"role": role, "content": turn["text"] + command_runs.context_note(turn)})
+        content = turn["text"] + command_runs.context_note(turn)
+        if turn.get("partial"):
+            content += f" [this reply was interrupted: {turn.get('reason') or 'unknown'}]"
+        messages.append({"role": role, "content": content})
     messages.append({"role": "user", "content": message})
     return messages
 
@@ -1778,8 +1830,8 @@ def _stream_message_turn(storage_dir: Path, session: dict, message: str, clock=N
     # whatever hadn't streamed yet. Any interruption now loses at most the last unwritten
     # chunk, regardless of cause (a reloader restart, a crash, a dropped connection) --
     # the whole point is not depending on reaching a specific line of code at the end.
-    # `pending` stays until the turn ends; a row still carrying it (or blank) afterwards never got its answer.
-    session["transcript"].append({"role": "assistant", "text": "", "timestamp": _now_iso(), "paragraph_times": [], "pending": True})
+    # `streaming` stays until the turn ends; a row still carrying it (or blank) afterwards never got its answer.
+    session["transcript"].append({"role": "assistant", "text": "", "timestamp": _now_iso(), "paragraph_times": [], "streaming": True})
     if session.get(TURN_READ_ONLY_KEY) is True:
         session["transcript"][-1]["autoReadOnly"] = True  # the chat shows that this automatic reply ran read-only
     _touch(session)
@@ -1973,7 +2025,7 @@ def _stream_message_turn(storage_dir: Path, session: dict, message: str, clock=N
         session["transcript"][-1]["error"] = True
     if duty_note:
         reply = duty_note + "\n\n" + reply
-    session["transcript"][-1].pop("pending", None)
+    session["transcript"][-1].pop("streaming", None)
     session["transcript"][-1]["text"] = reply.strip()
     
     # Add display_text with footers stripped for user-visible display
@@ -2008,6 +2060,10 @@ def get_session(storage_dir: Path, session_id: str):
     session = _read_session(storage_dir, session_id)
     if session is None:
         return None
+    try:
+        _recover_interrupted(storage_dir, session)
+    except OSError as e:  # reading a chat must work on a full disk too; the next load recovers it
+        print(f"[chat-sessions] interrupted reply not recorded in {session_id}: {e}", file=sys.stderr, flush=True)
     for entry in session.get("transcript") or []:
         for proposal in entry.get("commandProposals") or []:
             if not proposal.get("digest") and proposal.get("status") == "pending":  # from before digests: the page can only send one it was given
@@ -2067,7 +2123,8 @@ def record_turn_error(storage_dir: Path, session_id: str, error_text: str):
     transcript = session["transcript"]
     last = transcript[-1] if transcript else None
     if last and last["role"] == "assistant" and not last.get("error"):
-        last.pop("pending", None)
+        last.pop("streaming", None)
+        last.pop("pending", None)  # legacy rows
         partial = (last.get("text") or "").strip()
         last["text"] = f"{partial}\n\n{text}" if partial else text
         last["error"] = True
@@ -2083,13 +2140,15 @@ def _is_unfinished_row(row: dict) -> bool:
     `display_text` every finished turn has."""
     if row.get("role") != "assistant" or row.get("error") or row.get("marker") is True:
         return False
-    if row.get("pending"):
+    # Temporary legacy check: rows written before the placeholder was named `streaming` still carry `pending`. Remove in a later step.
+    if row.get("streaming") or row.get("pending"):
         return True
     return row.get("text") == "" and "paragraph_times" in row and "display_text" not in row
 
 
 def _fail_row(row: dict, reason: str):
-    row.pop("pending", None)
+    row.pop("streaming", None)
+    row.pop("pending", None)  # legacy rows
     partial = (row.get("text") or "").strip()
     row["text"] = f"{partial}\n\nError: {reason}" if partial else f"Error: {reason}"
     row["error"] = True
