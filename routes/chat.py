@@ -231,6 +231,25 @@ def api_chat_professions():
     return jsonify({"ok": True, **profession_select.read_options()})
 
 
+@chat_bp.route("/api/chat/role-activations", methods=["GET"])
+def api_chat_role_activations():
+    """Role activation counts from the activation ledger: each role's count and first activation time, and the missed count.
+    A ledger that is not there yet answers with no roles and 0 missed. A ledger that cannot be read answers 503 with a plain sentence."""
+    from app import CHAT_STORAGE_DIR
+    import chat_sessions
+    import role_activation_ledger
+    path = chat_sessions._ledger_path(CHAT_STORAGE_DIR)
+    if not path.exists():
+        return jsonify({"ok": True, "roles": {}, "missed": 0})
+    try:
+        roles = role_activation_ledger.summarize_by_role(path)["roles"]
+        missed = role_activation_ledger._read_counts(path)["missed_count"]
+    except Exception as exc:  # noqa: BLE001 -- the list gets a plain sentence, never the error text
+        logger.warning("role activation counts not read: %s", type(exc).__name__)
+        return jsonify({"ok": False, "error": "The role counts could not be read."}), 503
+    return jsonify({"ok": True, "roles": roles, "missed": missed})
+
+
 @chat_bp.route("/api/chat/<session_id>/profession", methods=["PATCH"])
 def api_chat_set_profession(session_id):
     """Choose the chat's profession. Body: {"profession": "<id>"}. Saves it, logs the change in the transcript, and applies the
