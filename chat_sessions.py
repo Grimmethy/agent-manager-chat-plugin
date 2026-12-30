@@ -49,6 +49,9 @@ import limit_errors
 import local_tool_client
 import model_stats_client
 import ollama_client
+import logging
+import config
+import role_activation_ledger
 import profession_context
 import question_ask
 import template_store
@@ -1702,6 +1705,49 @@ def _call_listeners(listeners: list, *args):
             print(f"[chat-turn-listener] {type(e).__name__}: {e}", file=sys.stderr, flush=True)
 
 
+def _ledger_path(storage_dir: Path) -> Path:
+    """The role activation ledger: config.ROLE_ACTIVATION_LEDGER when set, else role-activations/ledger.jsonl in the chat storage folder."""
+    if config.ROLE_ACTIVATION_LEDGER:
+        return Path(config.ROLE_ACTIVATION_LEDGER)
+    return Path(storage_dir) / 'role-activations' / 'ledger.jsonl'
+
+
+def _ledger_pages(context) -> list:
+    """Names in square brackets on the '### ' headings of the profession context."""
+    if not context:
+        return []
+    pages = []
+    for line in str(context).splitlines():
+        if line.startswith('### '):
+            m = re.search(r'\[([^\]]*)\]', line)
+            if m:
+                pages.append(m.group(1))
+    return pages
+
+
+def _record_role_activation(storage_dir: Path, session: dict, context, reply: str, t0: float) -> None:
+    """Ledger row for a non-error chat turn with a chosen profession. A fault here is logged and never changes or blocks the reply."""
+    if not session.get('profession'):
+        return
+    try:
+        if session.get('model'):
+            model_id = session['model']
+        elif session.get('provider') != PROVIDER_CLAUDE:
+            model_id = ollama_client.MODEL()
+        else:
+            model_id = 'claude-default'
+        row = {
+            'role': session['profession'],
+            'task_class': 'chat',
+            'model_id': model_id,
+            'pages_loaded': _ledger_pages(context),
+            'duration': int((time.time() - t0) * 1000),
+        }
+        role_activation_ledger.record_activation(_ledger_path(storage_dir), row, reply)
+    except Exception as e:  # noqa: BLE001 -- the reply must never be changed or blocked by the ledger
+        logging.warning('role activation ledger row not built or written: %s: %s', type(e).__name__, e)
+
+
 def _paragraph_count(text: str) -> int:
     """Number of paragraphs started in text: non-blank segments split on blank-line (\\n\\n) boundaries."""
     return sum(1 for seg in re.split(r"\n\n+", text or "") if seg.strip())
@@ -1711,6 +1757,7 @@ def _stream_message_turn(storage_dir: Path, session: dict, message: str, clock=N
     # HUB0072: injected clock used only for per-paragraph arrival times.
     clock = clock or _now_iso
     duty_text, duty_note = _duty_skill(session)  # the duty skill is recorded on the session, saved with the placeholder row below
+    t0 = time.time()  # wall-clock start of the turn, for the role activation ledger's duration
     context = _profession_context(session)  # before the user row, so a "not loaded" row sits above the message it belongs to
     # 2026-09-01 (Grimmethy: "time stamps to the second programmed into each
     # thought segment"): capture the turn's wall-clock time so the transcript
@@ -1949,6 +1996,7 @@ def _stream_message_turn(storage_dir: Path, session: dict, message: str, clock=N
         session["transcript"][-1]["templates"] = proposals
     _write_session(storage_dir, session)
     if not session["transcript"][-1].get("error"):
+        _record_role_activation(storage_dir, session, context, reply, t0)
         _call_listeners(reply_listeners, storage_dir, session, reply)
     yield {"type": "final", "session": session}
 
