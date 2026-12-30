@@ -99,6 +99,16 @@ class JobStore(object):
             self._require(jobs, job_id)['thread_error'] = reason
             self._write(jobs)
 
+    def projects(self):
+        '''The set of project labels that have at least one linked job.'''
+        with self._lock:
+            return {job['project'] for job in self._jobs.values() if job.get('project')}
+
+    def job_ids(self):
+        '''The set of all linked job ids.'''
+        with self._lock:
+            return set(self._jobs)
+
     def add_comment(self, job_id, author_id, text, kind):
         if kind not in COMMENT_KINDS:
             raise ValueError('comment kind must be one of %s, got %r' % (COMMENT_KINDS, kind))

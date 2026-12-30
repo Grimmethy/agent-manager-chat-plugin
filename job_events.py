@@ -70,7 +70,8 @@ def to_event(row, store, title_of=None):
     if job is None:
         return None
 
-    key = (task_id, state)
+    # A stop is keyed with the row's time too: a job stopped, put back and stopped again gives a second event.
+    key = (task_id, state, row.get('at')) if state == 'stopped' else (task_id, state)
     if key in _delivered:
         return None
     _delivered.add(key)
