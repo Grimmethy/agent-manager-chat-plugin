@@ -202,6 +202,27 @@ def api_chat_set_edits(session_id):
     return jsonify({"ok": True, "edits": result["policy"]["edits"], "policy": result["policy"]})
 
 
+@chat_bp.route("/api/chat/<session_id>/wake-on-events", methods=["PATCH"])
+def api_chat_set_wake_on_events(session_id):
+    """Turn on or off that critical work nobody could settle wakes this chat (chat_wake). Body: {"on": true|false}. 400 when 'on' is not a boolean,
+    404 on an unknown or ended chat, 409 while a turn of this chat runs. Turning it on hands over the oldest
+    question that waits now."""
+    import chat_wake
+    from app import CHAT_STORAGE_DIR
+    from chat_sessions import set_wake_on_events, wake_on_events
+    on = (request.get_json(silent=True) or {}).get("on")
+    if not isinstance(on, bool):
+        return jsonify({"ok": False, "error": "Missing or invalid 'on' (expected true or false)"}), 400
+    result = set_wake_on_events(CHAT_STORAGE_DIR, session_id, on)
+    if result is None:
+        return jsonify({"ok": False, "error": "Session not found or no longer active"}), 404
+    if result.get("busy"):
+        return jsonify({"ok": False, "error": "A turn is running in this chat. Stop it or wait for the reply, then try again."}), 409
+    if on:
+        chat_wake.scan_safely(CHAT_STORAGE_DIR)
+    return jsonify({"ok": True, "wakeOnEvents": wake_on_events(result["session"])})
+
+
 @chat_bp.route("/api/chat/professions", methods=["GET"])
 def api_chat_professions():
     """The profession selector's list (static/professions.json). A list that cannot be read answers with the last good one and a
