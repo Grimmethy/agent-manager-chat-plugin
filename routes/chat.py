@@ -142,7 +142,7 @@ def api_chat_set_project(session_id):
     the task tools on every subsequent turn (chat_sessions._local_system_prompt);
     an explicit `project` tool argument still wins."""
     from app import CHAT_STORAGE_DIR
-    from chat_sessions import set_chosen_project
+    from chat_sessions import set_chosen_project, ChatBusyError
     data = request.get_json(silent=True) or {}
     label = data.get("project")
     if not label or not isinstance(label, str):
@@ -150,7 +150,10 @@ def api_chat_set_project(session_id):
     valid = [o["label"] for o in _project_options()]
     if label not in valid:
         return jsonify({"ok": False, "error": f"Unknown project '{label}'. Valid: {valid}"}), 400
-    updated = set_chosen_project(CHAT_STORAGE_DIR, session_id, label)
+    try:
+        updated = set_chosen_project(CHAT_STORAGE_DIR, session_id, label)
+    except ChatBusyError as e:  # a turn or command holds the chat: nothing is changed, the user is told to try again
+        return jsonify({"ok": False, "error": str(e)}), 409
     if updated is None:
         return jsonify({"ok": False, "error": "Session not found or no longer active"}), 404
     return jsonify({"ok": True, "chosen_project": label, "session": updated})
@@ -774,7 +777,11 @@ def api_chat_swap(session_id):
     else:
         account = None  # local has no account; whatever the body sent is ignored.
 
-    updated = _swap_chat(session, provider, model, account)
+    from chat_sessions import ChatBusyError as _ChatBusyError
+    try:
+        updated = _swap_chat(session, provider, model, account)
+    except _ChatBusyError as e:  # a turn or command holds the chat: the swap is not made, the user is told to try again
+        abort(409, description=str(e))
     if not updated:
         abort(404)
     return jsonify(_public_session(updated))

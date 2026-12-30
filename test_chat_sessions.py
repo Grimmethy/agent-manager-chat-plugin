@@ -781,6 +781,105 @@ class ChatRecordCallTest(unittest.TestCase):
         self.assertEqual(patched_run2.call_args[0][1]["taskId"], "chat-MUTATED")
 
 
+class StoredChatWriteHoldTest(unittest.TestCase):
+    """Each function reads, changes and writes a stored chat under hold_session. A rival writer that stores a row between the
+    function's read and its write must be refused (busy), so the first change is kept and the rival's row is never lost silently."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.storage = Path(self._tmp.name)
+        self.sid = "chat-hold-test"
+
+    def _store(self, status="active"):
+        s = _session()
+        s["id"] = self.sid
+        s["status"] = status
+        s["transcript"] = []
+        s["chosen_project"] = None
+        chat_sessions._write_session(self.storage, s)
+
+    def _read(self):
+        return chat_sessions._read_session(self.storage, self.sid)
+
+    def _texts(self):
+        return [row.get("text") for row in self._read()["transcript"]]
+
+    def _run_with_rival(self, call):
+        real_read = chat_sessions._read_session
+        seen = []
+
+        def rival_writer():
+            try:
+                with chat_sessions.hold_session(self.storage, self.sid):
+                    s = real_read(self.storage, self.sid)
+                    s["transcript"].append({"role": "user", "text": "rival row"})
+                    chat_sessions._write_session(self.storage, s)
+                seen.append("stored")
+            except chat_sessions.ChatBusyError:
+                seen.append("busy")
+
+        def read_then_rival(storage_dir, session_id):
+            result = real_read(storage_dir, session_id)
+            rival_writer()
+            return result
+
+        with mock.patch.object(chat_sessions, "_read_session", side_effect=read_then_rival):
+            call()
+        return seen
+
+    def _assert_no_silent_loss(self, seen):
+        rival_kept = "rival row" in self._texts()
+        self.assertEqual(rival_kept, "stored" in seen)
+
+    def test_inject_user_message_keeps_both_writes(self):
+        self._store()
+        seen = self._run_with_rival(
+            lambda: chat_sessions.inject_user_message(self.storage, self.sid, "first change"))
+        self.assertIn("first change", self._texts())
+        self._assert_no_silent_loss(seen)
+
+    def test_swap_session_keeps_both_writes(self):
+        self._store()
+        seen = self._run_with_rival(
+            lambda: chat_sessions.swap_session(self.storage, self.sid, "local", "model-new"))
+        self.assertEqual(self._read()["model"], "model-new")
+        self._assert_no_silent_loss(seen)
+
+    def test_set_chosen_project_keeps_both_writes(self):
+        self._store()
+        seen = self._run_with_rival(
+            lambda: chat_sessions.set_chosen_project(self.storage, self.sid, "proj-new"))
+        self.assertEqual(self._read()["chosen_project"], "proj-new")
+        self._assert_no_silent_loss(seen)
+
+    def test_get_session_settle_keeps_both_writes(self):
+        self._store(status="ended")
+
+        def settle(session, session_ended):
+            session["transcript"].append({"role": "system", "text": "settled by reconcile"})
+
+        with mock.patch.object(chat_sessions.command_runs, "reconcile_on_load", side_effect=settle):
+            seen = self._run_with_rival(lambda: chat_sessions.get_session(self.storage, self.sid))
+        self.assertIn("settled by reconcile", self._texts())
+        self._assert_no_silent_loss(seen)
+
+    def test_busy_chat_refuses_each_writer_and_writes_nothing(self):
+        self._store()
+        with chat_sessions.hold_session(self.storage, self.sid):
+            before = json.dumps(self._read(), sort_keys=True)
+            for call in (
+                lambda: chat_sessions.inject_user_message(self.storage, self.sid, "x"),
+                lambda: chat_sessions.swap_session(self.storage, self.sid, "local", "m"),
+                lambda: chat_sessions.set_chosen_project(self.storage, self.sid, "p"),
+            ):
+                with self.assertRaises(chat_sessions.ChatBusyError):
+                    call()
+            self.assertIsNotNone(chat_sessions.get_session(self.storage, self.sid))
+            after = json.dumps(self._read(), sort_keys=True)
+        self.assertEqual(before, after)
+
+
 if __name__ == "__main__":
     unittest.main()
 

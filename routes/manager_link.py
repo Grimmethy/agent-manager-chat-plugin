@@ -70,6 +70,8 @@ def api_chat_from_manager(session_id):
         session = chat_sessions.inject_user_message(_storage(), session_id, text.strip())
     except ValueError:
         return _error("Invalid chat id", 400)
+    except chat_sessions.ChatBusyError as e:  # the chat is busy: the message is not placed, the sender is told
+        return _error(str(e), 409)
     if session is None:
         return _error("Session not found or no longer active", 404)
     return jsonify({"ok": True, "turns": len(session.get("transcript") or [])})
