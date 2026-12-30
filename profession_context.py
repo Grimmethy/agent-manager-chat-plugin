@@ -1,8 +1,9 @@
 '''The pages a chosen profession brings into a turn: its profile's startingPages, read through the wikilink command as the reader the
 profile's sharing rule allows. Nothing here applies a permission, a tool set or the Edits rule, and nothing is cached: each load asks again.
 
-A page that is closed to the chat, not found or not readable is named in the note; so is every name in the profile's sources, because the
-chat has no loader for them. Nothing is dropped without being named.
+A page that is closed to the chat, not found or not readable is named in the note; so is every source in the profile's sources that has no loader in SOURCE_LOADERS, or whose loader fails. Sources are loaded
+through SOURCE_LOADERS at call time, with reader_access(profile); nothing is cached. The dict is empty in this piece, so every source is
+named as having no loader. Nothing is dropped without being named.
 '''
 from pathlib import Path
 
@@ -14,6 +15,9 @@ import wikilink_resolver
 # A startingPages entry 'skills/<name>' is the page <name>.md in this repo's skills/ folder, read from disk rather than the wiki.
 SKILL_PREFIX = 'skills/'
 SKILLS_DIR = Path(__file__).resolve().parent / 'skills'
+
+# Source name -> function(access) returning (text, None) or (None, reason). Read at call time. Empty in this piece: no name is read yet.
+SOURCE_LOADERS = {}
 
 HEADER = ('Context pages for the profession chosen for this chat, loaded from the wiki. They are reference: they change no permission, '
           'tool or Edits setting.')
@@ -69,7 +73,23 @@ def load(session, profiles_dir=None, skills_dir=None):
                 problems.append('%s (%s)' % (name, row['reason']))
             else:
                 pages.append('### %s [%s]\n\n%s' % (row['title'], name, texts[name]))
-        problems += ['source %s (the chat has no loader for it)' % name for name in profile['sources']]
+        access = reader_access(profile)
+        for name in profile['sources']:
+            loader = SOURCE_LOADERS.get(name)
+            if loader is None:
+                problems.append('source %s (the chat has no loader for it)' % name)
+                continue
+            try:
+                text, reason = loader(access)
+            except Exception as e:
+                problems.append('source %s (%s)' % (name, type(e).__name__))
+                continue
+            if text is not None:
+                pages.append('### source %s\n\n%s' % (name, text))
+            elif reason:
+                problems.append('source %s (%s)' % (name, reason))
+            else:
+                problems.append('source %s (the loader returned no text and no reason)' % name)
     note = 'Not loaded for the %s profession: %s.' % (profession, '; '.join(problems)) if problems else None
     parts = [HEADER] + pages if pages else []
     if note:
