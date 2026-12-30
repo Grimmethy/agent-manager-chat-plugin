@@ -43,7 +43,7 @@ class _Base(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.store = job_store.JobStore(os.path.join(tmp.name, 'jobs.json'))
-        env = mock.patch.dict(os.environ, {}, clear=True)
+        env = mock.patch.dict(os.environ, {'CHAT_HANDLER_STATE': tmp.name}, clear=True)
         env.start()
         self.addCleanup(env.stop)
 

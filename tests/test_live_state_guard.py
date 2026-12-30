@@ -6,6 +6,8 @@ import test_000_sandbox_home  # noqa: F401 -- first: keeps the tests off the liv
 
 import os
 import pwd
+import subprocess
+import sys
 import tempfile
 import types
 import unittest
@@ -60,6 +62,23 @@ class LiveStateGuardTest(unittest.TestCase):
     def test_a_test_file_run_as_a_script_is_under_test(self):
         modules = {'__main__': types.SimpleNamespace(__file__=live_state_guard._ROOT + 'tests/test_x.py')}
         self.assertTrue(live_state_guard._under_test(modules))
+
+    def test_a_child_of_a_test_with_an_emptied_environment_is_refused(self):
+        code = ('import os, sys; sys.path.insert(0, sys.argv[1]); os.makedirs = lambda *a, **k: None\n'
+                'import cletus_requests; cletus_requests.state_dir()')
+        done = subprocess.run([sys.executable, '-c', code, live_state_guard._ROOT], env={}, capture_output=True, text=True)
+        self.assertIn(REFUSED, done.stderr)
+
+    def test_only_a_test_run_counts_as_a_test_command(self):
+        root = live_state_guard._ROOT
+        for argv in (['python3', '-m', 'unittest', 'x'], ['python', '-B', '-m', 'pytest'], ['/v/bin/python', '/v/bin/pytest'], ['python3', 'tests/test_x.py']):
+            self.assertTrue(live_state_guard._is_test_command(argv, root), argv)
+        for argv in (['python3', 'app.py'], ['python3', '-c', 'pass', '-m', 'unittest'], ['bash', '-c', 'python -m unittest'], ['python3', '/tmp/test_x.py'], []):
+            self.assertFalse(live_state_guard._is_test_command(argv, root), argv)
+
+    def test_a_library_test_file_in_the_venv_is_not_a_test_run(self):
+        path = live_state_guard._ROOT + '.venv/lib/site-packages/aiohttp/test_utils.py'
+        self.assertFalse(live_state_guard._under_test({'a': types.SimpleNamespace(__file__=path)}))
 
 
 if __name__ == '__main__':
