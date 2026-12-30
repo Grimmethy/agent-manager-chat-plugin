@@ -448,6 +448,26 @@ class AskTests(wake_tests.WakeTests):
         ask = self._ask()
         self.assertEqual(cletus_asks.change_id(ask), f"ask1:c:{ask['id']}:{cletus_asks.digest(ask)}")
 
+    def test_a_change_submitted_by_another_account_or_in_a_server_is_refused_and_writes_nothing(self):
+        ask = self._ask()
+        path = os.path.join(cletus_requests.state_dir(), 'asks.jsonl')
+        before = pathlib.Path(path).read_bytes()
+        gateway = discord_gateway.CletusGateway('111', '')
+        gateway.owner_user_id = '7'
+        for account, guild in ((8, None), (7, 5)):
+            with self.subTest(account=account, guild=guild):
+                response, followup = mock.AsyncMock(), mock.AsyncMock()
+                interaction = types.SimpleNamespace(guild_id=guild, data={'components': [{'components': [{'value': 'Another text.'}]}]},
+                                                    user=types.SimpleNamespace(id=account), response=response, followup=followup)
+                with self.assertLogs(cletus_asks.log) if guild is None else contextlib.nullcontext():
+                    asyncio.run(gateway._change_submit(interaction, cletus_asks.change_id(ask)))
+                response.send_message.assert_awaited_once()
+                self.assertTrue(response.send_message.call_args.kwargs.get('ephemeral'))
+                response.defer.assert_not_awaited()
+                followup.send.assert_not_awaited()
+                self.assertEqual(pathlib.Path(path).read_bytes(), before)
+        self.assertEqual(cletus_asks.find(ask['id'])['state'], cletus_asks.WAITING)
+
     def test_a_change_press_decides_nothing_and_writes_nothing(self):
         ask = self._ask()
         path = os.path.join(cletus_requests.state_dir(), 'asks.jsonl')

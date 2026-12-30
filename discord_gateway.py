@@ -265,10 +265,74 @@ class CletusGateway:
             await interaction.response.send_modal(form)
         except Exception:
             log.exception('Could not open the Change form')
+            return
+        message = getattr(interaction, 'message', None)
+        if message is not None:  # the old question's message: its buttons come off once a change is sent
+            self.__dict__.setdefault('change_messages', {})[pressed_id] = message
+
+    async def _change_submit(self, interaction, pressed_id):
+        '''The Change form, submitted. cletus_asks checks and writes the correction; the old buttons come off only after the new question was sent.'''
+        async def _say(text):
+            try:
+                await interaction.response.send_message(text, ephemeral=True)
+            except Exception:
+                log.exception('Could not answer a change form')
+
+        async def _tell_owner(text):
+            try:
+                await interaction.followup.send(text, ephemeral=True)
+            except Exception:
+                log.exception('Could not tell the owner about a change')
+
+        def _text(data):
+            for row in (data or {}).get('components', []):
+                for part in row.get('components', []):
+                    if 'value' in part:
+                        return part['value']
+            return None
+
+        if getattr(interaction, 'guild_id', None) is not None:
+            await _say('This counts only in a private message. Nothing was decided.')
+            return
+        found = cletus_asks._ID.fullmatch(pressed_id)
+        old = cletus_asks.find(found.group(2)) if found else None
+        text = _text(getattr(interaction, 'data', None))
+        if old is None or text is None:
+            await _say('That question is gone or has changed. Nothing was decided.')
+            return
+        new, said = await asyncio.to_thread(cletus_asks.apply_change, pressed_id, interaction.user.id, self.owner_user_id, text)
+        if new is None:
+            await _say(said)
+            return
+        old_message = self.__dict__.get('change_messages', {}).pop(pressed_id, None)
+        try:
+            await interaction.response.defer(ephemeral=True)
+        except Exception:
+            log.exception('Could not acknowledge a change form; it is handled all the same')
+        try:
+            await make_owner_sender(self)(new)
+        except Exception:
+            log.exception('Could not send the changed question to the owner')
+            try:
+                _restored, back = await asyncio.to_thread(cletus_asks.restore_change, new, old)
+            except Exception:
+                log.exception('Could not put the old question back')
+                back = 'The old question could not be checked. Look at the chat in the dashboard.'
+            await _tell_owner('The changed question could not be sent to you. ' + back)
+            return
+        try:
+            if old_message is not None:
+                await old_message.edit(view=None)
+        except Exception:
+            log.exception('Could not take the buttons off the changed question')
+        await _tell_owner('Changed. The new question is sent to you.')
 
     async def on_press(self, interaction):
         '''A button press. Only the approval buttons are handled here; the account and the wording are judged in cletus_approval_buttons.press.'''
         pressed_id = (getattr(interaction, 'data', None) or {}).get('custom_id')
+        if isinstance(pressed_id, str) and pressed_id.startswith('change-modal:'):
+            await self._change_submit(interaction, pressed_id[len('change-modal:'):])
+            return
         if isinstance(pressed_id, str) and pressed_id.startswith('ask1:c:'):
             await self._change_press(interaction, pressed_id)
             return
@@ -428,12 +492,17 @@ def make_owner_alert_sender(gateway, post_to_owner):
 def make_owner_offer(gateway):
     '''A sync function(ask) that sends one question of the handler with its buttons to the owner as a private message. It waits for Discord and raises when they
     were not sent. Call it from a thread, never on the client loop.'''
+    send = make_owner_sender(gateway)
+    return lambda ask: _on_client_loop(gateway, send, ask)
+
+
+def make_owner_sender(gateway):
+    '''The async sender of one question to the owner: the question with its buttons as a private message. Awaited on the client loop.'''
     async def _send(ask):
         live, owner = gateway.discord_client, int(gateway.owner_user_id)
         user = live.get_user(owner) or await live.fetch_user(owner)
         await user.send(cletus_asks.message(ask), view=cletus_approval_buttons.make_view(*cletus_asks.button_ids(ask), cletus_asks.change_id(ask)))
-
-    return lambda ask: _on_client_loop(gateway, _send, ask)
+    return _send
 
 
 def _on_client_loop(gateway, call, *given):
