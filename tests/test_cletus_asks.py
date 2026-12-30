@@ -439,6 +439,68 @@ class AskTests(wake_tests.WakeTests):
             loop.call_soon_threadsafe(loop.stop)
             thread.join(20)
 
+    def test_a_change_button_has_the_fixed_form(self):
+        self.assertEqual(cletus_asks.change_id({'id': '123', 'digest': 'abc'}), 'ask1:c:123:abc')
+        ask = self._ask()
+        self.assertEqual(cletus_asks.change_id(ask), f"ask1:c:{ask['id']}:{cletus_asks.digest(ask)}")
+
+    def test_a_change_press_decides_nothing_and_writes_nothing(self):
+        ask = self._ask()
+        path = cletus_asks._path()
+        before = open(path, 'rb').read()
+        answered, said = cletus_asks.press(cletus_asks.change_id(ask), 7, '7')
+        self.assertIsNone(answered)
+        self.assertIn('nothing was decided', said)
+        self.assertEqual(open(path, 'rb').read(), before)
+
+    def test_a_change_by_another_account_is_refused(self):
+        ask = self._ask()
+        path = cletus_asks._path()
+        before = open(path, 'rb').read()
+        with self.assertLogs(cletus_asks.log):
+            new, said = cletus_asks.apply_change(cletus_asks.change_id(ask), 8, '7', POST)
+        self.assertIsNone(new)
+        self.assertIn('Only the owner', said)
+        self.assertEqual(open(path, 'rb').read(), before)
+        self.assertEqual(cletus_asks.find(ask['id'])['state'], cletus_asks.WAITING)
+
+    def test_a_valid_change_closes_the_old_question_and_waits_a_new_one(self):
+        import fcntl
+        ask = self._ask()
+        seen = []
+        write = cletus_asks._append
+
+        def spy(path, row):
+            if row.get('state') == cletus_asks.WAITING:
+                probe = open(os.path.join(cletus_requests.state_dir(), 'asks.lock'), 'a')
+                try:
+                    fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    seen.append('free')
+                    fcntl.flock(probe, fcntl.LOCK_UN)
+                except BlockingIOError:
+                    seen.append('held')
+                finally:
+                    probe.close()
+            write(path, row)
+        with mock.patch.object(cletus_asks, '_append', spy):
+            new, said = cletus_asks.apply_change(cletus_asks.change_id(ask), 7, '7', 'Another text, once.')
+        self.assertIsNotNone(new)
+        self.assertEqual(seen, ['free'])
+        self.assertEqual(cletus_asks.find(ask['id'])['state'], cletus_asks.CHANGED)
+        self.assertEqual(new['state'], cletus_asks.WAITING)
+        self.assertEqual(cletus_asks.find(new['id'])['text'], 'Another text, once.')
+        self.assertEqual(len(cletus_asks.waiting('1001')), 1)
+
+    def test_a_press_with_a_message_stores_it_on_the_answered_row(self):
+        ask = self._ask()
+        answered, _ = cletus_asks.press(cletus_asks.button_ids(ask)[0], 7, '7', message='a note')
+        self.assertEqual(answered['message'], 'a note')
+        self.assertEqual(cletus_asks.find(ask['id'])['message'], 'a note')
+
+    def test_a_press_without_a_message_writes_no_message_field(self):
+        answered, _ = self._press(self._ask())
+        self.assertNotIn('message', answered)
+
     def test_an_id_fits_a_discord_button(self):
         self.assertTrue(all(len(one) <= 100 for one in cletus_asks.button_ids(self._ask())))
 
