@@ -40,10 +40,11 @@ class FakeChannel:
 class FakeGuild:
     def __init__(self, channel):
         self.system_channel = channel
+        self.channels = {channel.id: channel}  # the channels this server holds
         self.members = {}
 
     def get_channel(self, channel_id):
-        return self.system_channel if channel_id == self.system_channel.id else None
+        return self.channels.get(channel_id)
 
     def get_member(self, member_id):
         return self.members.get(member_id)
@@ -68,7 +69,7 @@ class GreetingTests(unittest.TestCase):
         self.guild = FakeGuild(self.channel)
         cletus_freeze_test_support.unfrozen(self)
         cletus_guard_test_support.hermetic_guard(self)
-        self.greeter = cg.Greeter(START, mentions=lambda member: ('only', member.id))
+        self.greeter = cg.Greeter(START, mentions=lambda member: ('only', member.id), home_channel_id=WELCOME)
 
     def greet(self, member, greeter=None):
         asyncio.run((greeter or self.greeter).greet(member))
@@ -92,7 +93,7 @@ class GreetingTests(unittest.TestCase):
     def test_second_join_of_the_same_id_is_not_greeted_again_even_after_restart(self):
         self.greet(FakeMember(self.guild, 1003))
         self.greet(FakeMember(self.guild, 1003))
-        self.greet(FakeMember(self.guild, 1003), greeter=cg.Greeter(START))  # a new object: the plugin restarted
+        self.greet(FakeMember(self.guild, 1003), greeter=cg.Greeter(START, home_channel_id=WELCOME))  # a new object: the plugin restarted
         self.assertEqual(len(self.channel.sent), 1)
         self.assertEqual(cg.greeted_ids(), {'1003'})
 
@@ -165,9 +166,26 @@ class GreetingTests(unittest.TestCase):
         self.assertEqual(len(cletus_requests.all_requests()), 1)
 
     def test_configured_template_and_welcome_channel_are_used(self):
-        greeter = cg.Greeter(START, WELCOME, 'Hi {member}, begin at {start}', mentions=lambda m: None)
+        greeter = cg.Greeter(START, WELCOME, 'Hi {member}, begin at {start}', mentions=lambda m: None, home_channel_id=WELCOME)
         self.greet(FakeMember(self.guild, 1011), greeter)
         self.assertEqual(self.channel.sent[0][0], f'Hi <@1011>, begin at <#{START}>')
+
+
+    def test_a_join_in_another_server_is_ignored(self):
+        for channel_id, fails in ((888, False), (889, True)):  # one channel that would take the post, one that would refuse it
+            elsewhere = FakeChannel(PermissionError('403') if fails else None)
+            elsewhere.id = channel_id
+            self.greet(FakeMember(FakeGuild(elsewhere), channel_id))
+            self.assertEqual(elsewhere.sent, [])
+        self.assertEqual(cg.greeted_ids(), set())
+        self.assertEqual(cletus_requests.all_requests(), [])
+        self.assertEqual(cdc.get_status()['state'], 'connected')
+
+    def test_without_a_home_channel_nobody_is_greeted(self):
+        self.greet(FakeMember(self.guild, 1016), greeter=cg.Greeter(START))
+        self.assertEqual(self.channel.sent, [])
+        self.assertEqual(cletus_requests.all_requests(), [])
+
 
 
 class ConfigAndGatewayTests(unittest.TestCase):
@@ -201,6 +219,8 @@ class ConfigAndGatewayTests(unittest.TestCase):
                     mock.patch.object(dg, 'start_in_background', return_value=None):
                 _thread, gateway = dg.start_discord_gateway(on_allowed_event=lambda *a: None)
             self.assertEqual(isinstance(getattr(gateway, 'greeter', None), cg.Greeter), expected)
+            if expected:
+                self.assertEqual(gateway.greeter.home_channel_id, '123')
 
     def test_member_join_event_runs_the_greeter_and_nothing_without_one(self):
         gateway = dg.CletusGateway('111', '')
