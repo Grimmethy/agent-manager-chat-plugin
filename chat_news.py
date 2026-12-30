@@ -1,8 +1,10 @@
-'''What is new for a chat whose rounds rest: an item was put on the critical list or left it, or an item of a critical feature was ticked as done.
+'''What is new for a chat whose rounds rest: an item was put on the critical list or left it, or an item of a critical feature was ticked as done, or
+somebody left a note.
 
 chat_rounds asks here before it lets the rounds rest, and puts what is new into the round message, so finished work starts the next round
-without a person in between. Both facts are read from files that others keep: the critical list of agent-manager and the checklists of
-Feature Forge. A watch on their folders asks for a round when one of them changes; there is no timer.
+without a person in between. These facts are read from files that others keep: the critical list of agent-manager, the checklists of
+Feature Forge, and the notes: one `<name>.md` file per event in the folder `news` beside the hand-over queue (a build that waits for its reader,
+a reading that is finished), of which the first line is told. A note is information for the chat, never an approval. A watch on their folders asks for a round when one of them changes; there is no timer.
 
 What a chat was told is kept per chat beside the hand-over queue, and only once its round ended well: a round that was taken back, stopped or
 failed uses up nothing. The first look at a chat notes the state as told, so switching this on does not report the past.
@@ -14,12 +16,15 @@ import os
 import re
 import struct
 
+import chat_handoff
 import config
 import question_link
 
 CRITICAL, CHECKLIST, TOLD = 'critical-state.json', 'checklist.md', 'news.json'
 _TICKED = re.compile(r'^- \[[xX]\] (FF-\d+)\b', re.M)
 LEFT = ' left'
+NOTE = 'note '
+_NOTE_FILE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,200}\.md')
 _CHANGED = 0x8 | 0x80  # closed after a write, moved here
 _GONE = 0x400 | 0x800 | 0x4000 | 0x8000  # deleted, moved away, too many changes to list, no longer watched
 log = logging.getLogger(__name__)
@@ -39,12 +44,31 @@ def _critical():
         return None
 
 
+def notes_folder():
+    folder = os.path.join(chat_handoff._folder(), 'news')
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    return folder
+
+
+def _note_line(name):
+    '''The first line of a note as one short line, '' when it cannot be read.'''
+    try:
+        with open(os.path.join(notes_folder(), name), encoding='utf-8', errors='replace') as f:
+            return ' '.join(f.readline(2000).split())[:300]
+    except OSError:
+        return ''
+
+
 def current():
-    '''Every fact that can be news, as `<id>` for a critical item and `<id> FF-n` for a ticked one; None when the list cannot be read.'''
+    '''Every fact that can be news, as `<id>` for a critical item, `<id> FF-n` for a ticked one and `note <file>` for a note; None when the list cannot be read.'''
     ids = _critical()
     if ids is None:
         return None
     facts = set(ids)
+    try:
+        facts.update(NOTE + name for name in os.listdir(notes_folder()) if _NOTE_FILE.fullmatch(name) and _note_line(name))
+    except OSError as exc:
+        log.error('the notes cannot be read: %s', exc)
     for one in ids:
         try:
             with open(os.path.join(config.FEATURES_DIR, one, CHECKLIST), encoding='utf-8') as f:
@@ -110,11 +134,17 @@ def text_for(facts):
     lines = [f'- now on the critical list: {one}' for one in sorted(new)]
     lines += [f'- no longer on the critical list: {fact.removesuffix(LEFT)}' for fact in facts if fact.endswith(LEFT)]
     lines += [f'- done: {fact.split()[1]} of {fact.split()[0]}' for fact in facts if ' FF-' in fact and fact.split()[0] not in new]
+    lines += [f'- {_note_line(fact.removeprefix(NOTE))}' for fact in facts if fact.startswith(NOTE)]
     return '\n\nNew since your last round:\n' + '\n'.join(lines) if lines else ''
 
 
 def _folders():
-    return [_critical_dir()] + [os.path.join(config.FEATURES_DIR, one) for one in _critical() or []]
+    try:
+        notes = [notes_folder()]
+    except OSError as exc:
+        log.error('the notes cannot be watched: %s', exc)
+        notes = []
+    return [_critical_dir()] + notes + [os.path.join(config.FEATURES_DIR, one) for one in _critical() or []]
 
 
 def _open_watch(folders):
@@ -136,7 +166,7 @@ def _read(events):
     while at < len(events):
         _, mask, _, length = struct.unpack_from('iIII', events, at)
         name = events[at + 16:at + 16 + length].rstrip(b'\0').decode('utf-8', 'replace')
-        changed, gone = changed or name in (CRITICAL, CHECKLIST), gone or bool(mask & _GONE)
+        changed, gone = changed or name in (CRITICAL, CHECKLIST) or bool(_NOTE_FILE.fullmatch(name)), gone or bool(mask & _GONE)
         at += 16 + length
     return changed, gone
 
