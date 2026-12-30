@@ -34,7 +34,7 @@ import { providerLabel, swapOptions, offerText, swapBody } from "./swap-view.js"
 import { renderToolsHtml } from "./tools-view.js";
 // The Edits mark and toggle in the pane's header band: what to show and say lives in edits-view.js, this file does the DOM and the fetches.
 import { editsFromResponse, editsBand, editsPatchBody, editsToggleOutcome } from "./edits-view.js";
-import { wakeBand, wakeOutcome } from "./wake-view.js";
+import { roundsBand, roundsRefusal, wakeBand, wakeOutcome } from "./wake-view.js";
 // The profession selector in the pane's header band: what to show and say lives in profession-view.js, this file does the DOM and the fetches.
 import { professionsFromResponse, professionBand, professionOutcome, roleDutyText } from "./profession-view.js";
 // Stop and End for the running turn (header band and mini tile): the state and wording live in stop-view.js.
@@ -340,6 +340,7 @@ class ChatPane {
     this.wakeNote = ''; this.wakeBusy = false;
     this.bandEl.onclick = (ev) => { if (ev.target && ev.target.closest && ev.target.closest('.chat-edits-btn')) this.toggleEdits(); };
     this.bandEl.addEventListener('click', (ev) => { if (ev.target && ev.target.closest && ev.target.closest('.chat-wake-btn')) this.toggleWake(); });
+    this.bandEl.addEventListener('click', (ev) => { if (ev.target && ev.target.closest && ev.target.closest('.chat-rounds-btn')) this.toggleRounds(); });
     this.bandEl.addEventListener('click', (ev) => this.onRunClick(ev));
     // The profession selector (renderProfessionRow). The list is read once when the pane is built.
     this.professionRow = q('.chat-profession-row');
@@ -494,6 +495,7 @@ class ChatPane {
     const prevId = this.sessionId;
     this.session = session;
     this.sessionId = session ? session.id : null;
+    this.readRounds(); // also after each reply: the rounds may rest now
     // A DIFFERENT chat was loaded: a pending swap offer or an open Swap menu belong to
     // the previous chat and must not leak into this one. (Same-id updates -- e.g. the
     // swap response itself -- keep state; performSwap() clears the offer explicitly.)
@@ -1429,18 +1431,23 @@ class ChatPane {
       note.textContent = band.note;
       this.bandEl.appendChild(note);
     }
-    this.appendWakeControl();
+    this.appendSwitches();
   }
 
-  appendWakeControl() {
-    const wake = wakeBand(this.session, this.wakeBusy, this.wakeNote);
+  appendSwitches() {
+    this.appendSwitch(wakeBand(this.session, this.wakeBusy, this.wakeNote), 'chat-wake-btn');
+    const rounds = this.rounds && this.rounds.id === this.sessionId ? this.rounds : null; // never those of the chat shown before
+    this.appendSwitch(roundsBand(this.session, rounds, rounds && rounds.busy, rounds && rounds.note), 'chat-rounds-btn');
+  }
+
+  appendSwitch(wake, buttonClass) {
     if (!wake.show) return;
     const label = document.createElement('span');
     label.className = 'chat-wake-label';
     label.textContent = wake.label;
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'secondary chat-wake-btn';
+    btn.className = 'secondary ' + buttonClass;
     btn.textContent = wake.buttonLabel;
     btn.disabled = wake.buttonDisabled;
     this.bandEl.append(label, btn);
@@ -1472,6 +1479,41 @@ class ChatPane {
     if (out.ok && this.session) this.session.wakeOnEvents = out.on;
     this.wakeNote = out.note;
     this.renderEditsBand();
+  }
+
+  // Reads the rounds switch of the chat on screen. A failed read keeps what is shown.
+  async readRounds(note = '', pressed = false) {
+    const id = this.sessionId;
+    if (!id || !this.bandEl || (this.rounds && this.rounds.id === id && this.rounds.busy && !pressed)) return; // a press reads it at its end
+    const read = this.roundsRead = (this.roundsRead || 0) + 1;
+    let got = null;
+    try {
+      const resp = await fetch(`api/chat/${encodeURIComponent(id)}/auto-rounds`);
+      if (resp.status === 200) got = await resp.json();
+    } catch (e) { /* the switch stays as it was */ }
+    if (this.roundsRead !== read) return; // a later read, a press or another chat came in between
+    const before = this.rounds && this.rounds.id === id ? this.rounds : {};
+    this.rounds = Object.assign({}, got || before, { id, busy: false, note });
+    this.renderEditsBand();
+  }
+
+  async toggleRounds() {
+    const rounds = this.rounds;
+    const id = this.sessionId;
+    if (!id || !rounds || rounds.id !== id || rounds.busy) return;
+    rounds.busy = true;
+    this.roundsRead = (this.roundsRead || 0) + 1; // a read sent before this press may not answer after it
+    this.renderEditsBand();
+    let status = 0; let body = null;
+    try {
+      const resp = await fetch(`api/chat/${encodeURIComponent(id)}/auto-rounds`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on: rounds.on !== true }),
+      });
+      status = resp.status;
+      body = await resp.json().catch(() => null);
+    } catch (e) { /* no answer: roundsRefusal words it */ }
+    if (this.sessionId === id) await this.readRounds(roundsRefusal(status, body), true);
+    else rounds.busy = false;
   }
 
   // The role beside the duty in the header (roleDutyText in profession-view.js decides the words); hidden when there is nothing to show.

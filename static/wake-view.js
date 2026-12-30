@@ -21,3 +21,22 @@ export function wakeOutcome(status, body) {
   const why = typeof b.error === 'string' && b.error ? b.error : status ? 'HTTP ' + status : 'no answer from the chat plugin';
   return { ok: false, on: false, note: 'Self-start not changed: ' + why };
 }
+
+// The second switch: a chat that hands work to other chats starts its next round when all of them reported back (chat_rounds.py).
+// `rounds` is the answer of GET api/chat/<id>/auto-rounds; without one the switch was never set in this chat and nothing is shown.
+export function roundsBand(session, rounds, busy, note) {
+  if (!session || session.status !== 'active' || !rounds || typeof rounds.on !== 'boolean') {
+    return { show: false, label: '', buttonLabel: '', buttonDisabled: true, note: '' };
+  }
+  return {
+    show: true, label: String(rounds.label || ''), buttonLabel: rounds.on ? 'Turn rounds off' : 'Turn rounds on', buttonDisabled: !!busy, note: note || '',
+  };
+}
+
+// Why a PATCH changed nothing, or '' when it did.
+export function roundsRefusal(status, body) {
+  const b = body && typeof body === 'object' ? body : {};
+  if (status === 200 && b.ok === true) return '';
+  const why = typeof b.error === 'string' && b.error ? b.error : status ? 'HTTP ' + status : 'no answer from the chat plugin';
+  return 'Rounds not changed: ' + why;
+}

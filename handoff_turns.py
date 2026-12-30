@@ -16,6 +16,9 @@ import handoff_directive
 import question_link
 outside = {}  # a sender that is no chat -> function(handoff id, text, done): it is told instead of a chat
 _lock = threading.Lock()
+drained = []  # function(storage dir), called after pieces were sent and marked
+may_hand_on = []  # function(session, user row) -> True for a turn that may hand on although a message started it
+ready = {}  # a sender that is no chat -> function(storage dir, record), called right before the turn; raises when it should not run any more
 _draining = {}  # chat id -> True when a drain was asked for while one runs
 
 
@@ -54,6 +57,8 @@ def _on_reply(storage_dir, session, reply):
     user_rows = [r for r in transcript if r.get("role") == "user"]
     # A turn that a handoff or an arriving answer started hands nothing on, so chats cannot keep waking each other.
     started_by_handoff = bool(user_rows) and ("handoff" in user_rows[-1] or "answer" in user_rows[-1])
+    if started_by_handoff and any(allows(session, user_rows[-1]) for allows in may_hand_on):
+        started_by_handoff = False
     directives = handoff_directive.parse_directives(reply, False, started_by_handoff)
     if not directives:
         return
@@ -103,6 +108,9 @@ def _drain_chat(storage_dir, chat_id):
             handled = []
             if not chat_sessions.is_busy(chat_id):
                 handled = chat_handoff.drain(chat_id, lambda rec: _send(storage_dir, rec))
+            if handled:
+                for tell in drained:
+                    tell(storage_dir)
             # A piece that found the chat busy is queued again. That turn may have ended before it was, and then nobody else sends it.
             waiting = any(rec["state"] == chat_handoff.QUEUED for rec in handled)
             with _lock:
@@ -139,6 +147,8 @@ def _send(storage_dir, rec):
     # The `answer` mark is the one an arriving answer carries, so neither the title nor last_owner_text takes this for the owner's words.
     mark = {"questionId": f"handoff:{handoff_id}", "by": "", "who": sender, "text": rec["text"], "question": ""}
     extra = {"handoff": {"from": asking, "id": handoff_id}, "answer": mark}
+    if asking in ready:
+        ready[asking](storage_dir, rec)
     stop = chat_sessions._register_stop_event(target)
     final, failure, busy, stopped = None, "", False, False
     try:
@@ -174,12 +184,14 @@ def _send(storage_dir, rec):
         failure = "it was stopped before it finished"
     elif not failure and (final or {}).get("status") != "active":
         failure = "the chat is closed"
+    last = next((r for r in reversed((final or {}).get("transcript") or []) if r.get("role") == "assistant"), {})
+    if not failure and asking not in outside and last.get("error"):  # an empty reply is stored as an error row and still ends the turn normally
+        failure = str(last.get("text") or "it gave no answer")
     answerer = _sender_name(sessions.get(target) or {"id": target})
     if failure:
         _tell(storage_dir, asking, answerer, f"The chat could not finish this: {failure}", handoff_id)
         raise RuntimeError(failure)
-    reply = next((r.get("text") or "" for r in reversed(final["transcript"]) if r.get("role") == "assistant"), "")
-    _tell(storage_dir, asking, answerer, reply, handoff_id, done=True)
+    _tell(storage_dir, asking, answerer, last.get("text") or "", handoff_id, done=True)
 
 
 def resume(storage_dir):

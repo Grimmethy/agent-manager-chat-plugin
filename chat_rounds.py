@@ -1,0 +1,224 @@
+'''Starts a chat's next round when every chat it handed work to has reported back.
+
+A chat that hands work to others with `handoff <chat>: <piece>` lines (the Manager chat) gets the answers back as stored messages, and a turn
+that another chat started hands nothing on (handoff_turns._on_reply), so nobody would start its next round. This module sends it one message
+when the round is over. Only the turn of that message may hand on, and only while the chat's switch is on.
+
+The switch is off for every chat until someone turns it on (PATCH api/chat/<id>/auto-rounds); CHAT_HANDOFF_ENABLED must be on as well. It is
+kept beside the hand-over queue and not in the chat, so it can be turned off while the chat replies. The page's Stop for hand-overs turns it off.
+
+A round is due when the chat is idle, none of its pieces is open, its last reply ended well, and a good answer came in after that reply. So the
+rounds rest by themselves after a round that handed nothing over, after a Stop or a failed reply, and when every piece failed. This is asked
+again just before the message goes out (handoff_turns.ready): the owner may have written, stopped or handed something over in between.
+'''
+import json
+import logging
+import os
+import tempfile
+import threading
+import time
+
+import chat_handoff
+import chat_sessions
+import handoff_turns
+import question_link
+
+SENDER = 'rounds'
+FORCED = '.now'  # the end of the id of a round that the owner asked for by turning the switch on
+OPEN = (chat_handoff.QUEUED, chat_handoff.SENDING)
+TEXT = ('This is the automatic round message of the chat service. Every chat you handed work to has reported back. Start your next round: read what came back, check one claim that matters against the '
+        'record behind it, then word the next pieces and hand each over with a line `handoff <chat id or duty>: <piece>` at the end of your reply. '
+        'Your role and its limits stay as they are. When nothing is worth doing now, say so and hand nothing over: the rounds then rest until '
+        'you hand something over again.')
+WORKING, REPLYING, ARRIVING = 'chats are working', 'it is replying', 'an answer is on its way'
+_dropped = set()  # rounds that ready() took back: they did not fail, so the same answers may still start one
+log = logging.getLogger(__name__)
+_check_lock = threading.Lock()
+
+
+def _file(folder):
+    return os.path.join(folder, 'rounds.json')
+
+
+def _switches(folder):
+    try:
+        with open(_file(folder), encoding='utf-8') as f:
+            stored = json.load(f)
+    except (OSError, ValueError):
+        return {}  # never read as on
+    return stored if isinstance(stored, dict) else {}
+
+
+def _store(folder, switches):
+    fd, part = tempfile.mkstemp(dir=folder, suffix='.tmp')
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            json.dump(switches, f)
+        os.replace(part, _file(folder))
+    except BaseException:
+        os.unlink(part)
+        raise
+
+
+def set_on(chat_id, value):
+    with chat_handoff._locked() as folder:
+        _store(folder, dict(_switches(folder), **{str(chat_id): value is True}))
+
+
+def all_off():
+    '''The page's Stop for hand-overs: no chat starts a round after it.'''
+    with chat_handoff._locked() as folder:
+        switches = _switches(folder)
+        if any(switches.values()):
+            _store(folder, {chat: False for chat in switches})
+
+
+def is_on(chat_id):
+    if not chat_handoff.handoff_enabled():
+        return False
+    with chat_handoff._locked() as folder:
+        return _switches(folder).get(str(chat_id)) is True
+
+
+def may_hand_on(session, user_row):
+    '''Whether the turn this user row started is a round of a chat whose rounds are on: the one turn started by a message that may hand on.'''
+    mark = (user_row or {}).get('handoff')
+    return isinstance(mark, dict) and mark.get('from') == SENDER and is_on(session.get('id'))
+
+
+def _is_round(row, chat):
+    return row.get('from_chat') == SENDER and row.get('to_chat') == chat
+
+
+def _last_own_reply(transcript):
+    '''The reply that ended the chat's last own turn, and the ids of the answers that came in after it, newest first. Turns of another chat or
+    of an answer do not count: they may not hand on, so what came in before them still waits for a round. A failed reply always counts.'''
+    came_in, reply = [], None
+    for row in reversed(transcript or []):
+        if row.get('marker'):
+            continue  # a note of the page, for example that the model was changed
+        if row.get('role') == 'assistant':
+            if row.get('error') or row.get('pending'):
+                return row, came_in
+            reply = reply or row
+        elif row.get('handoffId'):
+            came_in.append(row['handoffId'])
+        elif row.get('role') == 'user' and reply:  # a user row without a reply was only put into the chat
+            mark = row.get('handoff')
+            sender = mark.get('from') if isinstance(mark, dict) else None
+            if sender == SENDER or not ('handoff' in row or 'answer' in row):  # the same marks as in handoff_turns._on_reply
+                return reply, came_in
+            reply = None
+    return None, came_in
+
+
+def _is_open(row):
+    # A piece that was cancelled while its chat worked on it still runs until that chat is free.
+    return row.get('state') in OPEN or (row.get('state') == chat_handoff.CANCELLED and row.get('wasRunning') is True
+                                        and chat_sessions.is_busy(str(row.get('to_chat'))))
+
+
+def _look(storage_dir, chat, forced=False, sending=None):
+    '''Why no round of this chat is due (an empty text when one is), and the newest good answer it would read.
+    sending is the id of the round that is being sent now.'''
+    if not chat_handoff.handoff_enabled():
+        return 'hand-overs are switched off', ''
+    with chat_handoff._locked() as folder:
+        on, rows = _switches(folder).get(chat) is True, chat_handoff._latest(chat_handoff._rows(folder))
+    if not on:
+        return 'the rounds are off', ''
+    session = chat_sessions.get_session(storage_dir, chat)
+    if not session or session.get('status') != 'active':
+        return 'the chat is closed', ''
+    if any(_is_open(r) and key != sending and (r.get('from_chat') == chat or _is_round(r, chat)) for key, r in rows.items()):
+        return WORKING, ''
+    if chat_sessions.is_busy(chat):
+        return REPLYING, ''
+    with question_link._lock:
+        if any(item['asking_chat'] == chat for item in question_link._kept_returns.values()):
+            return ARRIVING, ''
+    if forced:
+        return '', ''
+    last, came_in = _last_own_reply(session.get('transcript'))
+    if last is None or last.get('error') or last.get('pending'):
+        return 'its last reply failed or was stopped', ''
+    good = next((key for key in came_in if rows.get(key, {}).get('state') == chat_handoff.SENT), '')
+    if not good:
+        return 'no new answer came in', ''
+    if any(_is_round(r, chat) and r.get('state') == chat_handoff.FAILED and key not in _dropped and key.startswith(_round_id(chat, good))
+           for key, r in rows.items()):
+        return 'its last round could not be started', ''  # never again for the same answers: what stopped it may still be there
+    return '', good
+
+
+def why_not(storage_dir, chat, forced=False, sending=None):
+    return _look(storage_dir, chat, forced, sending)[0]
+
+
+def _round_id(chat, answer):
+    return f'round-{chat}-after-{answer}-'
+
+
+def ready(storage_dir, rec):
+    '''Called right before the message goes out. Raises when the round is not due any more: it is dropped, and the next turn end asks again.'''
+    why = why_not(storage_dir, str(rec['to_chat']), str(rec['id']).endswith(FORCED), rec['id'])
+    if why:
+        _dropped.add(rec['id'])
+        raise RuntimeError(f'the round is not due any more: {why}')
+
+
+def check(storage_dir, chat_id=None, forced=False):
+    '''Sends the next round to each chat that is due, or only to chat_id. Returns how many were sent.'''
+    sent = 0
+    with _check_lock:
+        with chat_handoff._locked() as folder:
+            chats = [chat for chat, on in _switches(folder).items() if on is True and chat_id in (None, chat)]
+        for chat in chats:
+            why, answer = _look(storage_dir, chat, forced)
+            if why:
+                continue
+            chat_handoff.enqueue(SENDER, chat, TEXT, f'{_round_id(chat, answer)}{time.time_ns()}{FORCED if forced else ""}')
+            question_link.start_thread(handoff_turns._drain_chat, storage_dir, chat)
+            sent += 1
+    return sent
+
+
+def check_safely(storage_dir, chat_id=None, forced=False):
+    try:
+        check(storage_dir, chat_id, forced)
+    except Exception as exc:  # noqa: BLE001 -- a round that cannot start must not end the turn or the start-up that asked for it
+        log.error('the next round could not be started: %s: %s', type(exc).__name__, exc)
+
+
+def status(storage_dir):
+    '''chat id -> {on, label} for the page, for each chat whose switch was ever set.'''
+    with chat_handoff._locked() as folder:
+        switches = _switches(folder)
+    found = {}
+    for chat, on in switches.items():
+        why = why_not(storage_dir, chat) if on is True else ''
+        if on is not True:
+            label = 'Waits for you between rounds'
+        elif why in ('', WORKING, REPLYING, ARRIVING):
+            label = 'Starts its next round when all chats reported back'
+        else:
+            label = f'Rounds are resting: {why}. Turn them off and on to start one'
+        found[chat] = {'on': on is True, 'label': label}
+    return found
+
+
+def _on_turn_ended(storage_dir, session_id):
+    if is_on(session_id):
+        question_link.start_thread(check_safely, storage_dir, str(session_id))
+
+
+def _returned(handoff_id, text, done):
+    if not done:
+        log.warning('%s did not run: %s', handoff_id, text)
+
+
+handoff_turns.outside[SENDER] = _returned
+handoff_turns.ready[SENDER] = ready
+handoff_turns.may_hand_on.append(may_hand_on)
+handoff_turns.drained.append(check_safely)
+chat_sessions.turn_listeners.append(_on_turn_ended)  # after question_link's own, which puts the kept answers into the chat first
