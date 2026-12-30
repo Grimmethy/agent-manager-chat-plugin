@@ -136,6 +136,34 @@ class OwnerRequestTests(unittest.TestCase):
         self.assertFalse(co.owner_order_is_request(None))
 
 
+class NeedsPassTests(unittest.TestCase):
+    '''The gate that decides whether the handler must be told: owner words that ask, or a promise to act, with no PASS line.'''
+
+    def test_the_owner_account_is_the_owner(self):
+        self.assertTrue(co.is_owner(message('do it'), OWNER))
+
+    def test_an_owner_request_answered_without_a_pass_line_needs_one(self):
+        self.assertTrue(co.needs_pass('fix the login bug', 'Done.'))
+
+    def test_an_owner_request_with_a_pass_line_does_not_need_one(self):
+        self.assertFalse(co.needs_pass('fix the login bug', 'Done.\nPASS: fix the login bug'))
+
+    def test_telling_the_handler_needs_one_even_with_a_pass_line(self):
+        self.assertTrue(co.needs_pass('tell the handler about it', 'Ok.'))
+        self.assertTrue(co.needs_pass('tell the handler about it', 'Ok.\nPASS: tell the handler about it'))
+
+    def test_a_question_about_the_handler_does_not_need_one(self):
+        self.assertFalse(co.needs_pass('who is your handler?', 'I am Cletus.'))
+
+    def test_a_promise_to_act_without_a_pass_line_needs_one(self):
+        self.assertTrue(co.needs_pass('hello', "I'll fix the login bug now."))
+        self.assertFalse(co.needs_pass('hello', "I'll fix the login bug now.\nPASS: fix the login bug"))
+
+    def test_empty_words_and_reply_need_nothing(self):
+        self.assertFalse(co.needs_pass('', ''))
+        self.assertFalse(co.needs_pass(None, None))
+
+
 def fake_model(text):
     def generate(prompt, num_predict=0):
         return {'response': text}
