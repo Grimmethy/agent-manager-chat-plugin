@@ -1,14 +1,19 @@
+import asyncio
 import json
 import os
 import sys
 import tempfile
+import types
 import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
+import test_000_sandbox_home  # noqa: F401,E402 -- first: a temporary HOME
 import cletus_owner_turn as cot  # noqa: E402
+import cletus_reply  # noqa: E402
+import job_store  # noqa: E402
 
 
 class FakeStore(object):
@@ -144,6 +149,126 @@ class OwnerTurnJobsTest(unittest.TestCase):
     def test_root_helper_falls_back_to_sibling(self):
         expected = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(cot.__file__))), 'agent-manager')
         self.assertEqual(cot.agent_manager_root({}), expected)
+
+
+class OwnerTurnPostTest(unittest.TestCase):
+    def setUp(self):
+        self.posted = []
+        self.answers = []
+        self.sent = []
+        self.link_calls = []
+        self.link_result = None
+        self.link_error = None
+        self.store = FakeStore()
+        self.default_store = mock.Mock(return_value=self.store)
+        patches = [
+            mock.patch.object(cot, 'claim', return_value=True),
+            mock.patch.object(cot, 'link_jobs', new=self._link),
+            mock.patch.object(job_store, 'default_store', new=self.default_store),
+            mock.patch.object(cletus_reply.cletus_voice, 'load', return_value=('voice', False)),
+            mock.patch.object(cletus_reply.cletus_snapshot, 'attachment_notice', new=self._no_files),
+            mock.patch.object(cletus_reply.cletus_freeze_gate, 'admit', new=self._admit),
+            mock.patch.object(cletus_reply.cletus_freeze_gate, 'is_frozen', return_value=False),
+            mock.patch.object(cletus_reply.cletus_approval_buttons, 'pending', return_value=None),
+            mock.patch.object(cletus_reply.cletus_approval_buttons, 'names_a_command', return_value=False),
+            mock.patch.object(cletus_reply.cletus_approval_buttons, 'send_offers', new=self._send_offers),
+            mock.patch.object(cletus_reply, 'held_notice', return_value=None),
+            mock.patch.object(cletus_reply, '_end_owner_turn', return_value=''),
+            mock.patch.object(cletus_reply.outgoing_filter, 'guard_and_send_async', new=self._guard_send),
+            mock.patch.object(cletus_reply, '_answer', new=self._answer),
+        ]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    async def _no_files(self, message):
+        return ''
+
+    async def _admit(self, message, owner_id, answer):
+        return True
+
+    async def _send_offers(self, author, session, make_view):
+        return None
+
+    async def _noop(self, *args, **kwargs):
+        return None
+
+    async def _guard_send(self, send, text, log_fn):
+        self.sent.append(text)
+        return True
+
+    async def _answer(self, message, text, allowed='', notify=None):
+        self.answers.append(text)
+
+    async def _release(self, payload):
+        self.posted.append(payload['text'])
+        return True
+
+    def _link(self, jobs, channel_id, private, store, manager_root=None):
+        self.link_calls.append((jobs, channel_id, private, store))
+        if self.link_error is not None:
+            raise self.link_error
+        if self.link_result is not None:
+            return self.link_result
+        return [job[0] for job in jobs], []
+
+    def turn(self, answer, private=True, state='ok'):
+        msg = types.SimpleNamespace(id=7, content='please', author=types.SimpleNamespace(id=222, bot=False, send=self._noop),
+                                    channel=types.SimpleNamespace(id=111), guild=None if private else object())
+        result = {'state': state, 'text': answer, 'session': object()}
+        poster = types.SimpleNamespace(failed=False, release_reply=self._release)
+
+        async def go():
+            return await cletus_reply._owner_turn(msg, '222', 'please', 'please', '', poster, asyncio.Lock(), 'voice.txt')
+
+        with mock.patch.object(cot, 'run', return_value=result):
+            asyncio.run(go())
+
+    def test_answer_posts_without_job_line_and_links_it(self):
+        self.turn('Done.\nJOB: task-1 alpha')
+        self.assertEqual(self.posted, ['Done.'])
+        self.assertEqual(self.link_calls, [([('task-1', 'alpha')], '111', True, self.store)])
+
+    def test_private_is_false_in_a_server(self):
+        self.turn('Done.\nJOB: task-1 alpha', private=False)
+        self.assertFalse(self.link_calls[0][2])
+
+    def test_job_only_answer_names_the_linked_job(self):
+        self.turn('JOB: task-1 alpha')
+        self.assertEqual(self.posted, ['Linked to task-1.'])
+
+    def test_empty_answer_with_nothing_linked_is_handled_as_before(self):
+        self.link_result = ([], [('task-1', 'alpha', 'no queue record')])
+        self.turn('JOB: task-1 alpha')
+        self.assertEqual(self.posted, [])
+        self.assertTrue(any(a.startswith(cot.WHY['failed']) for a in self.answers))
+
+    def test_answer_posted_once_when_link_raises(self):
+        self.link_error = OSError('disk full')
+        with mock.patch.object(cletus_reply.log, 'exception') as logged:
+            self.turn('Done.\nJOB: task-1 alpha')
+        self.assertEqual(self.posted, ['Done.'])
+        self.assertTrue(logged.called)
+
+    def test_answer_posted_once_when_default_store_raises(self):
+        self.default_store.side_effect = OSError('damaged')
+        with mock.patch.object(cletus_reply.log, 'exception') as logged:
+            self.turn('Done.\nJOB: task-1 alpha')
+        self.assertEqual(self.posted, ['Done.'])
+        self.assertEqual(self.link_calls, [])
+        self.assertTrue(logged.called)
+
+    def test_answer_without_job_line_does_not_touch_store(self):
+        self.turn('Done.')
+        self.assertEqual(self.posted, ['Done.'])
+        self.assertFalse(self.default_store.called)
+        self.assertEqual(self.link_calls, [])
+
+    def test_owner_only_words_hold_no_job_line(self):
+        with mock.patch.object(cletus_reply.cletus_approval_buttons, 'pending', return_value=True):
+            self.turn('Done.\nJOB: task-1 alpha', private=False)
+        self.assertEqual(self.sent, ['Done.'])
+        self.assertTrue(all('JOB:' not in s for s in self.posted + self.sent))
 
 
 if __name__ == '__main__':
