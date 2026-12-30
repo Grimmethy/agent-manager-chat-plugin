@@ -73,6 +73,20 @@ class DevManagerTest(unittest.TestCase):
         for other in others + reserved:
             self.assertGreaterEqual(_distance(mine, other), MIN_DISTANCE, f'{mine} is too close to {other}')
 
+    def test_dev_manager_is_listed_exactly_once(self):
+        entries = [p for p in self.data['professions'] if p['id'] == 'dev-manager']
+        self.assertEqual(len(entries), 1, 'dev-manager must be listed exactly once')
+
+    def test_dev_manager_colour_is_a_six_digit_hex_colour(self):
+        colour = next(p['colour'] for p in self.data['professions'] if p['id'] == 'dev-manager')
+        self.assertRegex(colour, r'^#[0-9A-Fa-f]{6}$')
+
+    def test_profile_names_a_persona_file_that_exists(self):
+        profile, why = cletus_profiles.load_profile(str(ROOT / 'profiles' / 'dev-manager.json'))
+        self.assertIsNone(why)
+        self.assertEqual(profile['persona'], 'dev-manager.persona.txt')
+        self.assertTrue((ROOT / 'profiles' / profile['persona']).is_file())
+
 
 class ChatDutyTest(unittest.TestCase):
     def _chat(self, storage, profession):
