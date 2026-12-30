@@ -184,6 +184,7 @@ class NotOwnerTests(_Base):
         self.assertEqual(channel.sent, [])
         record = self.filed()[0]
         self.assertEqual((record['asker_id'], record['channel_id'], record['id'], record['words']), ('7', '500', '900', '!ping alice hi'))
+        self.assertEqual(record['asker'], 'member')
 
     def test_a_bot_is_ignored(self):
         handled, channel = self.ping('!ping alice', author=_Person(8, 'bot', bot=True))

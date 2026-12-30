@@ -14,6 +14,7 @@ import chat_handoff
 import chat_sessions
 import handoff_directive
 import question_link
+outside = {}  # a sender that is no chat -> function(handoff id, text, done): it is told instead of a chat
 _lock = threading.Lock()
 _draining = {}  # chat id -> True when a drain was asked for while one runs
 
@@ -32,6 +33,13 @@ def _resolve(storage_dir, asking_chat, name):
     if len(matches) != 1 or str(matches[0]["id"]) == str(asking_chat):
         return None
     return matches[0]
+
+
+def _tell(storage_dir, asking, name, text, handoff_id, done=False):
+    if asking in outside:
+        outside[asking](handoff_id, text, done)
+    else:
+        question_link.post_return(storage_dir, asking, name, text, handoff_id)
 
 
 def _sender_name(session):
@@ -114,7 +122,7 @@ def _cancel_waiting(storage_dir, chat_id):
     """Stop means stop: the chat's waiting pieces must not start at once. Each chat that sent one is told."""
     for row in chat_handoff.cancel_queued(chat_id):
         text = "The chat was stopped before it came to this, so it was not done."
-        question_link.post_return(storage_dir, str(row.get("from_chat")), "Handoff", text, row["id"])
+        _tell(storage_dir, str(row.get("from_chat")), "Handoff", text, row["id"])
 
 
 def _message(sender, text):
@@ -168,10 +176,10 @@ def _send(storage_dir, rec):
         failure = "the chat is closed"
     answerer = _sender_name(sessions.get(target) or {"id": target})
     if failure:
-        question_link.post_return(storage_dir, asking, answerer, f"The chat could not finish this: {failure}", handoff_id)
+        _tell(storage_dir, asking, answerer, f"The chat could not finish this: {failure}", handoff_id)
         raise RuntimeError(failure)
     reply = next((r.get("text") or "" for r in reversed(final["transcript"]) if r.get("role") == "assistant"), "")
-    question_link.post_return(storage_dir, asking, answerer, reply, handoff_id)
+    _tell(storage_dir, asking, answerer, reply, handoff_id, done=True)
 
 
 def resume(storage_dir):
@@ -192,7 +200,7 @@ def _resume(storage_dir):
     for row in rows:
         if row.get("state") == chat_handoff.SENDING:
             text = "The system restarted while the chat worked on this. It may be done in part, and it was not sent again."
-            question_link.post_return(storage_dir, str(row.get("from_chat")), "Handoff", text, row["id"])
+            _tell(storage_dir, str(row.get("from_chat")), "Handoff", text, row["id"])
     for target_id in dict.fromkeys(str(row.get("to_chat")) for row in rows if row.get("state") == chat_handoff.QUEUED):
         question_link.start_thread(_drain_chat, storage_dir, target_id)
 
