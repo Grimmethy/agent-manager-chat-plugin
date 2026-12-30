@@ -89,6 +89,19 @@ def _is_owner(row):
     return bool(owner) and str(row.get('asker_id')) == owner
 
 
+def _said(row):
+    '''The chat text of a request, which the handler chat read: its words and its context file. An unreadable file leaves the words.'''
+    said = str(row.get('words') or '')
+    path = row.get('context')
+    if path:
+        try:
+            with open(str(path), encoding='utf-8', errors='replace') as f:
+                said += '\n' + f.read()
+        except OSError as exc:
+            log.warning('the context of request %s could not be read: %s', row.get('id'), type(exc).__name__)
+    return said
+
+
 def _link_handler_jobs(row, text):
     '''Links the pipeline tasks the handler chat filed in its reply, with job threads on. The link is public only when the row says the
     request was not a direct message; a row that does not say is private. A failure is logged and changes nothing else.'''
@@ -96,7 +109,7 @@ def _link_handler_jobs(row, text):
     import job_watch
     if not job_watch.threads_on():
         return
-    jobs = cletus_owner_turn.take_jobs(text)[1]
+    jobs = cletus_owner_turn.take_jobs(text, _said(row))[1]
     if not jobs:
         return
     try:
