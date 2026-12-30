@@ -12,6 +12,7 @@ import app
 import chat_handoff
 import chat_rounds
 import chat_sessions
+import config
 import handoff_turns
 import question_link
 
@@ -24,6 +25,8 @@ class ChatRoundsTest(unittest.TestCase):
         self.script, self.seen, self.log = {}, [], []
         for patch in (mock.patch.dict(os.environ, {chat_handoff.SWITCH: '1', chat_handoff.DIR_VAR: str(self.root / 'handoff')}),
                       mock.patch.object(app, 'CHAT_STORAGE_DIR', self.storage),
+                      mock.patch.object(config, 'CORE_REPO_ROOT', self.root / 'core'),
+                      mock.patch.object(config, 'FEATURES_DIR', self.root / 'features'),
                       mock.patch.object(chat_sessions, '_send_claude', self.model)):
             patch.start()
             self.addCleanup(patch.stop)

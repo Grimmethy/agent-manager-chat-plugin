@@ -7,10 +7,12 @@ when the round is over. Only the turn of that message may hand on, and only whil
 The switch is off for every chat until someone turns it on (PATCH api/chat/<id>/auto-rounds); CHAT_HANDOFF_ENABLED must be on as well. It is
 kept beside the hand-over queue and not in the chat, so it can be turned off while the chat replies. The page's Stop for hand-overs turns it off.
 
-A round is due when the chat is idle, none of its pieces is open, its last reply ended well, and a good answer came in after that reply. So the
-rounds rest by themselves after a round that handed nothing over, after a Stop or a failed reply, and when every piece failed. This is asked
+A round is due when the chat is idle, none of its pieces is open, its last reply ended well, and after that reply a good answer came in or
+something new happened (chat_news: a critical item was added or an item of one was done). So the rounds rest by themselves after a round that
+handed nothing over, after a Stop or a failed reply, and when every piece failed. This is asked
 again just before the message goes out (handoff_turns.ready): the owner may have written, stopped or handed something over in between.
 '''
+import hashlib
 import json
 import logging
 import os
@@ -19,6 +21,7 @@ import threading
 import time
 
 import chat_handoff
+import chat_news
 import chat_sessions
 import handoff_turns
 import question_link
@@ -29,7 +32,7 @@ OPEN = (chat_handoff.QUEUED, chat_handoff.SENDING)
 TEXT = ('This is the automatic round message of the chat service. Every chat you handed work to has reported back. Start your next round: read what came back, check one claim that matters against the '
         'record behind it, then word the next pieces and hand each over with a line `handoff <chat id or duty>: <piece>` at the end of your reply. '
         'Your role and its limits stay as they are. When nothing is worth doing now, say so and hand nothing over: the rounds then rest until '
-        'you hand something over again.')
+        'you hand something over again or something new happens.')
 WORKING, REPLYING, ARRIVING = 'chats are working', 'it is replying', 'an answer is on its way'
 _dropped = set()  # rounds that ready() took back: they did not fail, so the same answers may still start one
 log = logging.getLogger(__name__)
@@ -144,11 +147,19 @@ def _look(storage_dir, chat, forced=False, sending=None):
         return 'its last reply failed or was stopped', ''
     good = next((key for key in came_in if rows.get(key, {}).get('state') == chat_handoff.SENT), '')
     if not good:
-        return 'no new answer came in', ''
+        news = _fresh(chat)
+        if not news:
+            return 'nothing new came in', ''
+        good = 'news-' + hashlib.sha256('\n'.join(news).encode()).hexdigest()[:16]
     if any(_is_round(r, chat) and r.get('state') == chat_handoff.FAILED and key not in _dropped and key.startswith(_round_id(chat, good))
            for key, r in rows.items()):
         return 'its last round could not be started', ''  # never again for the same answers: what stopped it may still be there
     return '', good
+
+
+def _fresh(chat):
+    with chat_handoff._locked() as folder:
+        return chat_news.fresh(folder, chat)
 
 
 def why_not(storage_dir, chat, forced=False, sending=None):
@@ -177,7 +188,10 @@ def check(storage_dir, chat_id=None, forced=False):
             why, answer = _look(storage_dir, chat, forced)
             if why:
                 continue
-            chat_handoff.enqueue(SENDER, chat, TEXT, f'{_round_id(chat, answer)}{time.time_ns()}{FORCED if forced else ""}')
+            round_id, news = f'{_round_id(chat, answer)}{time.time_ns()}{FORCED if forced else ""}', _fresh(chat)
+            with chat_handoff._locked() as folder:
+                chat_news.carry(folder, round_id, news)
+            chat_handoff.enqueue(SENDER, chat, TEXT + chat_news.text_for(news), round_id)
             question_link.start_thread(handoff_turns._drain_chat, storage_dir, chat)
             sent += 1
     return sent
@@ -213,6 +227,9 @@ def _on_turn_ended(storage_dir, session_id):
 
 
 def _returned(handoff_id, text, done):
+    # Called before the round is marked sent, so no other round can start with the same news.
+    with chat_handoff._locked() as folder:
+        chat_news.settle(folder, handoff_id.removeprefix('round-').split('-after-')[0], handoff_id, done)
     if not done:
         log.warning('%s did not run: %s', handoff_id, text)
 
