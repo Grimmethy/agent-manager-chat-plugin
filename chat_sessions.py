@@ -660,6 +660,23 @@ def set_profession(storage_dir: Path, session_id: str, choice: dict, labels: dic
     return session
 
 
+def _duty_skill(session: dict, skill_dirs=None):
+    """(text for the model, note for the owner or None) for the chat's duty skill. ('', None) when the chat has no duty, or its duty is not
+    listed in DUTIES for its profession. Recorded as dutySkillHandled, so it is loaded once per chat and duty, including a resumed Claude
+    session given the duty after its first turn. A skill that cannot be loaded is named in the note."""
+    duty = session.get("duty")
+    if not duty or duty not in DUTIES.get(session.get("profession"), ()):
+        return "", None
+    if session.get("dutySkillHandled") == duty:
+        return "", None
+    session["dutySkillHandled"] = duty
+    body, why = profession_context.load_duty_skill(duty, skill_dirs)
+    if why:
+        name = profession_context.DUTY_SKILLS.get(duty, duty)
+        return "", "Duty skill %s could not be loaded for the %s duty: %s." % (name, duty, why)
+    return "Duty skill for this chat's duty (%s):\n\n%s" % (profession_context.DUTY_SKILLS[duty], body), None
+
+
 def _profession_context(session: dict) -> str:
     """The chosen profession's pages for this turn (profession_context.load). What could not be loaded is logged in the transcript as a
     marker row, when it changes. A Claude session that is being resumed was given the pages on its first turn, so nothing is loaded."""
@@ -1693,12 +1710,15 @@ def _paragraph_count(text: str) -> int:
 def _stream_message_turn(storage_dir: Path, session: dict, message: str, clock=None, user_extra: dict = None, info_blocks=None):
     # HUB0072: injected clock used only for per-paragraph arrival times.
     clock = clock or _now_iso
+    duty_text, duty_note = _duty_skill(session)  # the duty skill is recorded on the session, saved with the placeholder row below
     context = _profession_context(session)  # before the user row, so a "not loaded" row sits above the message it belongs to
     # 2026-09-01 (Grimmethy: "time stamps to the second programmed into each
     # thought segment"): capture the turn's wall-clock time so the transcript
     # render (grillRenderTranscript in index.html) can stamp each segment. Old
     # persisted entries simply lack the key -- the renderer falls back to no
     # stamp, so this is safe against existing sessions.
+    if duty_text:
+        context = "\n\n".join(p for p in (context, duty_text) if p)
     model_message = _with_info_blocks(message, info_blocks)  # before any row is written: a malformed item raises with nothing stored
     session["transcript"].append({"role": "user", "text": message, "timestamp": _now_iso(), **(user_extra or {})})
     # In-progress placeholder, rewritten and PERSISTED after every chunk (not just once
@@ -1719,6 +1739,8 @@ def _stream_message_turn(storage_dir: Path, session: dict, message: str, clock=N
 
     reply_parts = []
     result_box = {}
+    if duty_note:
+        yield {"type": "chunk", "text": duty_note + "\n\n"}  # the note opens the reply the owner reads
     if session["provider"] == PROVIDER_CLAUDE:
         # Size of the Claude session file before this reply: a step-limit failure keeps only the text this reply wrote after it.
         session_size_before = claude_client.session_file_size(session.get("claudeSessionId"))
@@ -1901,6 +1923,8 @@ def _stream_message_turn(storage_dir: Path, session: dict, message: str, clock=N
         session["transcript"][-1]["error"] = True
     elif result_box.get("recovered") == "empty":
         session["transcript"][-1]["error"] = True
+    if duty_note:
+        reply = duty_note + "\n\n" + reply
     session["transcript"][-1].pop("pending", None)
     session["transcript"][-1]["text"] = reply.strip()
     

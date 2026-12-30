@@ -101,5 +101,56 @@ class ChatDutyTest(unittest.TestCase):
             self.assertEqual(after['transcript'], before)
 
 
+class DutySkillTest(unittest.TestCase):
+    def _session(self, duty='Unblocker', profession='dev-manager', **extra):
+        s = {'profession': profession, 'duty': duty, 'provider': 'local', 'transcript': []}
+        s.update(extra)
+        return s
+
+    def test_missing_duty_skill_gives_a_note_naming_the_skill(self):
+        with tempfile.TemporaryDirectory() as d:
+            text, note = chat_sessions._duty_skill(self._session(), skill_dirs=(Path(d),))
+            self.assertEqual(text, '')
+            self.assertIsNotNone(note)
+            self.assertIn('unblocker', note)
+
+    def test_chat_without_a_duty_gives_no_note(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(chat_sessions._duty_skill(self._session(duty=None), skill_dirs=(Path(d),)), ('', None))
+
+    def test_loaded_duty_skill_is_in_the_context_and_gives_no_note(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / 'unblocker.md').write_text('UNBLOCKER BODY', encoding='utf-8')
+            text, note = chat_sessions._duty_skill(self._session(), skill_dirs=(Path(d),))
+            self.assertIsNone(note)
+            self.assertIn('UNBLOCKER BODY', text)
+
+    def test_skill_folder_form_loads_for_goal_checker(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / 'goal-checker').mkdir()
+            (Path(d) / 'goal-checker' / 'SKILL.md').write_text('GOAL BODY', encoding='utf-8')
+            text, note = chat_sessions._duty_skill(self._session(duty='Goal Checker', profession='ceo'), skill_dirs=(Path(d),))
+            self.assertIsNone(note)
+            self.assertIn('GOAL BODY', text)
+
+    def test_resumed_claude_chat_given_a_duty_gets_the_skill_once(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / 'unblocker.md').write_text('UNBLOCKER BODY', encoding='utf-8')
+            s = self._session(provider='claude', claudeSessionId='resumed-1')
+            first = chat_sessions._duty_skill(s, skill_dirs=(Path(d),))
+            second = chat_sessions._duty_skill(s, skill_dirs=(Path(d),))
+            self.assertIn('UNBLOCKER BODY', first[0])
+            self.assertEqual(second, ('', None))
+            self.assertEqual(s['dutySkillHandled'], 'Unblocker')
+
+    def test_missing_skill_note_is_not_repeated_on_the_next_turn(self):
+        with tempfile.TemporaryDirectory() as d:
+            s = self._session(provider='claude', claudeSessionId='resumed-2')
+            first = chat_sessions._duty_skill(s, skill_dirs=(Path(d),))
+            second = chat_sessions._duty_skill(s, skill_dirs=(Path(d),))
+            self.assertIsNotNone(first[1])
+            self.assertEqual(second, ('', None))
+
+
 if __name__ == '__main__':
     unittest.main()
