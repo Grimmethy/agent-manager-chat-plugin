@@ -15,6 +15,7 @@ import uuid
 
 import best_model
 import cletus_approval_buttons
+import cletus_asks
 import cletus_bot_turns as cbt
 import cletus_library
 import cletus_community_profile as ccp
@@ -230,7 +231,8 @@ class CletusGateway:
     async def on_press(self, interaction):
         '''A button press. Only the approval buttons are handled here; the account and the wording are judged in cletus_approval_buttons.press.'''
         pressed_id = (getattr(interaction, 'data', None) or {}).get('custom_id')
-        if not cletus_approval_buttons.is_ours(pressed_id):
+        asked = cletus_asks.is_ours(pressed_id)
+        if not asked and not cletus_approval_buttons.is_ours(pressed_id):
             return
         try:
             await interaction.response.defer()  # Discord wants an answer within 3 seconds; the command can take minutes
@@ -238,8 +240,16 @@ class CletusGateway:
             log.exception('Could not acknowledge a button press; it is handled all the same')
         import manager_link
         try:
-            decided, text = await asyncio.to_thread(cletus_approval_buttons.press, manager_link.default_storage_dir(), pressed_id,
-                                                    interaction.user.id, self.owner_user_id)
+            if asked:
+                if getattr(interaction, 'guild_id', None) is not None:
+                    decided, text = None, 'This counts only in a private message. Nothing was decided.'
+                else:
+                    decided, text = await asyncio.to_thread(cletus_asks.press, pressed_id, interaction.user.id, self.owner_user_id)
+                if decided and not await asyncio.to_thread(cletus_handler_wake.answered, decided):
+                    text += ' (My handler could not be told: tell it in its chat in the dashboard.)'
+            else:
+                decided, text = await asyncio.to_thread(cletus_approval_buttons.press, manager_link.default_storage_dir(), pressed_id,
+                                                        interaction.user.id, self.owner_user_id)
         except Exception:
             log.exception('A button press failed')
             decided, text = False, 'Something went wrong. Look at the chat in the dashboard before you press again.'
@@ -292,6 +302,7 @@ def build_discord_client(gateway):
             await refresh_connected_status(self, gateway)
             gateway.mark_up()
             cletus_handler_wake.tell_waiting()
+            await asyncio.to_thread(cletus_handler_wake.resume_answers)
             hook = getattr(self, '_on_ready_hook', None)
             if hook is not None:
                 await hook()
@@ -363,6 +374,27 @@ def make_owner_alert_sender(gateway, post_to_owner):
             raise RuntimeError('the gateway loop is not running')
         asyncio.run_coroutine_threadsafe(post_to_owner(text), loop).add_done_callback(_log_owner_post_failure)
     return send
+
+
+def make_owner_offer(gateway):
+    '''A sync function(ask) that sends one question of the handler with its buttons to the owner as a private message. It waits for Discord and raises when they
+    were not sent. Call it from a thread, never on the client loop.'''
+    async def _send(ask):
+        live, owner = gateway.discord_client, int(gateway.owner_user_id)
+        user = live.get_user(owner) or await live.fetch_user(owner)
+        await user.send(cletus_asks.message(ask), view=cletus_approval_buttons.make_view(*cletus_asks.button_ids(ask)))
+
+    def offer(ask):
+        loop = gateway.client_loop
+        if loop is None or not loop.is_running():
+            raise RuntimeError('the gateway loop is not running')
+        sending = asyncio.run_coroutine_threadsafe(_send(ask), loop)
+        try:
+            sending.result(30)
+        except TimeoutError:
+            sending.cancel()
+            raise
+    return offer
 
 
 def start_in_background(client, token, gateway=None, client_factory=None, stop_event=None, backoff=None):
@@ -447,6 +479,7 @@ def start_discord_gateway(config_path=None, on_allowed_event=None):
         await channel.send(text)
     gateway.notify_owner = _post_to_owner
     cletus_handler_wake.tell_owner = make_owner_alert_sender(gateway, _post_to_owner)
+    cletus_handler_wake.offer_owner = make_owner_offer(gateway)
     gateway.down_watch = cletus_down_watch.DownWatch(_now_text, make_owner_alert_sender(gateway, _post_to_owner), file_down_task)
 
     def _fresh_client():
