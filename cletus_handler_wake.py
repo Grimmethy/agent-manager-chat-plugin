@@ -113,7 +113,8 @@ def _link_handler_jobs(row, text):
     if not jobs:
         return
     try:
-        cletus_owner_turn.link_jobs(jobs, str(row.get('channel_id')), row.get('private') is not False, job_store.default_store())
+        cletus_owner_turn.link_jobs(jobs, str(row.get('channel_id')), row.get('private') is not False, job_store.default_store(),
+                                    since=row.get('at') or '')
     except Exception as exc:  # noqa: BLE001 -- a failed link must not stop the request
         log.error('the pipeline tasks of request %s could not be linked: %s', row.get('id'), type(exc).__name__)
 
