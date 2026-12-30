@@ -65,7 +65,9 @@ PROVIDER_CLAUDE = "claude"
 CHAT_CLAUDE_ALLOWED_TOOLS = "Read,Grep,Glob,Edit,Write,Bash"
 # A read-only conversation (Feature Forge grill sessions, 2026-11-13): Claude may look but never change anything.
 CHAT_CLAUDE_READ_ONLY_TOOLS = "Read,Grep,Glob"
-CHAT_CLAUDE_MAX_TURNS = 30
+# No step limit in practice (the owner, multi-chat FF-3: a reply is not cut at 30 steps). claude-client.js needs a number and cuts at 20
+# without one. A reply ends by itself, by Stop, or when its session file stays unchanged for CHAT_CLAUDE_TIMEOUT_S.
+CHAT_CLAUDE_MAX_TURNS = 10_000
 # 2026-11-03: a Chat turn is an agentic session (tools, up to CHAT_CLAUDE_MAX_TURNS turns), not a single
 # completion, but claude -p was killed at the 300 s default ("spawnSync claude ETIMEDOUT" on a repo-trial
 # request). 20 minutes; AGENT_MANAGER_CHAT_CLAUDE_TIMEOUT_S overrides it (a number above 0, else the default).
