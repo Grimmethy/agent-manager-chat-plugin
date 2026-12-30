@@ -157,3 +157,10 @@ def cancel_queued(chat_id=None):
         for row in open_rows:
             _append(folder, dict(row, state=CANCELLED))
     return [row for row in open_rows if row['state'] == QUEUED]
+
+
+def waiting_count():
+    '''How many pieces are queued now (newest state is queued). 0 when there is no file.'''
+    load_once()
+    with _locked() as folder:
+        return sum(1 for row in _latest(_rows(folder)).values() if row.get('state') == QUEUED)

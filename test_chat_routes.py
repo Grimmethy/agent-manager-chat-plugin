@@ -52,6 +52,34 @@ class RouteTestBase(unittest.TestCase):
         return chat_sessions.get_session(self.storage, SID)
 
 
+class HandoffRouteTest(RouteTestBase):
+    def setUp(self):
+        super().setUp()
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        env = mock.patch.dict(os.environ, {"CHAT_HANDOFF_DIR": td.name, "CHAT_HANDOFF_ENABLED": "1"})
+        env.start()
+        self.addCleanup(env.stop)
+        import chat_handoff
+        chat_handoff._loaded.clear()
+        self.handoff = chat_handoff
+
+    def test_get_reports_enabled_and_queued(self):
+        self.handoff.enqueue("A", "B", "x", "h1")
+        self.handoff.enqueue("A", "B", "y", "h2")
+        r = self.client.get("/api/chat/handoffs")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json(), {"enabled": True, "queued": 2})
+
+    def test_post_stop_cancels_and_answers_the_number_from_a_phone_origin(self):
+        self.handoff.enqueue("A", "B", "x", "h1")
+        self.handoff.enqueue("A", "B", "y", "h2")
+        r = self.client.post("/api/chat/handoffs/stop", headers={"Origin": "http://192.0.2.7:7420"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json(), {"cancelled": 2})
+        self.assertEqual(self.client.get("/api/chat/handoffs").get_json()["queued"], 0)
+
+
 class TemplateSaveRouteTest(RouteTestBase):
     def setUp(self):
         super().setUp()
