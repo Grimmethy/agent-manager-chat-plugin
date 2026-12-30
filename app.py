@@ -296,5 +296,7 @@ if __name__ == "__main__":
         print(f"[chat-unfinished] marked {_cut_off} turn(s) cut off by the last shutdown", file=sys.stderr, flush=True)
     import question_link
     question_link.resume(CHAT_STORAGE_DIR)
+    import handoff_turns
+    handoff_turns.resume(CHAT_STORAGE_DIR)
     port = int(os.environ.get("AGENT_MANAGER_CHAT_PLUGIN_PORT", "7442"))
     app.run(host="127.0.0.1", port=port)

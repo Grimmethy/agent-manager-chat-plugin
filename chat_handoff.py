@@ -127,9 +127,12 @@ def drain(chat_id, send_fn):
             if _latest(_rows(folder)).get(rec['id'], {}).get('state') != QUEUED:
                 continue  # cancelled or handled since the list was made
             sending = _append(folder, dict(rec, state=SENDING))
+        from chat_sessions import ChatBusyError  # imported here: chat_sessions is loaded beside this module, not before it
         try:
             send_fn(sending)
             result = SENT
+        except ChatBusyError:
+            result = QUEUED  # the target was busy: its own turn end sends the piece later
         except Exception:
             result = FAILED
         with _locked() as folder:
