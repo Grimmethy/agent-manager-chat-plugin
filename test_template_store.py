@@ -189,5 +189,23 @@ class TemplateStoreTests(unittest.TestCase):
                          "Saved scene template 'classroom' to PromptForge -- it now appears in the Setting dropdown.")
 
 
+    def test_save_proposal_strips_edited_key_and_cleans_text(self):
+        s = self._session()
+        raw = "a classroom,\nwith desks and a chalkboard"
+        expected = ts._clean_text(raw)
+        with mock.patch.object(ts.requests, "post", side_effect=[
+            FakeResp({"value": ""}),
+            FakeResp({"saved": True}),
+            FakeResp({"value": expected}),
+        ]) as post:
+            p = ts.save_proposal(s, 1, 0, key="  classroom  ", text=raw)
+        self.assertEqual(p["status"], "saved")
+        add = post.call_args_list[1].kwargs["json"]
+        self.assertEqual(add["key"], "classroom")
+        self.assertEqual(add["value"], expected)
+        self.assertNotIn("\n", add["value"])
+
+
 if __name__ == "__main__":
+
     unittest.main()

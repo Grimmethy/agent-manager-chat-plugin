@@ -880,7 +880,26 @@ class StoredChatWriteHoldTest(unittest.TestCase):
         self.assertEqual(before, after)
 
 
+class SaveTemplateTranslationTest(unittest.TestCase):
+    def test_missing_proposal_raises_lookup_error_and_does_not_flush(self):
+        with tempfile.TemporaryDirectory() as d, \
+             mock.patch.object(chat_sessions, "_write_session") as write:
+            with self.assertRaises(LookupError):
+                chat_sessions.save_template(Path(d), {"id": "s", "transcript": []}, 0, 0)
+        write.assert_not_called()
+
+    def test_saved_proposal_is_flushed_and_returned(self):
+        proposal = {"kind": "scene", "key": "k", "text": "t", "status": "saved", "message": "ok"}
+        with tempfile.TemporaryDirectory() as d, \
+             mock.patch.object(chat_sessions.template_store, "save_proposal", return_value=proposal), \
+             mock.patch.object(chat_sessions, "_write_session") as write:
+            out = chat_sessions.save_template(Path(d), {"id": "s", "transcript": []}, 0, 0)
+        self.assertEqual(out, proposal)
+        write.assert_called_once()
+
+
 if __name__ == "__main__":
+
     unittest.main()
 
 
