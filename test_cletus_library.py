@@ -251,6 +251,40 @@ class Library(unittest.TestCase):
         self.assertNotIn('TEXT OF ff/worldforge-tower-plan', self.prompts[2])
         self.assertIn('no more room', self.prompts[2])
 
+    def test_an_owner_page_that_does_not_answer_then_a_search_reads_the_found_page(self):
+        config = self.search_config('S\tff/search-hit\tpage\n')
+        reply = self.ask(['READ: ff/plan', 'SEARCH: hit', 'READ: ff/search-hit', 'Found it.'], config=config)
+        self.assertEqual(reply, 'Found it.')
+        self.assertEqual(len(self.prompts), 4)
+        self.assertIn(lib.SEARCH_AFTER, self.prompts[1])
+        self.assertIn('TEXT OF ff/search-hit', self.prompts[3])
+
+    def test_a_member_search_line_after_a_page_runs_no_search_and_no_search_sentence_is_sent(self):
+        config = self.search_config('S\tff/search-hit\tpage\n')
+        with mock.patch.object(lib.cletus_search, 'find') as find:
+            reply = self.ask(['READ: ff/plan', 'SEARCH: hit\nBaa.'], member=True, config=config)
+        self.assertEqual(reply, 'Baa.')
+        find.assert_not_called()
+        self.assertEqual(len(self.prompts), 2)
+        self.assertFalse(any(lib.SEARCH_AFTER in p for p in self.prompts))
+
+    def test_a_second_search_line_after_the_found_pages_is_not_run(self):
+        with mock.patch.object(lib.cletus_search, 'find', return_value=['ff/search-hit']) as find:
+            reply = self.ask(['READ: ff/plan', 'SEARCH: hit', 'SEARCH: other\nREAD: ff/search-hit', 'Found it.'])
+        self.assertEqual(reply, 'Found it.')
+        self.assertEqual(find.call_count, 1)
+
+    def test_an_owner_search_after_a_page_that_finds_nothing_says_it_did_not_find_a_page(self):
+        with mock.patch.object(lib.cletus_search, 'find', return_value=[]):
+            reply = self.ask(['READ: ff/plan', 'SEARCH: zebra'])
+        self.assertEqual(reply, lib.NOT_FOUND)
+        self.assertEqual(len(self.prompts), 2)
+
+    def test_an_owner_search_after_a_page_that_cannot_run_says_it_did_not_find_a_page(self):
+        with self.assertLogs('cletus_library', level='ERROR'), mock.patch.object(lib.cletus_search, 'find', side_effect=OSError('no registry')):
+            reply = self.ask(['READ: ff/plan', 'SEARCH: zebra'])
+        self.assertEqual(reply, lib.NOT_FOUND)
+
 
 if __name__ == '__main__':
     unittest.main()
