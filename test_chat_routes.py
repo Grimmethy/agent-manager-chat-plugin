@@ -151,6 +151,9 @@ class HandbackRouteTest(RouteTestBase):
         resp = self._post({"reason": "went back to terminal", "at": "2026-12-28T10:00:00Z"})
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(len(resp.get_json()["handbacks"]), 1)
+        expected = [{"reason": "went back to terminal", "at": "2026-12-28T10:00:00Z"}]
+        self.assertEqual(resp.get_json()["handbacks"], expected)
+        self.assertEqual(self._stored()["handbacks"], expected)
 
     def test_second_post_survives_reload(self):
         self._post({"reason": "first", "at": "2026-12-28T10:00:00Z"})
@@ -167,8 +170,18 @@ class HandbackRouteTest(RouteTestBase):
         self.assertEqual(self._post({"reason": "x", "at": "yesterday"}).status_code, 400)
         self.assertEqual(self._stored().get("handbacks", []), [])
 
-    def test_unknown_session_is_404(self):
+    def test_unknown_session_is_404_and_the_stored_session_is_unchanged(self):
+        before = self._stored()
         self.assertEqual(self._post({"reason": "x", "at": "2026-12-28T10:00:00Z"}, sid="chat-no-such-id").status_code, 404)
+        self.assertEqual(self._stored(), before)
+        self.assertEqual(self._stored().get("handbacks", []), [])
+
+    def test_inactive_session_is_404_and_nothing_appended(self):
+        ended = _session([])
+        ended["status"] = "ended"
+        chat_sessions._write_sessions(self.storage, {SID: ended})
+        self.assertEqual(self._post({"reason": "x", "at": "2026-12-28T10:00:00Z"}).status_code, 404)
+        self.assertEqual(self._stored().get("handbacks", []), [])
 
 
 class MessageRouteErrorTest(RouteTestBase):
