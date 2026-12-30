@@ -30,23 +30,36 @@ def acts_on(env=None):
 
 
 JOB_LINE = re.compile(r'JOB:[ \t]+(\S+)[ \t]+(\S+)')
+SAID_JOB = re.compile(r'JOB:[ \t]+(\S+)')  # anywhere in a line of chat text: the history puts the author's name in front
+ASK_LINE = re.compile(r'ask the owner \(', re.I)
+FENCE_LINE = re.compile(r'\s*(```|~~~)')
 TASK_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,199}')
 LOG = logging.getLogger(__name__)
 
 
-def take_jobs(text):
-    '''Strip the JOB: lines from a reply. Returns (clean_text, [(task_id, project), ...]). A malformed JOB: line is dropped and logged.'''
+def take_jobs(text, said=''):
+    '''Strip the JOB: lines from a reply. Returns (clean_text, [(task_id, project), ...]). A malformed JOB: line is dropped and logged.
+    said is the chat text the model read. A JOB: line links only when it stands before the first `ask the owner` line and outside a code
+    block, and names a task that no line of said named after JOB:, so a line someone wrote in the chat never links a task.'''
+    copied = set(SAID_JOB.findall(str(said or '')))
     jobs = []
     kept = []
+    fence = asked = False
     for line in str(text or '').split('\n'):
         if not line.startswith('JOB:'):
+            if FENCE_LINE.match(line):
+                fence = not fence
+            elif not fence and ASK_LINE.match(line):
+                asked = True
             kept.append(line)
             continue
         m = JOB_LINE.fullmatch(line.rstrip())
-        if m:
-            jobs.append((m.group(1), m.group(2)))
-        else:
+        if not m:
             LOG.warning('dropped malformed JOB line: %r', line[:200])
+        elif asked or fence or m.group(1) in copied:
+            LOG.warning('JOB line not linked (after the question, in a code block or copied from the chat): %r', line[:200])
+        else:
+            jobs.append((m.group(1), m.group(2)))
     return '\n'.join(kept), jobs
 
 

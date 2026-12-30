@@ -761,7 +761,7 @@ async def _owner_turn(message, owner_id, order, content, history, poster, lock, 
         log.exception('Cletus could not run an owner request (message_id=%s)', message_id)
         result = {'state': 'failed', 'text': ''}
     text, state = (result['text'] or '').strip(), result['state']
-    text, jobs = cletus_owner_turn.take_jobs(text)
+    text, jobs = cletus_owner_turn.take_jobs(text, '\n'.join(str(x) for x in (order, content, history) if x))
     if state == 'ok' and jobs:
         try:
             store = await asyncio.to_thread(job_store.default_store)
