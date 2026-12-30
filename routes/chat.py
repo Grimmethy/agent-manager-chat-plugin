@@ -223,6 +223,37 @@ def api_chat_set_wake_on_events(session_id):
     return jsonify({"ok": True, "wakeOnEvents": wake_on_events(result["session"])})
 
 
+@chat_bp.route("/api/chat/<session_id>/auto-rounds", methods=["GET"])
+def api_chat_auto_rounds(session_id):
+    """{"on", "label"} of this chat's automatic rounds; {} when the switch was never set, and the page then shows none."""
+    import chat_rounds
+    from app import CHAT_STORAGE_DIR
+    return jsonify(chat_rounds.status(CHAT_STORAGE_DIR).get(session_id, {}))
+
+
+@chat_bp.route("/api/chat/<session_id>/auto-rounds", methods=["PATCH"])
+def api_chat_set_auto_rounds(session_id):
+    """Turn on or off that this chat starts its next round by itself when every chat it handed work to has reported back (chat_rounds).
+    Body: {"on": true|false}. 400 when 'on' is not a boolean, 404 on an unknown or ended chat. Works while the chat replies. Turning it on
+    starts a round now when the chat is idle and none of its pieces is open."""
+    import chat_rounds
+    from app import CHAT_STORAGE_DIR
+    from chat_sessions import get_session
+    on = (request.get_json(silent=True) or {}).get("on")
+    if not isinstance(on, bool):
+        return jsonify({"ok": False, "error": "Missing or invalid 'on' (expected true or false)"}), 400
+    session = get_session(CHAT_STORAGE_DIR, session_id)
+    if session is None or session.get("status") != "active":
+        return jsonify({"ok": False, "error": "Session not found or no longer active"}), 404
+    try:
+        chat_rounds.set_on(session_id, on)
+    except OSError as e:
+        return jsonify({"ok": False, "error": f"The switch could not be saved: {type(e).__name__}"}), 500
+    if on:
+        chat_rounds.check_safely(CHAT_STORAGE_DIR, session_id, forced=True)
+    return jsonify({"ok": True, "autoRounds": on})
+
+
 @chat_bp.route("/api/chat/professions", methods=["GET"])
 def api_chat_professions():
     """The profession selector's list (static/professions.json). A list that cannot be read answers with the last good one and a
@@ -303,10 +334,14 @@ def api_chat_handoffs():
 
 @chat_bp.route("/api/chat/handoffs/stop", methods=["POST"])
 def api_chat_handoffs_stop():
-    """Cancel every queued handoff piece. No origin check: the owner presses Stop from a phone on the dashboard's network address."""
+    """Cancel every queued handoff piece and turn the automatic rounds of every chat off. No origin check: the owner presses Stop from a phone on the dashboard's network address."""
+    import chat_rounds
     from chat_handoff import cancel_all
     try:
-        cancelled = cancel_all()
+        try:
+            chat_rounds.all_off()
+        finally:  # the queued pieces are cancelled also when the switch could not be saved, and the page is told of that
+            cancelled = cancel_all()
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 500
     return jsonify({"cancelled": cancelled})

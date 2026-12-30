@@ -91,9 +91,12 @@ def load_once():
     if key in _loaded:
         return 0
     with _locked() as folder:
-        stuck = [row for row in _latest(_rows(folder)).values() if row.get('state') == SENDING]
+        latest = _latest(_rows(folder)).values()
+        stuck = [row for row in latest if row.get('state') == SENDING]
         for row in stuck:
             _append(folder, dict(row, state=FAILED))
+        for row in [row for row in latest if row.get('state') == CANCELLED and row.get('wasRunning')]:
+            _append(folder, dict(row, wasRunning=False))  # it does not run any more: the process that ran it is gone
     _loaded.add(key)
     return len(stuck)
 
@@ -155,7 +158,7 @@ def cancel_queued(chat_id=None):
         open_rows = [row for row in _latest(_rows(folder)).values() if row.get('state') in (QUEUED, SENDING)
                      and (chat_id is None or row.get('to_chat') == str(chat_id))]
         for row in open_rows:
-            _append(folder, dict(row, state=CANCELLED))
+            _append(folder, dict(row, state=CANCELLED, wasRunning=row['state'] == SENDING))
     return [row for row in open_rows if row['state'] == QUEUED]
 
 
