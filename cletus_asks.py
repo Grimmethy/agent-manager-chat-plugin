@@ -247,3 +247,15 @@ def apply_change(pressed_id, account_id, owner_user_id, message):
                 _append(path, dict(new, state=UNSENT), dict(ask, state=WAITING))
             raise
     return new, 'Changed. The new text is waiting for the owner.'
+
+
+def restore_change(new, old):
+    '''Puts back the old question after a change that did not reach the owner: (the new question as unsent or None, what to say).
+    Under the lock, and only while the new question is still waiting: the new question becomes unsent and the old one waiting, in one write.
+    Otherwise nothing is written.'''
+    with _locked() as path:
+        if (_latest().get(new['id']) or {}).get('state') != WAITING:
+            return None, 'The change did not apply: the new question is no longer waiting. Nothing was written.'
+        unsent_new = dict(new, state=UNSENT)
+        _append(path, unsent_new, dict(old, state=WAITING))
+    return unsent_new, 'Restored. The old question is waiting again.'
