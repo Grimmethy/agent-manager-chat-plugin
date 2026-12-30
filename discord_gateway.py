@@ -365,6 +365,22 @@ def make_owner_alert_sender(gateway, post_to_owner):
     return send
 
 
+def make_owner_offer_sender(gateway, owner_user_id):
+    '''A sync sender for the owner's approval buttons (FF-7). It fetches the owner's user on the live client loop and sends the offers
+    there, then waits for that result, so a send that Discord refuses raises here. Raises when the loop is not running.'''
+    def send(session):
+        loop = gateway.client_loop
+        if loop is None or not loop.is_running():
+            raise RuntimeError('the gateway loop is not running')
+
+        async def _send():
+            live = gateway.discord_client
+            user = live.get_user(int(owner_user_id)) or await live.fetch_user(int(owner_user_id))
+            await cletus_approval_buttons.send_offers(user, session, cletus_approval_buttons.make_view)
+        asyncio.run_coroutine_threadsafe(_send(), loop).result(timeout=60)
+    return send
+
+
 def start_in_background(client, token, gateway=None, client_factory=None, stop_event=None, backoff=None):
     '''Run client.start(token) on its own event loop in a daemon thread. After a failed start, wait and then start a fresh
     client, until stop_event is set. The fresh client comes from client_factory, or from build_discord_client(gateway) when
@@ -447,6 +463,7 @@ def start_discord_gateway(config_path=None, on_allowed_event=None):
         await channel.send(text)
     gateway.notify_owner = _post_to_owner
     cletus_handler_wake.tell_owner = make_owner_alert_sender(gateway, _post_to_owner)
+    cletus_handler_wake.send_owner_offers = make_owner_offer_sender(gateway, config['owner_user_id'])
     gateway.down_watch = cletus_down_watch.DownWatch(_now_text, make_owner_alert_sender(gateway, _post_to_owner), file_down_task)
 
     def _fresh_client():

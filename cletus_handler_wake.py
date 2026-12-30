@@ -14,6 +14,7 @@ import threading
 
 import chat_handoff
 import chat_sessions
+import cletus_approval_buttons
 import cletus_discord_config
 import cletus_requests
 import handoff_turns
@@ -26,6 +27,7 @@ log = logging.getLogger(__name__)
 tell_owner = None  # function(text): a plain message in the owner's channel, set when the gateway starts
 _lock = threading.Lock()
 _untold = []  # notices that could not be posted yet: the gateway was not connected
+send_owner_offers = None  # function(session): sends the owner the approval buttons of a handler turn; raises when not sent; set when the gateway starts
 
 
 def handler_chat(storage_dir=None):
@@ -59,10 +61,40 @@ def _is_owner(row):
     return bool(owner) and str(row.get('asker_id')) == owner
 
 
+def _offer(request_id, done):
+    '''Offers the owner the approval buttons for the commands the handler chat proposed in its turn for an owner request. Only when the
+    turn ended (done), so an earlier turn's proposal is never sent again. A request of anyone else gets nothing. When the buttons cannot
+    be sent, the owner gets the NOT_SENT notice. Never raises.'''
+    if not done:
+        return
+    try:
+        row = next((r for r in cletus_requests.all_requests() if str(r.get('id')) == request_id), None)
+        if row is None or not _is_owner(row):
+            return
+        folder = manager_link.default_storage_dir()
+        chat_id = handler_chat(folder)
+        if chat_id is None:
+            return
+        session = chat_sessions._read_session(folder, chat_id)
+        if not cletus_approval_buttons.pending(session):
+            return
+    except Exception as exc:  # noqa: BLE001 -- the end of the turn must still be recorded
+        log.error('the offer for request %s could not be prepared: %s', request_id, type(exc).__name__)
+        return
+    try:
+        send_owner_offers(session)  # None (no gateway) raises here too, so the owner still hears about it
+    except Exception as exc:  # noqa: BLE001 -- the notice below goes out instead
+        log.error('the owner could not be offered the buttons for request %s: %s', request_id, type(exc).__name__)
+        with _lock:
+            _untold.append(cletus_approval_buttons.NOT_SENT)
+        tell_waiting()
+
+
 def _returned(handoff_id, text, done):
     '''The handler chat's turn for a request ended, or never began. A request that is still open then is marked failed and the owner is
 told, also when the turn itself ended well: a request that was dealt with is closed on the list.'''
     request_id = handoff_id.removeprefix('cletus-')
+    _offer(request_id, done)
     try:
         if request_id not in {str(row.get('id')) for row in cletus_requests.open_requests()}:
             return
