@@ -34,6 +34,7 @@ import cletus_grill_flow
 import cletus_snapshot
 import cletus_status
 import cletus_voice
+import job_store
 import ollama_client
 import outgoing_filter
 
@@ -758,6 +759,15 @@ async def _owner_turn(message, owner_id, order, content, history, poster, lock, 
         log.exception('Cletus could not run an owner request (message_id=%s)', message_id)
         result = {'state': 'failed', 'text': ''}
     text, state = (result['text'] or '').strip(), result['state']
+    text, jobs = cletus_owner_turn.take_jobs(text)
+    if state == 'ok' and jobs:
+        try:
+            store = await asyncio.to_thread(job_store.default_store)
+            linked, _skipped = await asyncio.to_thread(cletus_owner_turn.link_jobs, jobs, str(message.channel.id), private, store)
+            if linked and not text:
+                text = 'Linked to ' + ', '.join(linked) + '.'
+        except Exception:
+            log.exception('Cletus could not link the jobs in an owner answer (message_id=%s)', message_id)
     asks = state == 'ok' and cletus_approval_buttons.pending(result.get('session'))
     words = ''  # what goes to the owner alone: the model's own words may hold the command, and other people read a server channel
     if asks and (not text or not private):
