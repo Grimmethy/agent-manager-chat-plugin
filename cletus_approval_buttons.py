@@ -88,12 +88,14 @@ async def send_offers(user, session, make_view):
         await (user.send(text, view=make_view(approve, refuse)) if approve else user.send(text))
 
 
-def make_view(approve, refuse):
-    '''The two buttons. They have no code of their own: every press arrives at the client's on_interaction, also after a restart.'''
+def make_view(approve, refuse, change=None):
+    '''The two buttons, and a third labelled Change when `change` is given. They have no code of their own: every press arrives at the client's on_interaction, also after a restart.'''
     import discord
     view = discord.ui.View(timeout=None)
     view.add_item(discord.ui.Button(label='Approve', style=discord.ButtonStyle.danger, custom_id=approve))
     view.add_item(discord.ui.Button(label='Refuse', style=discord.ButtonStyle.secondary, custom_id=refuse))
+    if change is not None:
+        view.add_item(discord.ui.Button(label='Change', style=discord.ButtonStyle.secondary, custom_id=change))
     return view
 
 
