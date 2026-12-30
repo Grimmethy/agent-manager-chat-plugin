@@ -233,3 +233,56 @@ test('isStopWord returns false for non-string input', () => {
   assert.strictEqual(isStopWord(42), false);
   assert.strictEqual(isStopWord(['stop']), false);
 });
+
+test('isStopWord accepts every STOP_WORDS entry followed by any run of trailing punctuation', () => {
+  for (const word of STOP_WORDS) {
+    for (const tail of ['', '.', '!', '?', ',', ';', ':', '!!', '?;']) {
+      assert.strictEqual(isStopWord(word + tail), true, `${word}${tail}`);
+    }
+  }
+});
+
+test('isStopWord rejects a stop word with more text attached after it', () => {
+  assert.strictEqual(isStopWord('stop.x'), false);
+  assert.strictEqual(isStopWord('stop now'), false);
+});
+
+test('onMemberReply with privacyPassed=false on an ordinary reply blocks with since and records the member entry', () => {
+  const started = onOwnerStart(createConversation('t1', 'alice', NOW), NOW);
+  const blocked = onMemberReply(started, 'my salary is high', LATER, false);
+  assert.strictEqual(blocked.state, STATES.blocked);
+  assert.strictEqual(blocked.since, LATER);
+  assert.strictEqual(blocked.history.length, 1);
+  assert.strictEqual(blocked.history[0].from, 'member');
+  assert.strictEqual(blocked.history[0].at, LATER);
+});
+
+test('onMemberReply with privacyPassed left undefined does not block', () => {
+  const started = onOwnerStart(createConversation('t1', 'alice', NOW), NOW);
+  const replied = onMemberReply(started, 'hi', LATER);
+  assert.strictEqual(replied.state, STATES.active);
+  assert.strictEqual(replied.since, null);
+});
+
+test('every transition entry point returns the same object once stopped', () => {
+  const stopped = onOwnerStop(createConversation('t1', 'alice', NOW), 'end', LATER);
+  assert.strictEqual(onMemberReply(stopped, 'hi', LATER, false), stopped);
+  assert.strictEqual(onMemberReply(stopped, 'hi', LATER, true), stopped);
+  assert.strictEqual(onOwnerStart(stopped, LATER), stopped);
+  assert.strictEqual(onOwnerStop(stopped, 'end', LATER), stopped);
+  assert.strictEqual(onPrivacyBlock(stopped, LATER), stopped);
+});
+
+test('onPrivacyBlock leaves the input conversation unchanged', () => {
+  const started = onOwnerStart(createConversation('t1', 'alice', NOW), NOW);
+  const before = started.history.length;
+  onPrivacyBlock(started, LATER);
+  assert.strictEqual(started.state, STATES.active);
+  assert.strictEqual(started.since, null);
+  assert.strictEqual(started.history.length, before);
+});
+
+test('STATES and STOP_WORDS are frozen', () => {
+  assert.ok(Object.isFrozen(STATES));
+  assert.ok(Object.isFrozen(STOP_WORDS));
+});
