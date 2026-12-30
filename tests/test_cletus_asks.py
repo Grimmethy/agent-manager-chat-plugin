@@ -1,6 +1,9 @@
 '''The handler chat asks the owner with a button: real list, real queue, real chat store and real gateway code; Discord and the model are stand-ins.'''
 import asyncio
+import contextlib
 import os
+import shutil
+import tempfile
 import pathlib
 import threading
 import time
@@ -519,6 +522,82 @@ class AskTests(wake_tests.WakeTests):
         self.assertIn('cletus_handler_wake.offer_owner = make_owner_offer(gateway)', source)
         self.assertIn('cletus_handler_wake.find_place = make_place_finder(gateway)', source)
         self.assertIn('asyncio.to_thread(cletus_handler_wake.resume_answers)', source)
+
+
+class RestoreChangeTests(unittest.TestCase):
+    '''restore_change on its own: the ask ledger lives in a temporary folder, no Discord and no model.'''
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.folder, True)
+        patch = mock.patch.object(cletus_requests, 'state_dir', lambda: self.folder)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def _rows(self):
+        with open(os.path.join(self.folder, 'asks.jsonl'), encoding='utf-8') as f:
+            return f.read().splitlines()
+
+    def _new_and_old(self):
+        old = cletus_asks.add('1001', wake_tests.CHAT, WHERE, POST, '555', 'events on Our Server')
+        with cletus_asks._locked() as path:
+            cletus_asks._append(path, dict(old, state=cletus_asks.CHANGED))
+        new = cletus_asks.add('1001', wake_tests.CHAT, WHERE, POST + ' v2', '555', 'events on Our Server')
+        return old, new
+
+    def test_a_waiting_new_question_goes_unsent_and_the_old_one_waiting_in_one_write(self):
+        old, new = self._new_and_old()
+        writes = []
+        real_append = cletus_asks._append
+
+        def append(path, *rows):
+            writes.append(rows)
+            real_append(path, *rows)
+        with mock.patch.object(cletus_asks, '_append', append):
+            result, said = cletus_asks.restore_change(new, old)
+        self.assertEqual(len(writes), 1)
+        self.assertEqual([row['id'] for row in writes[0]], [new['id'], old['id']])
+        self.assertEqual([row['state'] for row in writes[0]], [cletus_asks.UNSENT, cletus_asks.WAITING])
+        latest = cletus_asks._latest()
+        self.assertEqual(latest[new['id']]['state'], 'unsent')
+        self.assertEqual(latest[old['id']]['state'], 'waiting')
+        self.assertEqual(result['state'], 'unsent')
+        self.assertIn('Restored', said)
+
+    def test_a_new_question_not_waiting_writes_nothing_and_says_it_did_not_apply(self):
+        old, new = self._new_and_old()
+        cletus_asks.unsent(new)
+        before = self._rows()
+        result, said = cletus_asks.restore_change(new, old)
+        self.assertIsNone(result)
+        self.assertIn('did not apply', said)
+        self.assertEqual(self._rows(), before)
+        self.assertEqual(cletus_asks._latest()[old['id']]['state'], 'changed')
+
+    def test_the_check_and_the_write_both_run_inside_the_lock(self):
+        old, new = self._new_and_old()
+        events = []
+        real_append = cletus_asks._append
+        real_latest = cletus_asks._latest
+
+        @contextlib.contextmanager
+        def recorder():
+            events.append('enter')
+            yield os.path.join(self.folder, 'asks.jsonl')
+            events.append('exit')
+
+        def append(path, *rows):
+            events.append('write')
+            real_append(path, *rows)
+
+        def latest():
+            events.append('read')
+            return real_latest()
+        with mock.patch.object(cletus_asks, '_locked', recorder), \
+                mock.patch.object(cletus_asks, '_append', append), \
+                mock.patch.object(cletus_asks, '_latest', latest):
+            cletus_asks.restore_change(new, old)
+        self.assertEqual(events, ['enter', 'read', 'write', 'exit'])
 
 
 if __name__ == '__main__':
