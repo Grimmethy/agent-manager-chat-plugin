@@ -52,6 +52,27 @@ class RouteTestBase(unittest.TestCase):
         return chat_sessions.get_session(self.storage, SID)
 
 
+class WaitingMessagesRouteTest(RouteTestBase):
+    def test_get_returns_waiting_rows_and_leaves_the_stored_session_unchanged(self):
+        import chat_waiting
+        self._store([{"role": "user", "text": "hello"}])
+        before = self._stored()
+        chat_waiting._write(self.storage, SID, [
+            {"clientId": "c-w", "text": "w", "state": "waiting", "chat": SID},
+            {"clientId": "c-s", "text": "s", "state": "sending", "chat": SID},
+            {"clientId": "c-sent", "text": "done", "state": "sent", "chat": SID},
+            {"clientId": "c-f", "text": "f", "state": "failed", "error": "boom", "chat": SID},
+            {"clientId": "c-x", "text": "x", "state": "cancelled", "chat": SID},
+        ])
+        resp = self.client.get(f"/api/chat/{SID}")
+        self.assertEqual(resp.status_code, 200)
+        rows = resp.get_json()["waitingMessages"]
+        self.assertEqual([r["clientId"] for r in rows], ["c-w", "c-s", "c-f", "c-x"])
+        self.assertEqual(rows[2]["error"], "boom")
+        self.assertEqual(rows[3]["error"], "")
+        self.assertEqual(self._stored(), before)
+
+
 class HandoffRouteTest(RouteTestBase):
     def setUp(self):
         super().setUp()
