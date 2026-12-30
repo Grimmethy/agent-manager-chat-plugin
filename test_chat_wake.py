@@ -32,6 +32,17 @@ class ChatWakeTest(unittest.TestCase):
         self.awake, self.asleep = self.chat(), self.chat()
         self.assertNotEqual(self.awake, self.asleep)
         chat_sessions.set_wake_on_events(self.storage, self.awake, True)
+        self.before = threading.enumerate()
+        self.addCleanup(self.settle)  # the last one added runs first, while the folders are still this test's own
+
+    def settle(self):
+        '''Ends the threads of this test. One that outlives it writes its hand-over into the folder of the next test.'''
+        if self.hold:
+            self.hold.set()
+        shutil.rmtree(self.questions, True)
+        for thread in threading.enumerate():
+            if thread not in self.before:
+                thread.join(8)
 
     def chat(self):
         session = chat_sessions._new_session(['.'], None, 'claude', None, None)
