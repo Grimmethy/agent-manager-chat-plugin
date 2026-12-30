@@ -9,6 +9,8 @@ import fcntl
 import json
 import os
 
+from live_state_guard import refuse_live
+
 SWITCH = 'CHAT_HANDOFF_ENABLED'
 DIR_VAR = 'CHAT_HANDOFF_DIR'
 DEFAULT_DIR = os.path.join('~', '.local', 'state', 'agent-manager', 'chat-handoff')
@@ -26,6 +28,7 @@ def handoff_enabled(env=None):
 
 def _folder():
     folder = os.environ.get(DIR_VAR) or os.path.expanduser(DEFAULT_DIR)
+    refuse_live(folder)
     os.makedirs(folder, mode=0o700, exist_ok=True)
     return folder
 

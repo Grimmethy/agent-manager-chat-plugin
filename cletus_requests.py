@@ -17,11 +17,14 @@ import json
 import os
 import sys
 
+from live_state_guard import refuse_live
+
 _IN_MODIFY, _IN_CLOSE_WRITE, _IN_MOVED_TO, _IN_CREATE = 0x2, 0x8, 0x80, 0x100
 
 
 def state_dir():
     path = os.path.expanduser(os.environ.get('CHAT_HANDLER_STATE', '~/.local/state/chat-handler'))
+    refuse_live(path)
     os.makedirs(path, mode=0o700, exist_ok=True)
     return path
 
