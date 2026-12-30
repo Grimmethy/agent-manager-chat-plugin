@@ -88,6 +88,35 @@ class ValidateTests(unittest.TestCase):
         self.assertIsNone(tp._validate(self._block(kind="prop"), {"prop": {"target": "x"}}))
 
 
+class BranchTests(unittest.TestCase):
+    def test_kind_is_lowercased_before_lookup(self):
+        r = "SAVE-TEMPLATE: SCENE | gym\n" + GOOD_BODY + "\nEND-TEMPLATE"
+        _, blocks = tp.parse_blocks(r)
+        self.assertEqual(blocks[0]["kind"], "scene")
+        self.assertIsNone(tp._validate(blocks[0], KINDS))
+
+    def test_key_surrounding_whitespace_is_stripped(self):
+        r = "SAVE-TEMPLATE: scene |   gym  \n" + GOOD_BODY + "\nEND-TEMPLATE"
+        _, blocks = tp.parse_blocks(r)
+        self.assertEqual(blocks[0]["key"], "gym")
+
+    def test_text_exactly_at_limits_is_valid(self):
+        base = {"kind": "scene", "key": "gym"}
+        self.assertIsNone(tp._validate(dict(base, text="x" * tp.MIN_TEXT_LEN), KINDS))
+        self.assertIsNone(tp._validate(dict(base, text="y" * tp.MAX_TEXT_LEN), KINDS))
+
+    def test_text_one_under_minimum_is_rejected(self):
+        base = {"kind": "scene", "key": "gym"}
+        self.assertEqual(tp._validate(dict(base, text="x" * (tp.MIN_TEXT_LEN - 1)), KINDS),
+                         "template text must be 20-1500 characters (got 19)")
+
+    def test_clean_text_collapses_all_whitespace(self):
+        self.assertEqual(tp._clean_text("  alpha\n\n  beta\tgamma \n"), "alpha beta gamma")
+
+    def test_clean_text_removes_fence_and_folded_header(self):
+        self.assertEqual(tp._clean_text("```\ngym: >\n  alpha beta\n```"), "alpha beta")
+
+
 class StoreUsesParserTests(unittest.TestCase):
     def test_store_uses_parser_functions(self):
         import template_store as ts
