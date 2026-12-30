@@ -27,12 +27,19 @@ class FakeDiscord(object):
     def __init__(self):
         self.threads = []  # (channel id, name)
         self.posts = []    # (channel id, text)
+        self.direct = []   # private messages to the owner
+        self.fail = None   # raised by every post while set
 
     def create_thread(self, channel_id, name):
         self.threads.append((str(channel_id), name))
         return 'T%d' % len(self.threads)
 
+    def post_to_owner(self, text):
+        self.direct.append(text)
+
     def post_message(self, channel_id, text):
+        if self.fail:
+            raise self.fail
         self.posts.append((str(channel_id), text))
 
 
@@ -130,7 +137,7 @@ class WatchTests(WatchCase):
         self.assertIn('PRIV', channels)
         self.assertEqual(channels, {'PRIV'})
 
-    def test_private_job_without_private_channel_posts_nothing(self):
+    def test_private_job_without_private_channel_goes_to_the_owner_only(self):
         self.store.link('HUB0006', 'proj', 'SRC', True)
         config = {'owner_id': '1', 'clankers_channel_id': 'PUB', 'private_channel_id': None}
         w = self.watcher(config)
@@ -139,6 +146,49 @@ class WatchTests(WatchCase):
         w.run_pass()
         self.assertEqual(self.discord.threads, [])
         self.assertEqual(self.discord.posts, [])
+        self.assertEqual(len(self.discord.direct), 1)
+
+    def test_a_failed_post_is_kept_over_a_restart_and_posted_in_order(self):
+        self.store.link('HUB0007', 'proj', 'SRC', False)
+        w = self.watcher()
+        w.run_pass()
+        self.discord.fail = RuntimeError('the gateway loop is not running')
+        self.append([{'type': 'task_stalled', 'taskId': 'HUB0007', 'stage': 'blocked', 'reason': 'first', 'at': 't1'}])
+        w.run_pass()
+        self.append([{'type': 'branch_merged', 'taskId': 'HUB0007', 'at': 't2'}])
+        w.run_pass()
+        self.assertEqual(self.discord.posts, [])
+        self.discord.fail = None
+        job_events._delivered.clear()
+        again = self.watcher()
+        again.run_pass()
+        texts = [text for _, text in self.discord.posts]
+        self.assertEqual(len(texts), 4)  # stop and merge, each with its closing message
+        self.assertIn('first', ' '.join(texts[:2]))
+        self.assertNotIn('first', ' '.join(texts[2:]))
+        again.run_pass()
+        self.assertEqual(len(self.discord.posts), 4)
+
+    def test_a_post_refused_for_good_is_given_up_and_the_owner_is_told(self):
+        self.store.link('HUB0008', 'proj', 'SRC', False)
+        w = self.watcher()
+        w.run_pass()
+        told = []
+        w._alert_owner = told.append
+        self.discord.fail = type('Forbidden', (Exception,), {'status': 403})()
+        self.append([{'type': 'branch_merged', 'taskId': 'HUB0008', 'at': 't1'}])
+        w.run_pass()
+        self.assertEqual((told, w.unsent), ([job_watch.REFUSED_TEXT], []))
+
+    def test_a_damaged_positions_file_is_set_aside_and_the_watch_starts(self):
+        for text in ('{half', '{"journals": {"a": "x"}, "known": []}', '[]'):
+            with open(self.positions, 'w', encoding='utf-8') as fh:
+                fh.write(text)
+            w = self.watcher()
+            self.assertIsNone(w.known)
+            self.assertFalse(os.path.exists(self.positions))
+            w.run_pass()
+        self.assertEqual(len([n for n in os.listdir(self.tmp) if '.damaged-' in n]), 3)
 
 
 class TwoStopsTests(WatchCase):
@@ -149,6 +199,33 @@ class TwoStopsTests(WatchCase):
         self.assertIsNotNone(job_events.to_event(stop1, self.store, None))
         self.assertIsNotNone(job_events.to_event(stop2, self.store, None))
         self.assertIsNone(job_events.to_event(stop2, self.store, None))
+
+
+class FirstReadyTests(unittest.TestCase):
+    def test_the_watch_starts_once_when_the_client_is_ready(self):
+        import discord_gateway
+        ready = []
+
+        async def none(*args):
+            return None
+
+        async def twice():
+            gateway = discord_gateway.CletusGateway('1', None, None, [])
+            gateway.at_first_ready = lambda: ready.append(gateway.client_loop is not None)
+            client = discord_gateway._new_discord_client(gateway, None, {'channel_id': '1', 'opt_in_role_id': None})
+            client._on_ready_hook = None
+            await client.on_ready()
+            await client.on_ready()
+        fake = types.ModuleType('discord')
+        fake.Intents = SimpleNamespace(none=lambda: SimpleNamespace())
+        fake.AllowedMentions = SimpleNamespace(none=lambda: None)
+        fake.Client = type('Client', (object,), {'__init__': lambda self, intents, allowed_mentions: None})
+        with mock.patch.dict(sys.modules, {'discord': fake}), \
+                mock.patch.object(discord_gateway, 'refresh_connected_status', none), \
+                mock.patch.object(discord_gateway.cletus_handler_wake, 'tell_waiting'), \
+                mock.patch.object(discord_gateway.cletus_handler_wake, 'resume_answers'):
+            asyncio.run(twice())
+        self.assertEqual(ready, [True])
 
 
 class _Chan(object):

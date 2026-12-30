@@ -103,6 +103,7 @@ class CletusGateway:
         self.down_watch = None  # cletus_down_watch.DownWatch, set at startup; None when no watch is wired
         self.client_loop = None  # the event loop the live client runs on, set in on_ready
         self.discord_client = None  # the live client; replaced on each restart
+        self.at_first_ready = None  # called once, when the client is ready for the first time
 
     def _in_place(self, channel_id, parent_id):
         return ccp.in_place(None if channel_id is None else str(channel_id), None if parent_id is None else str(parent_id), self.place)
@@ -416,6 +417,9 @@ def build_discord_client(gateway):
             gateway.mark_up()
             cletus_handler_wake.tell_waiting()
             await asyncio.to_thread(cletus_handler_wake.resume_answers)
+            first, gateway.at_first_ready = gateway.at_first_ready, None
+            if first is not None:
+                await asyncio.to_thread(first)
             hook = getattr(self, '_on_ready_hook', None)
             if hook is not None:
                 await hook()
@@ -628,9 +632,14 @@ def start_discord_gateway(config_path=None, on_allowed_event=None):
 
     import job_watch
     if job_watch.threads_on():  # CLETUS_JOB_THREADS must be exactly '1'; independent of the owner-turn switch
-        import job_store
-        job_watch.start(gateway, {'owner_id': config['owner_user_id'], 'clankers_channel_id': config['channel_id'],
-                                  'private_channel_id': config.get('private_channel_id')}, job_store.default_store())
+        def _start_job_watch():
+            try:
+                import job_store
+                job_watch.start(gateway, {'owner_id': config['owner_user_id'], 'clankers_channel_id': config['channel_id'],
+                                          'private_channel_id': config.get('private_channel_id')}, job_store.default_store())
+            except Exception as exc:  # the bot answers without job threads
+                log.error('the job watch did not start: %s', type(exc).__name__)
+        gateway.at_first_ready = _start_job_watch
 
     def _fresh_client():
         return _new_discord_client(gateway, handler, config)

@@ -26,14 +26,17 @@ def _create_thread(config, discord_client, job_id):
 def handle_task_event(event, config, discord_client, store):
     '''Route one job task-state event.
 
-    Private jobs: progress goes only to config['private_channel_id']; no thread calls.
+    Private jobs: progress goes only to config['private_channel_id'], or to the owner as a private message when that is not set; no thread calls.
     Public jobs: reuse the stored thread, or create one and store its id before posting.
     If thread creation fails, progress goes to the source channel and the reason is recorded.
     '''
     text = job_messages.build_progress_text(event, config)
     job_id = event['job_id']
     if event.get('private'):
-        discord_client.post_message(config['private_channel_id'], text)
+        if config.get('private_channel_id'):
+            discord_client.post_message(config['private_channel_id'], text)
+        else:
+            discord_client.post_to_owner(text)
         return
     thread_id = store.get_thread_id(job_id)
     if not thread_id:
