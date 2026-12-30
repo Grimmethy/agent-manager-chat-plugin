@@ -127,21 +127,33 @@ def drain(chat_id, send_fn):
             if _latest(_rows(folder)).get(rec['id'], {}).get('state') != QUEUED:
                 continue  # cancelled or handled since the list was made
             sending = _append(folder, dict(rec, state=SENDING))
+        from chat_sessions import ChatBusyError  # imported here: chat_sessions is loaded beside this module, not before it
         try:
             send_fn(sending)
             result = SENT
+        except ChatBusyError:
+            result = QUEUED  # the target was busy: its own turn end sends the piece later
         except Exception:
             result = FAILED
         with _locked() as folder:
+            if result == QUEUED and _latest(_rows(folder)).get(rec['id'], {}).get('state') == CANCELLED:
+                result = CANCELLED  # cancelled while it found the target busy
             handled.append(_append(folder, dict(rec, state=result)))
     return handled
 
 
-def cancel_all():
-    '''Mark every queued piece cancelled, so drain sends nothing more. Returns how many.'''
+def cancel_all(chat_id=None):
+    '''Mark every queued piece (or those for one chat) cancelled, so drain sends nothing more. Returns how many.'''
+    return len(cancel_queued(chat_id))
+
+
+def cancel_queued(chat_id=None):
+    '''Like cancel_all, but returns the queued rows it cancelled, so their senders can be told.
+    A piece being sent now is marked too: it stays cancelled when its target turns out to be busy.'''
     load_once()
     with _locked() as folder:
-        queued = [row for row in _latest(_rows(folder)).values() if row.get('state') == QUEUED]
-        for row in queued:
+        open_rows = [row for row in _latest(_rows(folder)).values() if row.get('state') in (QUEUED, SENDING)
+                     and (chat_id is None or row.get('to_chat') == str(chat_id))]
+        for row in open_rows:
             _append(folder, dict(row, state=CANCELLED))
-    return len(queued)
+    return [row for row in open_rows if row['state'] == QUEUED]
