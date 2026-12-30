@@ -1657,9 +1657,12 @@ def stream_message(storage_dir: Path, session_id: str, message: str, user_extra:
     added to the stored user row (an answer from up the chain carries 'answer'). `read_only_turn` makes this one turn read-only on both providers
     whatever the chat's Edits setting is (the setting itself is not changed or saved) and marks the reply row `autoReadOnly`."""
     # Busy BEFORE the read, under the lock set_edits takes: the turn never starts from an Edits value that changes under it.
+    import chat_quiet  # imported here: chat_quiet's readers import this module
     with _busy_lock:
         session = _read_session(storage_dir, session_id)
         if session and session["status"] == "active":
+            if chat_quiet.committed():
+                raise ChatBusyError("The chat is restarting. Send again in a moment.")
             if session_id in _busy_sessions:
                 raise ChatBusyError("A reply is already running in this chat. Wait for it, then send again.")
             _busy_sessions.add(session_id)
@@ -2047,6 +2050,18 @@ def inject_user_message(storage_dir: Path, session_id: str, text: str):
         if not session or session.get("status") != "active":
             return None
         session["transcript"].append({"role": "user", "text": text, "timestamp": _now_iso()})
+        _touch(session)
+        _write_session(storage_dir, session)
+        return session
+
+
+def add_system_row(storage_dir: Path, session_id: str, text: str):
+    """Appends a system note to an active chat's transcript. No model call. Raises ChatBusyError while a turn runs."""
+    with hold_session(storage_dir, session_id):
+        session = _read_session(storage_dir, session_id)
+        if not session or session.get("status") != "active":
+            return None
+        session["transcript"].append({"role": "system", "text": text, "timestamp": _now_iso()})
         _touch(session)
         _write_session(storage_dir, session)
         return session

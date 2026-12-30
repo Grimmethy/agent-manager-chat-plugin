@@ -210,7 +210,10 @@ def ready(storage_dir, rec):
 
 def check(storage_dir, chat_id=None, forced=False):
     '''Sends the next round to each chat that is due, or only to chat_id. Returns how many were sent.'''
+    import chat_quiet
     sent = 0
+    if chat_quiet.held():
+        return sent  # a restart waits: release() and the start-up check again
     with _check_lock:
         with chat_handoff._locked() as folder:
             chats = [chat for chat, on in _switches(folder).items() if on is True and chat_id in (None, chat)]

@@ -328,6 +328,26 @@ def api_chat_stop(session_id):
     abort(404)
 
 
+@chat_bp.route("/api/chat/restart-when-quiet", methods=["GET", "POST", "DELETE"])
+def api_chat_restart_when_quiet():
+    """POST: hold every self-starting turn and restart the plugin when the running ones end (202). GET: what it waits for. DELETE: give up and start what waited."""
+    import chat_quiet
+    from app import CHAT_STORAGE_DIR
+    if request.method == "POST":
+        return jsonify(chat_quiet.hold(CHAT_STORAGE_DIR)), 202
+    if request.method == "DELETE" and not chat_quiet.release():
+        return jsonify(dict(chat_quiet.status(), error="The restart is already under way and cannot be given up.")), 409
+    return jsonify(chat_quiet.status())
+
+
+@chat_bp.route("/api/chat/restart-when-quiet/confirm", methods=["POST"])
+def api_chat_restart_confirm():
+    """The dashboard's last look before it stops this process. Body {"token"}. 200 {"go": true}; 409 {"go": false, "busy"}."""
+    import chat_quiet
+    answer = chat_quiet.confirm(str((request.get_json(silent=True) or {}).get("token") or ""))
+    return jsonify({"go": answer == "go", "busy": answer == "busy"}), (200 if answer == "go" else 409)
+
+
 @chat_bp.route("/api/chat/handoffs", methods=["GET"])
 def api_chat_handoffs():
     """The chat-to-chat handoff switch and how many pieces are waiting (the chat page's Handoffs line)."""
@@ -532,6 +552,31 @@ def api_chat_inject():
     return jsonify({"session": injected, "sessionId": injected.get("id") or session_id})
 
 
+def _keep_for_restart(session_id, body, message):
+    """Keeps a message typed while a restart waits. With `wait` the caller gets the usual 202. The page does not send `wait`, so it
+    gets a turn's stream that ends at once, with a note in the transcript that shows the kept words."""
+    import uuid
+
+    import chat_waiting
+    from app import CHAT_STORAGE_DIR
+    from chat_sessions import ChatBusyError, add_system_row, get_session
+    wait = body.get("wait") is True
+    client_id = str(body.get("clientId") or "").strip()
+    if wait and not client_id:
+        abort(400, description="clientId is required with wait")
+    client_id = client_id or uuid.uuid4().hex
+    chat_waiting.keep(CHAT_STORAGE_DIR, session_id, client_id, message, for_restart=True)
+    chat_waiting.start_send(CHAT_STORAGE_DIR, session_id)  # sends nothing while the hold is on; covers a hold lifted meanwhile
+    if wait:
+        return jsonify({"waiting": True}), 202
+    try:
+        add_system_row(CHAT_STORAGE_DIR, session_id, "The chat is waiting to restart. Your message is kept and is sent after: " + message)
+    except ChatBusyError:
+        pass  # a running turn owns the transcript; the message is kept all the same
+    frame = json.dumps({"type": "final", "session": get_session(CHAT_STORAGE_DIR, session_id)})
+    return Response(f"data: {frame}\n\n", mimetype="text/event-stream")
+
+
 @chat_bp.route("/api/chat/<session_id>/message", methods=["POST"])
 def api_chat_message(session_id):
     """The actual chat turn.
@@ -567,6 +612,9 @@ def api_chat_message(session_id):
     existing = get_session(CHAT_STORAGE_DIR, session_id)
     if not existing or existing.get("status") != "active":
         abort(404)
+    import chat_quiet
+    if chat_quiet.held():  # a restart waits: the message is kept on disk and sent after it
+        return _keep_for_restart(session_id, body, message)
     from chat_sessions import is_busy
     if is_busy(session_id):  # an answer from up the chain can start a turn the screen did not start
         if body.get("wait") is not True:
