@@ -284,6 +284,7 @@ button.secondary { background: var(--panel); color: var(--text); border: 2px sol
   .chat-question-row { display: grid; grid-template-columns: 1fr; }
   .chat-question-row .chat-held-field { width: 100%; min-width: 0; box-sizing: border-box; }
   .chat-question-row .chat-held-answer, .chat-question-row .chat-held-pass-up { min-height: 44px; width: 100%; }
+  .handback button { width: 100%; }
 }
 .multi-chat-strip-btn:disabled { opacity: .4; cursor: default; }
 
@@ -418,3 +419,9 @@ button.secondary { background: var(--panel); color: var(--text); border: 2px sol
 .chat-question-strip button, .chat-send-row .chat-ask-btn { min-height: 44px; }
 .chat-msg-answer { border-left: 3px solid var(--accent); padding: 4px 8px; margin: 8px 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .chat-answer-question { color: var(--muted); font-size: 12px; }
+
+/* Hand-back to a terminal: one flex column, no fixed widths; the input and the reason list fit the card at 375 px. */
+.handback { display: flex; flex-direction: column; min-width: 0; }
+.handback input { width: 100%; box-sizing: border-box; min-width: 0; }
+.handback-reasons { overflow-wrap: anywhere; min-width: 0; }
+.handback-reason { width: 100%; box-sizing: border-box; min-width: 0; overflow-wrap: anywhere; }
