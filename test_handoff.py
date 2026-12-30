@@ -119,6 +119,20 @@ class BuildHandoffTest(unittest.TestCase):
         self.assertEqual(lines[3], "Assistant: four")
         self.assertIn("2 earlier row(s) are not included", result)
 
+    def test_exact_output_on_fixed_transcript(self):
+        import handoff
+        transcript = [row("user", "one"), row("assistant", "two"),
+                      row("user", "three"), row("assistant", "four")]
+        result = handoff.build_handoff(transcript, "earlier stuff", 2, 1000)
+        expected = "\n".join([
+            handoff.HANDOFF_HEADER,
+            "earlier stuff",
+            "User: three",
+            "Assistant: four",
+            "2 earlier row(s) are not included.",
+        ])
+        self.assertEqual(result, expected)
+
     def test_drops_oldest_first_to_fit_max_tokens(self):
         import handoff
         transcript = [
