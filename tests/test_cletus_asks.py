@@ -1,6 +1,7 @@
 '''The handler chat asks the owner with a button: real list, real queue, real chat store and real gateway code; Discord and the model are stand-ins.'''
 import asyncio
 import os
+import pathlib
 import threading
 import time
 import types
@@ -446,50 +447,59 @@ class AskTests(wake_tests.WakeTests):
 
     def test_a_change_press_decides_nothing_and_writes_nothing(self):
         ask = self._ask()
-        path = cletus_asks._path()
-        before = open(path, 'rb').read()
+        path = os.path.join(cletus_requests.state_dir(), 'asks.jsonl')
+        before = pathlib.Path(path).read_bytes()
         answered, said = cletus_asks.press(cletus_asks.change_id(ask), 7, '7')
         self.assertIsNone(answered)
         self.assertIn('nothing was decided', said)
-        self.assertEqual(open(path, 'rb').read(), before)
+        self.assertEqual(pathlib.Path(path).read_bytes(), before)
 
     def test_a_change_by_another_account_is_refused(self):
         ask = self._ask()
-        path = cletus_asks._path()
-        before = open(path, 'rb').read()
+        path = os.path.join(cletus_requests.state_dir(), 'asks.jsonl')
+        before = pathlib.Path(path).read_bytes()
         with self.assertLogs(cletus_asks.log):
             new, said = cletus_asks.apply_change(cletus_asks.change_id(ask), 8, '7', POST)
         self.assertIsNone(new)
         self.assertIn('Only the owner', said)
-        self.assertEqual(open(path, 'rb').read(), before)
+        self.assertEqual(pathlib.Path(path).read_bytes(), before)
         self.assertEqual(cletus_asks.find(ask['id'])['state'], cletus_asks.WAITING)
 
-    def test_a_valid_change_closes_the_old_question_and_waits_a_new_one(self):
-        import fcntl
-        ask = self._ask()
-        seen = []
-        write = cletus_asks._append
+    def _change(self, ask, text='Another text, once.'):
+        return cletus_asks.apply_change(cletus_asks.change_id(ask), 7, '7', text)
 
-        def spy(path, row):
-            if row.get('state') == cletus_asks.WAITING:
-                probe = open(os.path.join(cletus_requests.state_dir(), 'asks.lock'), 'a')
-                try:
-                    fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    seen.append('free')
-                    fcntl.flock(probe, fcntl.LOCK_UN)
-                except BlockingIOError:
-                    seen.append('held')
-                finally:
-                    probe.close()
-            write(path, row)
-        with mock.patch.object(cletus_asks, '_append', spy):
-            new, said = cletus_asks.apply_change(cletus_asks.change_id(ask), 7, '7', 'Another text, once.')
-        self.assertIsNotNone(new)
-        self.assertEqual(seen, ['free'])
+    def test_a_valid_change_closes_the_old_question_and_waits_a_new_one_in_one_write(self):
+        ask = self._ask()
+        with mock.patch.object(cletus_asks, '_append', wraps=cletus_asks._append) as write:
+            new, _ = self._change(ask, 'One\r\ntwo')
+        self.assertEqual(write.call_count, 1)
         self.assertEqual(cletus_asks.find(ask['id'])['state'], cletus_asks.CHANGED)
-        self.assertEqual(new['state'], cletus_asks.WAITING)
-        self.assertEqual(cletus_asks.find(new['id'])['text'], 'Another text, once.')
-        self.assertEqual(len(cletus_asks.waiting('1001')), 1)
+        self.assertEqual([row['id'] for row in cletus_asks.waiting('1001')], [new['id']])
+        self.assertEqual(cletus_asks.words(cletus_asks.find(new['id'])), 'One\ntwo')
+        self.assertIsNone(self._press(ask)[0])
+        self.assertIsNone(self._change(ask)[0])
+
+    def test_the_sharing_filter_reads_a_change_as_it_would_be_posted(self):
+        import outgoing_filter
+        ask, read = self._ask(), []
+        with mock.patch.object(outgoing_filter, 'check', lambda text: read.append(text) or types.SimpleNamespace(blocked=True)):
+            new, said = self._change(ask, 'hi\nsecret')
+        self.assertEqual((new, read), (None, ['hi\nsecret']))
+        self.assertIn('sharing filter', said)
+        self.assertEqual(cletus_asks.find(ask['id'])['state'], cletus_asks.WAITING)
+
+    def test_a_change_that_is_not_kept_leaves_the_old_question_alone_waiting(self):
+        ask, sync, failed = self._ask(), os.fsync, []
+
+        def once(fd):
+            if not failed:
+                failed.append(fd)
+                raise OSError('disk')
+            sync(fd)
+        with mock.patch.object(cletus_asks.os, 'fsync', once), self.assertRaises(OSError):
+            self._change(ask)
+        self.assertEqual([row['id'] for row in cletus_asks.waiting('1001')], [ask['id']])
+        self.assertIsNotNone(self._press(ask)[0])
 
     def test_a_press_with_a_message_stores_it_on_the_answered_row(self):
         ask = self._ask()
@@ -505,7 +515,7 @@ class AskTests(wake_tests.WakeTests):
         self.assertTrue(all(len(one) <= 100 for one in cletus_asks.button_ids(self._ask())))
 
     def test_the_gateway_is_wired(self):
-        source = open(discord_gateway.__file__, encoding='utf-8').read()
+        source = pathlib.Path(discord_gateway.__file__).read_text(encoding='utf-8')
         self.assertIn('cletus_handler_wake.offer_owner = make_owner_offer(gateway)', source)
         self.assertIn('cletus_handler_wake.find_place = make_place_finder(gateway)', source)
         self.assertIn('asyncio.to_thread(cletus_handler_wake.resume_answers)', source)

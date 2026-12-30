@@ -82,21 +82,19 @@ def _locked():
         yield os.path.join(folder, 'asks.jsonl')
 
 
-def _path():
-    return os.path.join(cletus_requests.state_dir(), 'asks.jsonl')
-
-
 def _latest():
     return {row['id']: row for row in cletus_requests._lines('asks.jsonl') if isinstance(row.get('id'), str)}
 
 
-def _append(path, row):
+def _append(path, *rows):
+    '''All rows in one write: a stop of the program leaves none of them, or a cut last line that no reader takes.'''
     with open(path, 'ab+') as f:
         if f.tell():
             f.seek(-1, os.SEEK_END)
             if f.read(1) != b'\n':  # a write cut off by a crash must not swallow this one
                 f.write(b'\n')
-        f.write((json.dumps(dict(row, at=datetime.datetime.now(datetime.timezone.utc).isoformat())) + '\n').encode())
+        at = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        f.write(''.join(json.dumps(dict(row, at=at)) + '\n' for row in rows).encode())
         f.flush()
         os.fsync(f.fileno())
 
@@ -226,8 +224,8 @@ def press(pressed_id, account_id, owner_user_id, message=None):
 
 
 def apply_change(pressed_id, account_id, owner_user_id, message):
-    '''A change: (the new question or None, what to say). The old question becomes CHANGED under the lock; the new WAITING question is stored after the lock is released.
-    The same checks as press run first, and the new text must pass by_button and the sharing filter before anything is written.'''
+    '''A change: (the new question or None, what to say). The new question WAITS and the old one is CHANGED in one write under the lock.
+    The same checks as press run first, and the new text must pass by_button and the sharing filter, read as it would be posted, before anything is written.'''
     import outgoing_filter
     found = _ID.fullmatch(pressed_id or '')
     if found is None or found.group(1) != 'c':
@@ -239,15 +237,13 @@ def apply_change(pressed_id, account_id, owner_user_id, message):
             return None, why
         if not by_button(ask['place'], text):
             return None, 'That text cannot be shown whole in one channel. Nothing was decided.'
-        if outgoing_filter.check(text).blocked:
+        if outgoing_filter.check(_lines(text)).blocked:
             return None, 'That text is held back by the sharing filter. Nothing was decided.'
-        _append(path, dict(ask, state=CHANGED, by=str(account_id)))
-    new = _new(ask['request'], ask['chat'], ask['place'], text, ask['channel'], ask['shown'])
-    try:
-        _append(_path(), new)
-    except Exception:
-        with _locked() as path:
-            if (_latest().get(ask['id']) or {}).get('state') == CHANGED:
-                _append(path, dict(ask, state=WAITING))
-        raise
+        new = _new(ask['request'], ask['chat'], ask['place'], text, ask['channel'], ask['shown'])
+        try:
+            _append(path, new, dict(ask, state=CHANGED, by=str(account_id)))
+        except Exception:
+            if new['id'] in _latest():  # written, but perhaps not kept: the owner never saw the new text, and still has the old buttons
+                _append(path, dict(new, state=UNSENT), dict(ask, state=WAITING))
+            raise
     return new, 'Changed. The new text is waiting for the owner.'
