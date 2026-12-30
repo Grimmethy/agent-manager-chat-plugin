@@ -119,7 +119,14 @@ class CletusCommunityProfile:
         Returns the posted message id, or None if the filter blocked the reply.
         """
         thread_id = thread.get("id")
-        if (self.job_map is not None and thread_id in self.job_map
+        if self.job_map is not None and hasattr(self.job_map, "by_thread"):
+            job = self.job_map.by_thread(thread_id)
+            if job is not None:
+                # A job thread of the job store: an owner comment is kept on the job, a member comment is information only.
+                # Never reaches _draft_reply.
+                self._keep_job_comment(job, thread_id, message)
+                return None
+        if (isinstance(self.job_map, dict) and thread_id in self.job_map
                 and in_place(thread.get("channel_id"), thread.get("parent_id"), PLACE)):
             # A job thread: an owner comment is recorded on the job, a member comment is information only.
             # Never reaches _draft_reply.
@@ -130,6 +137,14 @@ class CletusCommunityProfile:
         if draft is None:
             return None
         return await self._publish_reply(draft, thread)
+
+    def _keep_job_comment(self, job, thread_id, message):
+        """Keep a message of a job thread on its job, as owner or member. A failed save is logged and changes nothing else."""
+        kind = "owner" if message.get("author_id") == self.owner_id else "member"
+        try:
+            self.job_map.add_comment(job["job_id"], message.get("author_id"), message.get("content", ""), kind)
+        except Exception as exc:  # noqa: BLE001 -- the thread must go on
+            log.error("a comment in job thread %s could not be kept: %s", thread_id, type(exc).__name__)
 
     async def _generate_reply(self, thread, message):
         """Generate a reply using the local model, with Haiku overflow.

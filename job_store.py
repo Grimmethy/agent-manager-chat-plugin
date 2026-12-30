@@ -82,6 +82,14 @@ class JobStore(object):
             job = self._jobs.get(task_id)
             return copy.deepcopy(job) if job is not None else None
 
+    def by_thread(self, thread_id):
+        '''A copy of the job whose thread is thread_id, or None.'''
+        with self._lock:
+            for job in self._jobs.values():
+                if job.get('thread_id') is not None and job.get('thread_id') == thread_id:
+                    return copy.deepcopy(job)
+            return None
+
     def get_thread_id(self, job_id):
         with self._lock:
             job = self._jobs.get(job_id)

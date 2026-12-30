@@ -35,6 +35,7 @@ import cletus_snapshot
 import cletus_status
 import cletus_voice
 import job_store
+import job_watch
 import ollama_client
 import outgoing_filter
 
@@ -802,6 +803,11 @@ async def _owner_turn(message, owner_id, order, content, history, poster, lock, 
     return True
 
 
+def _job_map():
+    '''The job store for job threads when the switch is on; None otherwise.'''
+    return job_store.default_store() if job_watch.threads_on() else None
+
+
 def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status.report, history_chars=None, voice_file='', pools_dir='', channel_pools=None,
                  use_pools=False, book=None, bot_user_id=None,
                  library='', ack_window=None, bot_turns=None, owner_generate=None):
@@ -867,7 +873,7 @@ def make_handler(owner_id, generate=ollama_client.generate, status=cletus_status
                                                                                           message,
                                                                                           # a thread reads its channel's pool
                                                                                           (getattr(channel, 'parent_id', None) or channel.id, pools_dir, channel_pools) if use_pools else None,
-                                                                                          book, persona))
+                                                                                          book, persona), job_map=_job_map())
         thread = {'id': str(channel.id), 'name': getattr(channel, 'name', ''),
                   'parent_id': getattr(channel, 'parent_id', None), 'channel_id': str(channel.id)}
         try:
