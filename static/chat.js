@@ -34,6 +34,7 @@ import { providerLabel, swapOptions, offerText, swapBody } from "./swap-view.js"
 import { renderToolsHtml } from "./tools-view.js";
 // The Edits mark and toggle in the pane's header band: what to show and say lives in edits-view.js, this file does the DOM and the fetches.
 import { editsFromResponse, editsBand, editsPatchBody, editsToggleOutcome } from "./edits-view.js";
+import { wakeBand, wakeOutcome } from "./wake-view.js";
 // The profession selector in the pane's header band: what to show and say lives in profession-view.js, this file does the DOM and the fetches.
 import { professionsFromResponse, professionBand, professionOutcome, roleDutyText } from "./profession-view.js";
 // Stop and End for the running turn (header band and mini tile): the state and wording live in stop-view.js.
@@ -336,7 +337,9 @@ class ChatPane {
     // The header band row: the Edits mark and its toggle (renderEditsBand). editsFor is the chat whose state was last asked for.
     this.bandEl = q('.chat-header-band');
     this.editsView = null; this.editsFor = ''; this.editsNote = ''; this.editsBusy = false;
+    this.wakeNote = ''; this.wakeBusy = false;
     this.bandEl.onclick = (ev) => { if (ev.target && ev.target.closest && ev.target.closest('.chat-edits-btn')) this.toggleEdits(); };
+    this.bandEl.addEventListener('click', (ev) => { if (ev.target && ev.target.closest && ev.target.closest('.chat-wake-btn')) this.toggleWake(); });
     this.bandEl.addEventListener('click', (ev) => this.onRunClick(ev));
     // The profession selector (renderProfessionRow). The list is read once when the pane is built.
     this.professionRow = q('.chat-profession-row');
@@ -1426,6 +1429,49 @@ class ChatPane {
       note.textContent = band.note;
       this.bandEl.appendChild(note);
     }
+    this.appendWakeControl();
+  }
+
+  appendWakeControl() {
+    const wake = wakeBand(this.session, this.wakeBusy, this.wakeNote);
+    if (!wake.show) return;
+    const label = document.createElement('span');
+    label.className = 'chat-wake-label';
+    label.textContent = wake.label;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'secondary chat-wake-btn';
+    btn.textContent = wake.buttonLabel;
+    btn.disabled = wake.buttonDisabled;
+    this.bandEl.append(label, btn);
+    if (!wake.note) return;
+    const note = document.createElement('div');
+    note.className = 'chat-edits-note';
+    note.textContent = wake.note;
+    this.bandEl.appendChild(note);
+  }
+
+  async toggleWake() {
+    const id = this.sessionId;
+    const session = this.session;
+    if (!id || !session || this.wakeBusy) return;
+    this.wakeBusy = true;
+    this.renderEditsBand();
+    let status = 0; let body = null;
+    try {
+      const resp = await fetch(`api/chat/${encodeURIComponent(id)}/wake-on-events`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on: session.wakeOnEvents !== true }),
+      });
+      status = resp.status;
+      body = await resp.json().catch(() => null);
+    } catch (e) { /* no answer: wakeOutcome words it */ }
+    this.noteConnection(status);
+    if (this.sessionId !== id) return; // another chat is on screen now
+    this.wakeBusy = false;
+    const out = wakeOutcome(status, body);
+    if (out.ok && this.session) this.session.wakeOnEvents = out.on;
+    this.wakeNote = out.note;
+    this.renderEditsBand();
   }
 
   // The role beside the duty in the header (roleDutyText in profession-view.js decides the words); hidden when there is nothing to show.
@@ -1443,6 +1489,7 @@ class ChatPane {
     this.renderProfessionRow();
     if (this.sessionId && this.editsFor !== this.sessionId) {
       this.editsFor = this.sessionId; this.editsView = null; this.editsNote = ''; this.editsBusy = false;
+      this.wakeNote = ''; this.wakeBusy = false;
       this.renderEditsBand();
       this.loadEdits();
     }
