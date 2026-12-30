@@ -75,9 +75,9 @@ test('the rounds switch shows only in a chat whose switch was set, with the word
   answer = json(200, {});
   await p.readRounds();
   assert.deepEqual(tail(p), []);
-  answer = json(200, { on: true, label: 'Rounds are resting: no new answer came in.' });
+  answer = json(200, { on: true, label: 'Rounds are resting: nothing new came in.' });
   await p.readRounds();
-  assert.deepEqual(tail(p), ['Rounds are resting: no new answer came in.', 'Turn rounds off']);
+  assert.deepEqual(tail(p), ['Rounds are resting: nothing new came in.', 'Turn rounds off']);
   answer = () => { throw new Error('down'); };
   await p.readRounds();
   assert.equal(tail(p)[1], 'Turn rounds off'); // a failed read keeps what is shown

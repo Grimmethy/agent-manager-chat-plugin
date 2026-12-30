@@ -294,10 +294,12 @@ if __name__ == "__main__":
     import handoff_turns
     import cletus_handler_wake  # noqa: F401 -- it must know of a request that the restart cut off
     import chat_wake  # before resume: it must know of a wake-up that the restart cut off
+    import chat_news
     import chat_rounds  # before resume, for the same reason
     handoff_turns.resume(CHAT_STORAGE_DIR)
     chat_wake.start(CHAT_STORAGE_DIR)
-    chat_rounds.check_safely(CHAT_STORAGE_DIR)  # a round whose last piece ended just before the shutdown
+    if not chat_news.start(lambda: chat_rounds.check_safely(CHAT_STORAGE_DIR)):
+        chat_rounds.check_safely(CHAT_STORAGE_DIR)  # a round whose last piece ended just before the shutdown
     # After the clean-up above: the gateway can start a turn of the handler chat at once.
     try:
         import discord_gateway
