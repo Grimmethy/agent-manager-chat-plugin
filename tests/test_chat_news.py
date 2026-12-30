@@ -35,7 +35,7 @@ class ChatNewsTest(unittest.TestCase):
 
     def model(self, session, message, *args, **kwargs):
         if chat_rounds.TEXT[:40] in message:
-            self.asked.append((session['id'], '; '.join(re.findall(r'- (?:done|now|no longer)[^\\"\n]*', message.partition('New since your last round:')[2]))))
+            self.asked.append((session['id'], '; '.join(re.findall(r'- (?:done|now|no longer|built)[^\\"\n]*', message.partition('New since your last round:')[2]))))
         return test_chat_rounds.ChatRoundsTest.model(self, session, message, *args, **kwargs)
 
     def critical(self, *ids):
@@ -63,6 +63,28 @@ class ChatNewsTest(unittest.TestCase):
         self.check()
         self.assertEqual(len(self.asked), 1)  # told once
         self.assertIn('resting', self.label()['label'])
+
+    def note(self, name, text):
+        self.put(__import__('pathlib').Path(chat_news.notes_folder()) / name, text)
+
+    def test_a_note_starts_one_round_with_its_first_line(self):
+        self.note('built-1.md', 'built:  boat step 2 waits\tfor a reader\nsecond line is for the reader\n')
+        self.note('empty.md', '')
+        self.note('.hidden.md', 'built: hidden')
+        self.note('half.part', 'built: half written')
+        self.check()
+        self.assertEqual(self.asked, [(self.manager, '- built: boat step 2 waits for a reader')])
+        self.check()
+        self.assertEqual(len(self.asked), 1)
+        self.note('built-2.md', 'built: ' + 'x' * 900)
+        self.check()
+        self.assertEqual(self.asked[1:], [(self.manager, ('- built: ' + 'x' * 900)[:302])])
+
+    def test_notes_that_cannot_be_read_do_not_hide_other_news(self):
+        self.items('boat', 'x', ' ')
+        with mock.patch.object(chat_news, 'notes_folder', side_effect=OSError('disk')):
+            self.check()
+        self.assertEqual([text for _, text in self.asked], ['- done: FF-1 of boat'])
 
     def test_a_critical_item_is_told_without_its_old_ticks_and_also_when_it_leaves_and_comes_back(self):
         self.items('car', 'x', ' ')
@@ -170,7 +192,7 @@ class ChatNewsTest(unittest.TestCase):
         thread = threading.Thread(target=follow, args=(args[0], args[1], tell), daemon=True)
         thread.start()
         try:
-            for step, want in ((lambda: self.critical('boat', 'car'), 1), (lambda: self.items('car', 'x', ' '), 2), (lambda: self.items('boat', ' ', 'x'), 3)):
+            for step, want in ((lambda: self.critical('boat', 'car'), 1), (lambda: self.note('b.md', 'built: b'), 2), (lambda: self.items('car', 'x', ' '), 3), (lambda: self.items('boat', ' ', 'x'), 4)):
                 time.sleep(0.2)
                 step()
                 self.wait(lambda: len(self.asked) == want)
@@ -181,7 +203,7 @@ class ChatNewsTest(unittest.TestCase):
             self.critical('boat')
             thread.join(5)
         self.assertFalse(thread.is_alive())
-        self.assertEqual([text for _, text in self.asked], ['- now on the critical list: car', '- done: FF-1 of car', '- done: FF-2 of boat'])
+        self.assertEqual([text for _, text in self.asked], ['- now on the critical list: car', '- built: b', '- done: FF-1 of car', '- done: FF-2 of boat'])
 
     def test_no_folder_to_watch_starts_the_service_all_the_same(self):
         with mock.patch.object(chat_news.config, 'CORE_REPO_ROOT', self.root / 'nowhere'), self.assertLogs(chat_news.log, 'ERROR'):
