@@ -1014,6 +1014,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           onNew: openNewChat,
           onClose: closeChat,
           buttonLabel: 'All chats',
+          getProfessions: () => (miniPalette && Array.isArray(miniPalette.professions) ? { items: miniPalette.professions } : null),
         });
         render();
         ensureOnePane();

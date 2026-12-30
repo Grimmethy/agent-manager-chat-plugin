@@ -45,6 +45,8 @@ body {
 /* A pane's header is one line: the chat's title on the left (hidden when the pane carries its own switcher), then the action buttons, the close button last. */
 .chat-pane-title { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 13px; }
 .chat-switcher-slot:not(:empty) ~ .chat-pane-title { display: none; }
+.chat-role-duty, .chat-switcher-role { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted, #888); }
+.chat-role-duty[hidden] { display: none; }
 .chat-header { flex-wrap: nowrap; padding: 6px 8px; gap: 6px; overflow-x: auto; scrollbar-width: none; }
 .chat-header button, .multi-chat-close { height: 30px; padding: 0 10px; font-size: 12px; white-space: nowrap; }
 .chat-header .chat-provider-label { flex: 0 0 auto; }
