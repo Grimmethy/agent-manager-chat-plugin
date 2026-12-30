@@ -4,6 +4,7 @@ server channels, so that nothing said in private is in the memory of the chat th
 cletus_reply's handler calls this after all its gates, and only when acts_on(). Each is an ordinary chat of this plugin: its
 Edits switch, profession and limits are its own and nothing here changes them. A new one starts with Edits off, so it can look things up.
 '''
+import datetime
 import fcntl
 import json
 import logging
@@ -30,7 +31,6 @@ def acts_on(env=None):
 
 
 JOB_LINE = re.compile(r'JOB:[ \t]+(\S+)[ \t]+(\S+)')
-SAID_JOB = re.compile(r'JOB:[ \t]+(\S+)')  # anywhere in a line of chat text: the history puts the author's name in front
 ASK_LINE = re.compile(r'ask the owner \(', re.I)
 FENCE_LINE = re.compile(r'\s*(```|~~~)')
 TASK_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,199}')
@@ -40,8 +40,8 @@ LOG = logging.getLogger(__name__)
 def take_jobs(text, said=''):
     '''Strip the JOB: lines from a reply. Returns (clean_text, [(task_id, project), ...]). A malformed JOB: line is dropped and logged.
     said is the chat text the model read. A JOB: line links only when it stands before the first `ask the owner` line and outside a code
-    block, and names a task that no line of said named after JOB:, so a line someone wrote in the chat never links a task.'''
-    copied = set(SAID_JOB.findall(str(said or '')))
+    block, and names a task whose id is nowhere in said, in any case or wrapping, so what someone wrote in the chat never names the job.'''
+    said = str(said or '').lower()
     jobs = []
     kept = []
     fence = asked = False
@@ -56,7 +56,7 @@ def take_jobs(text, said=''):
         m = JOB_LINE.fullmatch(line.rstrip())
         if not m:
             LOG.warning('dropped malformed JOB line: %r', line[:200])
-        elif asked or fence or m.group(1) in copied:
+        elif asked or fence or m.group(1).lower() in said:
             LOG.warning('JOB line not linked (after the question, in a code block or copied from the chat): %r', line[:200])
         else:
             jobs.append((m.group(1), m.group(2)))
@@ -98,12 +98,13 @@ def _queue_roots(entries, project):
 
 
 def _named(folder, task_id):
-    '''True when the folder holds a file named after the task.'''
-    return any(n == task_id or n.startswith(task_id + '.') for n in os.listdir(folder))
+    '''The files of the folder that are named after the task.'''
+    return [os.path.join(folder, n) for n in os.listdir(folder) if n == task_id or n.startswith(task_id + '.')]
 
 
-def _has_queue_record(task_id, roots):
-    '''True when a queue of one of the roots holds the task, in a state folder or in a lane folder under drafting. Reads no deeper. A folder that cannot be read is logged and counts as not found.'''
+def _queue_records(task_id, roots):
+    '''The files a queue of one of the roots holds for the task, in a state folder or in a lane folder under drafting. Reads no deeper. A folder that cannot be read is logged and counts as not found.'''
+    found = []
     for root in roots:
         queue = os.path.join(root, 'queue')
         try:
@@ -116,20 +117,42 @@ def _has_queue_record(task_id, roots):
             if not os.path.isdir(folder):
                 continue
             try:
-                if _named(folder, task_id):
-                    return True
+                found += _named(folder, task_id)
                 if state == 'drafting':
                     for lane in os.listdir(folder):
                         lane_folder = os.path.join(folder, lane)
-                        if os.path.isdir(lane_folder) and _named(lane_folder, task_id):
-                            return True
+                        if os.path.isdir(lane_folder):
+                            found += _named(lane_folder, task_id)
             except OSError as e:
                 LOG.warning('could not read queue folder %s: %s', folder, e)
-    return False
+    return found
 
 
-def link_jobs(jobs, channel_id, private, store, manager_root=None):
-    '''Link each (task_id, project) to the request in channel_id through store.link. Returns (linked, skipped): linked is a list of task ids, skipped a list of (task_id, project, reason). Does not raise for a bad job or a failed write.'''
+def _moment(text):
+    '''An ISO time as an aware datetime, else None.'''
+    try:
+        when = datetime.datetime.fromisoformat(str(text).replace('Z', '+00:00'))
+    except ValueError:
+        return None
+    return when if when.tzinfo else None
+
+
+def _filed_after(paths, since):
+    '''True only when the task's record says it was created at or after since. Anything unreadable answers False.'''
+    start = _moment(since)
+    times = []
+    for path in paths:
+        try:
+            with open(path, encoding='utf-8') as f:
+                times.append(_moment(json.load(f).get('createdAt')))
+        except (OSError, ValueError, AttributeError):
+            continue
+    times = [t for t in times if t]
+    return bool(start and times) and min(times) >= start
+
+
+def link_jobs(jobs, channel_id, private, store, manager_root=None, since=None):
+    '''Link each (task_id, project) to the request in channel_id through store.link. Returns (linked, skipped): linked is a list of task ids, skipped a list of (task_id, project, reason). With since (the time of the request) only a task created after it is linked. Does not raise for a bad job or a failed write.'''
     root = manager_root or agent_manager_root()
     entries = _project_entries(root)
     labels = None if entries is None else {e['label'] for e in entries}
@@ -144,8 +167,13 @@ def link_jobs(jobs, channel_id, private, store, manager_root=None):
         if project not in labels:
             skipped.append((task_id, project, 'unknown project'))
             continue
-        if not _has_queue_record(task_id, _queue_roots(entries, project)):
+        records = _queue_records(task_id, _queue_roots(entries, project))
+        if not records:
             skipped.append((task_id, project, 'no queue record'))
+            continue
+        if since is not None and not _filed_after(records, since):
+            LOG.warning('job %s was not filed after the request: not linked', task_id)
+            skipped.append((task_id, project, 'not filed after the request'))
             continue
         try:
             store.link(task_id, project, channel_id, private)

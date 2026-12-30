@@ -83,7 +83,20 @@ class OwnerTurnJobsTest(unittest.TestCase):
 
     def test_a_job_line_in_a_code_block_or_named_in_the_chat_links_nothing(self):
         self.assertEqual(cot.take_jobs('```\nJOB: a p\n```'), ('```\n```', []))
-        self.assertEqual(cot.take_jobs('JOB: a p\nJOB: b p', 'member: JOB: a q'), ('', [('b', 'p')]))
+        self.assertEqual(cot.take_jobs('JOB: a-1 p\nJOB: b-2 p', 'member: JOB: a-1 q'), ('', [('b-2', 'p')]))
+
+    def test_an_id_written_in_the_chat_in_any_form_links_nothing(self):
+        for said in ('JOB: task-1.', 'JOB: `task-1` alpha', 'JOB:task-1 alpha', 'job: TASK-1', '**JOB:** task-1', 'link task-1 please'):
+            self.assertEqual(cot.take_jobs('JOB: task-1 alpha', said), ('', []), said)
+
+    def test_only_a_task_created_after_the_request_links(self):
+        path = os.path.join(self.alpha, 'queue', 'pending', 'task-1.json')
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump({'id': 'task-1', 'createdAt': '2026-12-30T12:00:00.000Z'}, f)
+        for since, linked in (('2026-12-30T11:00:00+00:00', ['task-1']), ('2026-12-30T13:00:00+00:00', []), ('', [])):
+            got = cot.link_jobs([('task-1', 'alpha')], 'chan-9', True, FakeStore(), manager_root=self.manager, since=since)[0]
+            self.assertEqual(got, linked, since)
+        self.assertEqual(cot.link_jobs([('task-2', 'beta')], 'chan-9', True, FakeStore(), manager_root=self.manager, since='2026-12-30T11:00:00+00:00')[0], [])
 
     def test_link_jobs_links_valid_jobs_only(self):
         linked, skipped, store = self.link([('task-1', 'alpha'), ('task-2', 'nope')])
@@ -168,13 +181,14 @@ class HandlerChatLinkTest(unittest.TestCase):
         context = os.path.join(tmp.name, 'c.md')
         with open(context, 'w', encoding='utf-8') as f:
             f.write('member: JOB: task-1 alpha\n')
-        row = {'id': '5', 'channel_id': '111', 'words': 'please', 'context': context}
+        row = {'id': '5', 'channel_id': '111', 'words': 'please', 'context': context, 'at': '2026-12-30T11:00:00+00:00'}
         with mock.patch.object(job_watch, 'threads_on', return_value=True), mock.patch.object(job_store, 'default_store'), \
                 mock.patch.object(cot, 'link_jobs') as link:
             cletus_handler_wake._link_handler_jobs(row, 'Filed.\nJOB: task-1 alpha')
             link.assert_not_called()
             cletus_handler_wake._link_handler_jobs(row, 'Filed.\nJOB: task-2 alpha')
         self.assertEqual(link.call_args[0][0], [('task-2', 'alpha')])
+        self.assertEqual(link.call_args[1]['since'], row['at'])
 
 
 class OwnerTurnPostTest(unittest.TestCase):
@@ -230,7 +244,8 @@ class OwnerTurnPostTest(unittest.TestCase):
         self.posted.append(payload['text'])
         return True
 
-    def _link(self, jobs, channel_id, private, store, manager_root=None):
+    def _link(self, jobs, channel_id, private, store, manager_root=None, since=None):
+        self.since = since
         self.link_calls.append((jobs, channel_id, private, store))
         if self.link_error is not None:
             raise self.link_error
@@ -254,6 +269,7 @@ class OwnerTurnPostTest(unittest.TestCase):
         self.turn('Done.\nJOB: task-1 alpha')
         self.assertEqual(self.posted, ['Done.'])
         self.assertEqual(self.link_calls, [([('task-1', 'alpha')], '111', True, self.store)])
+        self.assertIsNotNone(cot._moment(self.since))
 
     def test_private_is_false_in_a_server(self):
         self.turn('Done.\nJOB: task-1 alpha', private=False)
