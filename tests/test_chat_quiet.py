@@ -26,6 +26,7 @@ class QuietTest(Base):
         for patch in (mock.patch.object(app, 'CHAT_STORAGE_DIR', self.storage),
                       mock.patch.object(chat_quiet, '_ask_dashboard',
                                         lambda token: self.asked.append((token, chat_quiet.working())) or self.answer(token)),
+                      mock.patch.object(chat_quiet, 'HOLD_AFTER_SECONDS', 0),
                       mock.patch.object(chat_sessions, 'turn_listeners', chat_sessions.turn_listeners + [chat_quiet.check]),
                       mock.patch.object(handoff_turns, 'drained', handoff_turns.drained + [chat_quiet.check])):
             patch.start()
@@ -63,6 +64,13 @@ class QuietTest(Base):
         self.assertEqual((self.state('p1'), chat_rounds.check(self.storage, self.manager, True), self.asked), ('queued', 0, []))
         self.assertEqual(self.client.delete(URL).status_code, 200)
         self.wait(lambda: self.state('p1') == 'sent')
+
+    def test_a_new_wait_holds_nothing_and_an_old_one_holds(self):
+        with mock.patch.object(chat_quiet, 'HOLD_AFTER_SECONDS', 1800), mock.patch.object(chat_quiet, 'working', lambda: ['someone']):
+            chat_quiet.hold(self.storage)
+            self.assertFalse(chat_quiet.held())
+            chat_quiet._state['since'] -= 1801
+            self.assertTrue(chat_quiet.held())
 
     def test_the_restart_is_asked_when_the_running_piece_ends_and_once(self):
         self.script = {self.one: [self.held(0)]}

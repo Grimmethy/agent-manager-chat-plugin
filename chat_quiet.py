@@ -1,7 +1,8 @@
 '''Restart at a quiet moment (POST /api/chat/restart-when-quiet, asked by the dashboard's plugin restart button).
 
-While a restart waits, nothing starts by itself: hand-overs, rounds, kept messages and automatic replies to answers stay
-where they are on disk, and a message the owner types is kept and sent after. When the last running piece ends, this asks
+A waiting restart takes the first moment nothing runs. Only after HOLD_AFTER_SECONDS without one does it hold what would
+start: hand-overs, rounds, kept messages and automatic replies to answers then stay where they are on disk, and a message
+the owner types is kept and sent after. When the last running piece ends, this asks
 the dashboard to restart the plugin, with a token. Right before it stops the process the dashboard gives the token back
 (confirm): only when the wait was not given up and still nothing runs does it get a yes, and from then on no turn starts.
 The hold lives in memory only, so it ends with the process; when the restart is refused or fails, or is given up, the hold
@@ -12,6 +13,9 @@ import threading
 import time
 import uuid
 
+# 2026-12-30: holding from the first second kept a hand-over waiting 23 minutes behind one long reply. A reply's end cannot be foreseen, so the
+# restart first waits without holding; of the busy moments of two days, 81% reached a quiet one within 30 minutes.
+HOLD_AFTER_SECONDS = 30 * 60
 _lock = threading.Lock()
 _state = {'held': False, 'since': None, 'asking': False, 'storage': None, 'error': '', 'token': None, 'committed': False}
 RESTART_PATH = '/api/plugins/agent-manager-chat-plugin/restart?quiet_token='
@@ -19,7 +23,9 @@ log = logging.getLogger(__name__)
 
 
 def held():
-    return _state['held']
+    '''True when a restart has waited so long that nothing new may start.'''
+    since = _state['since']
+    return _state['held'] and since is not None and time.time() - since >= HOLD_AFTER_SECONDS
 
 
 def committed():
