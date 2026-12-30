@@ -207,7 +207,8 @@ class PublicRequestToThreadTests(_Base):
         self.addCleanup(state.cleanup)
         root = state.name
         os.makedirs(os.path.join(root, 'queue', 'adhoc'))
-        open(os.path.join(root, 'queue', 'adhoc', 'T9.json'), 'w').close()
+        with open(os.path.join(root, 'queue', 'adhoc', 'T9.json'), 'w') as f:
+            json.dump({'id': 'T9', 'createdAt': '2999-01-01T00:00:00Z'}, f)  # filed after the request
         with open(os.path.join(root, 'projects.json'), 'w') as f:
             json.dump([{'label': 'proj', 'repoRoot': root}], f)
         os.environ['AGENT_MANAGER_REPO_ROOT'] = root

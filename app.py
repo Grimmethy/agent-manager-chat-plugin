@@ -297,6 +297,9 @@ if __name__ == "__main__":
     import chat_news
     import chat_rounds  # before resume, for the same reason
     import chat_waiting  # registers its turn-end listener
+    import chat_quiet
+    chat_sessions.turn_listeners.append(chat_quiet.check)
+    handoff_turns.drained.append(chat_quiet.check)
     chat_waiting.replay_on_start(CHAT_STORAGE_DIR)  # messages kept before a restart are sent again
     handoff_turns.resume(CHAT_STORAGE_DIR)
     chat_wake.start(CHAT_STORAGE_DIR)

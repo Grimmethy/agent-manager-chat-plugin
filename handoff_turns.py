@@ -49,6 +49,13 @@ def _sender_name(session):
     return str((session or {}).get("duty") or (session or {}).get("id") or "chat")
 
 
+def _has_open_piece(asking, target):
+    with chat_handoff._locked() as folder:
+        rows = chat_handoff._latest(chat_handoff._rows(folder)).values()
+    return any(r.get("from_chat") == asking and r.get("to_chat") == target
+               and r.get("state") in (chat_handoff.QUEUED, chat_handoff.SENDING) for r in rows)
+
+
 def _on_reply(storage_dir, session, reply):
     """Reply listener: queues each directive of a finished reply. Returns without waiting for any target."""
     if not chat_handoff.handoff_enabled():
@@ -57,7 +64,8 @@ def _on_reply(storage_dir, session, reply):
     user_rows = [r for r in transcript if r.get("role") == "user"]
     # A turn that a handoff or an arriving answer started hands nothing on, so chats cannot keep waking each other.
     started_by_handoff = bool(user_rows) and ("handoff" in user_rows[-1] or "answer" in user_rows[-1])
-    if started_by_handoff and any(allows(session, user_rows[-1]) for allows in may_hand_on):
+    by_allowance = started_by_handoff and any(allows(session, user_rows[-1]) for allows in may_hand_on)
+    if by_allowance:
         started_by_handoff = False
     directives = handoff_directive.parse_directives(reply, False, started_by_handoff)
     if not directives:
@@ -73,6 +81,10 @@ def _on_reply(storage_dir, session, reply):
             question_link.start_thread(question_link.post_return, storage_dir, asking, "Handoff", text, handoff_id)
             continue
         target_id = str(target["id"])
+        if by_allowance and _has_open_piece(asking, target_id):  # an automatic round never gives a chat a second piece
+            text = f"Your message to {name} was not sent: that chat still has your earlier piece."
+            question_link.start_thread(question_link.post_return, storage_dir, asking, "Handoff", text, handoff_id)
+            continue
         try:
             chat_handoff.enqueue(asking, target_id, piece, handoff_id)
         except OSError as e:  # the other pieces still go

@@ -4,6 +4,7 @@ An owner message in his channel or its threads gets one answer from the local mo
 (cletus_persona), sent through the Community profile's sharing filter (C1/C2). Everyone else, and every bot, gets no reply. He can read a status report (cletus_status) and the earlier messages (cletus_history), and talk; he cannot run or change anything.
 The model is reached through the plugin's ollama_client, which labels each call with the arbiter class.
 '''
+import datetime
 import asyncio
 import functools
 import logging
@@ -743,6 +744,7 @@ async def _owner_turn(message, owner_id, order, content, history, poster, lock, 
         log.exception('Cletus could not record an owner request; answering it the ordinary way')
         return False
     private = cletus_requests.is_direct(message)
+    since = datetime.datetime.now(datetime.timezone.utc).isoformat()  # only a task filed for this request is linked
     try:
         await _answer(message, cletus_owner_turn.NEXT if lock.locked() else cletus_owner_turn.ON_IT)
         async with lock:  # one at a time, in the order they came
@@ -761,11 +763,11 @@ async def _owner_turn(message, owner_id, order, content, history, poster, lock, 
         log.exception('Cletus could not run an owner request (message_id=%s)', message_id)
         result = {'state': 'failed', 'text': ''}
     text, state = (result['text'] or '').strip(), result['state']
-    text, jobs = cletus_owner_turn.take_jobs(text)
+    text, jobs = cletus_owner_turn.take_jobs(text, '\n'.join(str(x) for x in (order, content, history) if x))
     if state == 'ok' and jobs:
         try:
             store = await asyncio.to_thread(job_store.default_store)
-            linked, _skipped = await asyncio.to_thread(cletus_owner_turn.link_jobs, jobs, str(message.channel.id), private, store)
+            linked, _skipped = await asyncio.to_thread(cletus_owner_turn.link_jobs, jobs, str(message.channel.id), private, store, since=since)
             if linked and not text:
                 text = 'Linked to ' + ', '.join(linked) + '.'
         except Exception:

@@ -123,6 +123,7 @@ def drain(chat_id, send_fn):
     The caller decides when the chat is not busy; the lock is not held while send_fn runs.'''
     if not handoff_enabled():
         return []
+    import chat_quiet
     load_once()
     with _locked() as folder:
         due = [row for row in _latest(_rows(folder)).values()
@@ -132,6 +133,8 @@ def drain(chat_id, send_fn):
         with _locked() as folder:
             if _latest(_rows(folder)).get(rec['id'], {}).get('state') != QUEUED:
                 continue  # cancelled or handled since the list was made
+            if chat_quiet.held():
+                break  # a restart waits: the piece stays queued
             sending = _append(folder, dict(rec, state=SENDING))
         from chat_sessions import ChatBusyError  # imported here: chat_sessions is loaded beside this module, not before it
         try:

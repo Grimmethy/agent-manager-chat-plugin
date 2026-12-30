@@ -189,6 +189,26 @@ function chatSegmentsWithStamps(t) {
 // Own transcript renderer, deliberately NOT the host's shared grillRenderTranscript()
 // (an iframe can't call a function in a different document anyway) -- see this file's
 // own header comment.
+function newClientId() {
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
+  return 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+}
+
+// Rows kept while a reply runs (waiting, sending, failed, cancelled): text and the reason, wrapped to the phone width.
+function waitingRowsHtml(rows) {
+  const labels = {
+    waiting: 'waiting: will be sent when this reply ends',
+    sending: 'sending now',
+    failed: 'not sent: ',
+    cancelled: 'cancelled by Stop',
+  };
+  return (rows || []).map((r) => {
+    let label = labels[r.state] || '';
+    if (r.state === 'failed') label += r.error || 'unknown error';
+    return `<div class="chat-msg-user chat-msg-waiting" style="overflow-wrap:anywhere;max-width:100%"><div class="chat-msg-role">You</div><div class="chat-msg-text">${escapeHtml(r.text || '')}</div><div class="chat-msg-state">${escapeHtml(label)}</div></div>`;
+  }).join('');
+}
+
 function chatRenderTranscript(transcript, session) {
   const assistantLabel = session && session.provider === 'claude' ? 'Claude' : 'Local';
   const rows = transcript.map((t, idx) => {
@@ -225,7 +245,7 @@ function chatRenderTranscript(transcript, session) {
     }
     return `<div class="${cls}"><div class="chat-msg-role">${escapeHtml(roleLabel)}</div><div class="chat-msg-text">${body}</div>${renderToolsHtml(t.tools)}${renderCommandsHtml(t)}${cards}</div>`;
   }).join('');
-  return `<div class="field-label">Conversation</div><div class="chat-transcript">${rows}</div>`;
+  return `<div class="field-label">Conversation</div><div class="chat-transcript">${rows}${waitingRowsHtml(session && session.waitingMessages)}</div>`;
 }
 
 
@@ -493,6 +513,11 @@ class ChatPane {
 
   setSession(session) {
     const prevId = this.sessionId;
+    // A finished turn returns a session with no waitingMessages: keep the failed and cancelled rows of the same chat so their text does not vanish.
+    const prevRows = this.session && session && this.session.id === session.id ? (this.session.waitingMessages || []) : [];
+    if (session && !session.waitingMessages && prevRows.length) {
+      session.waitingMessages = prevRows.filter((r) => r.state === 'failed' || r.state === 'cancelled');
+    }
     this.session = session;
     this.sessionId = session ? session.id : null;
     this.readRounds(); // also after each reply: the rounds may rest now
@@ -963,6 +988,21 @@ class ChatPane {
       });
   }
 
+  // One post of a message that the chat keeps while its reply runs: 202 means the server kept it.
+  async postWaiting(session, message, clientId, signal) {
+    try {
+      const resp = await fetch(`api/chat/${encodeURIComponent(session.id)}/message`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message, wait: true, clientId }), signal,
+      });
+      if (resp.status === 202) return { kept: true };
+      const body = await resp.json().catch(() => ({}));
+      return { kept: false, reason: body.description || `HTTP ${resp.status}` };
+    } catch (err) {
+      return { kept: false, reason: err.message };
+    }
+  }
+
   async send() {
     if (this.isSending || this.answering) return;
     const message = this.input.value.trim();
@@ -975,7 +1015,8 @@ class ChatPane {
     this.input.disabled = true;
     this.sendBtn.disabled = true;
     this.sendBtn.textContent = 'Thinking...';
-    session.transcript.push({ role: 'user', text: message });
+    const userRow = { role: 'user', text: message };
+    session.transcript.push(userRow);
     const assistantEntry = { role: 'assistant', text: '' };
     session.transcript.push(assistantEntry);
     runStore.started(session.id);
@@ -986,6 +1027,8 @@ class ChatPane {
     const idle = createIdleGuard(controller, {
       stillRunning: async () => (await fetchJson(`api/chat/${encodeURIComponent(session.id)}/questions`)).busy === true,
     });
+    let kept = false; // true once the server has kept this message to send after the running reply
+    const clientId = newClientId(); // made once: the second post of this message reuses it
     try {
       // Accept: text/event-stream is REQUIRED here, not cosmetic -- the host dashboard's
       // generic plugin proxy (routes/plugin_proxy.py) only takes its true streaming
@@ -1075,7 +1118,21 @@ class ChatPane {
       if (e.message.includes('already running') && !this.input.value) {
         this.input.value = message;
         typedText.keep(session.id, message);
+        const posted = await this.postWaiting(session, message, clientId, controller.signal);
+        if (posted.kept) {
+          kept = true;
+          this.input.value = '';
+          typedText.keep(session.id, '');
+          const i = session.transcript.indexOf(userRow);
+          if (i !== -1) session.transcript.splice(i, 1);
+          const j = session.transcript.indexOf(assistantEntry);
+          if (j !== -1) session.transcript.splice(j, 1);
+          session.waitingMessages = (session.waitingMessages || []).concat([{ clientId, text: message, state: 'waiting', error: '' }]);
+        } else {
+          e = new Error(posted.reason);
+        }
       }
+      if (!kept) {
       showToast('Chat message failed: ' + e.message);
       // The server persists stream errors into the transcript; re-read it so the saved
       // entry shows. If it couldn't (dropped connection, server down) keep the local
@@ -1091,6 +1148,7 @@ class ChatPane {
       } else {
         assistantEntry.text = (assistantEntry.text ? assistantEntry.text + '\n\n' : '') + 'Error: ' + e.message;
         assistantEntry.error = true;
+      }
       }
     } finally {
       idle.stop(); // no idle timer outlives the request, on any exit

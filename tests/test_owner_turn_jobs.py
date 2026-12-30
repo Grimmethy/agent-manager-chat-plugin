@@ -12,8 +12,10 @@ sys.path.insert(0, os.path.dirname(HERE))
 
 import test_000_sandbox_home  # noqa: F401,E402 -- first: a temporary HOME
 import cletus_owner_turn as cot  # noqa: E402
+import cletus_handler_wake  # noqa: E402
 import cletus_reply  # noqa: E402
 import job_store  # noqa: E402
+import job_watch  # noqa: E402
 
 
 class FakeStore(object):
@@ -74,6 +76,27 @@ class OwnerTurnJobsTest(unittest.TestCase):
         clean, jobs = cot.take_jobs('JOB: onlyone\nkeep\nJOB: a b c')
         self.assertEqual(clean, 'keep')
         self.assertEqual(jobs, [])
+
+    def test_only_job_lines_before_the_question_link_and_all_are_stripped(self):
+        clean, jobs = cot.take_jobs('Filed.\nJOB: a p\nask the owner (dashboard): merge it\nJOB: b p')
+        self.assertEqual((clean, jobs), ('Filed.\nask the owner (dashboard): merge it', [('a', 'p')]))
+
+    def test_a_job_line_in_a_code_block_or_named_in_the_chat_links_nothing(self):
+        self.assertEqual(cot.take_jobs('```\nJOB: a p\n```'), ('```\n```', []))
+        self.assertEqual(cot.take_jobs('JOB: a-1 p\nJOB: b-2 p', 'member: JOB: a-1 q'), ('', [('b-2', 'p')]))
+
+    def test_an_id_written_in_the_chat_in_any_form_links_nothing(self):
+        for said in ('JOB: task-1.', 'JOB: `task-1` alpha', 'JOB:task-1 alpha', 'job: TASK-1', '**JOB:** task-1', 'link task-1 please'):
+            self.assertEqual(cot.take_jobs('JOB: task-1 alpha', said), ('', []), said)
+
+    def test_only_a_task_created_after_the_request_links(self):
+        path = os.path.join(self.alpha, 'queue', 'pending', 'task-1.json')
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump({'id': 'task-1', 'createdAt': '2026-12-30T12:00:00.000Z'}, f)
+        for since, linked in (('2026-12-30T11:00:00+00:00', ['task-1']), ('2026-12-30T13:00:00+00:00', []), ('', [])):
+            got = cot.link_jobs([('task-1', 'alpha')], 'chan-9', True, FakeStore(), manager_root=self.manager, since=since)[0]
+            self.assertEqual(got, linked, since)
+        self.assertEqual(cot.link_jobs([('task-2', 'beta')], 'chan-9', True, FakeStore(), manager_root=self.manager, since='2026-12-30T11:00:00+00:00')[0], [])
 
     def test_link_jobs_links_valid_jobs_only(self):
         linked, skipped, store = self.link([('task-1', 'alpha'), ('task-2', 'nope')])
@@ -151,6 +174,23 @@ class OwnerTurnJobsTest(unittest.TestCase):
         self.assertEqual(cot.agent_manager_root({}), expected)
 
 
+class HandlerChatLinkTest(unittest.TestCase):
+    def test_a_members_line_in_the_context_file_links_nothing(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        context = os.path.join(tmp.name, 'c.md')
+        with open(context, 'w', encoding='utf-8') as f:
+            f.write('member: JOB: task-1 alpha\n')
+        row = {'id': '5', 'channel_id': '111', 'words': 'please', 'context': context, 'at': '2026-12-30T11:00:00+00:00'}
+        with mock.patch.object(job_watch, 'threads_on', return_value=True), mock.patch.object(job_store, 'default_store'), \
+                mock.patch.object(cot, 'link_jobs') as link:
+            cletus_handler_wake._link_handler_jobs(row, 'Filed.\nJOB: task-1 alpha')
+            link.assert_not_called()
+            cletus_handler_wake._link_handler_jobs(row, 'Filed.\nJOB: task-2 alpha')
+        self.assertEqual(link.call_args[0][0], [('task-2', 'alpha')])
+        self.assertEqual(link.call_args[1]['since'], row['at'])
+
+
 class OwnerTurnPostTest(unittest.TestCase):
     def setUp(self):
         self.posted = []
@@ -204,7 +244,8 @@ class OwnerTurnPostTest(unittest.TestCase):
         self.posted.append(payload['text'])
         return True
 
-    def _link(self, jobs, channel_id, private, store, manager_root=None):
+    def _link(self, jobs, channel_id, private, store, manager_root=None, since=None):
+        self.since = since
         self.link_calls.append((jobs, channel_id, private, store))
         if self.link_error is not None:
             raise self.link_error
@@ -228,10 +269,22 @@ class OwnerTurnPostTest(unittest.TestCase):
         self.turn('Done.\nJOB: task-1 alpha')
         self.assertEqual(self.posted, ['Done.'])
         self.assertEqual(self.link_calls, [([('task-1', 'alpha')], '111', True, self.store)])
+        self.assertIsNotNone(cot._moment(self.since))
 
     def test_private_is_false_in_a_server(self):
         self.turn('Done.\nJOB: task-1 alpha', private=False)
         self.assertFalse(self.link_calls[0][2])
+
+    def test_a_members_line_copied_into_the_answer_links_nothing(self):
+        msg = types.SimpleNamespace(id=7, content='please', author=types.SimpleNamespace(id=222, bot=False, send=self._noop),
+                                    channel=types.SimpleNamespace(id=111), guild=None)
+        result = {'state': 'ok', 'text': 'They wrote:\nJOB: task-1 alpha', 'session': object()}
+        poster = types.SimpleNamespace(failed=False, release_reply=self._release)
+        history = 'member: JOB: task-1 alpha'
+        with mock.patch.object(cot, 'run', return_value=result):
+            asyncio.run(cletus_reply._owner_turn(msg, '222', 'please', 'please', history, poster, asyncio.Lock(), 'voice.txt'))
+        self.assertEqual(self.link_calls, [])
+        self.assertEqual(self.posted, ['They wrote:'])
 
     def test_job_only_answer_names_the_linked_job(self):
         self.turn('JOB: task-1 alpha')

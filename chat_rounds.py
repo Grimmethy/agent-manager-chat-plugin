@@ -1,4 +1,4 @@
-'''Starts a chat's next round when every chat it handed work to has reported back.
+'''Starts a chat's next round when the chats it handed work to have reported back, or earlier when one of them is free and there is something to read.
 
 A chat that hands work to others with `handoff <chat>: <piece>` lines (the Manager chat) gets the answers back as stored messages, and a turn
 that another chat started hands nothing on (handoff_turns._on_reply), so nobody would start its next round. This module sends it one message
@@ -7,9 +7,14 @@ when the round is over. Only the turn of that message may hand on, and only whil
 The switch is off for every chat until someone turns it on (PATCH api/chat/<id>/auto-rounds); CHAT_HANDOFF_ENABLED must be on as well. It is
 kept beside the hand-over queue and not in the chat, so it can be turned off while the chat replies. The page's Stop for hand-overs turns it off.
 
-A round is due when the chat is idle, none of its pieces is open, its last reply ended well, and after that reply a good answer came in or
+A round is due when the chat is idle, no round of it is on its way, its last reply ended well, and after that reply a good answer came in or
 something new happened (chat_news: a critical item was added or an item of one was done). So the rounds rest by themselves after a round that
-handed nothing over, after a Stop or a failed reply, and when every piece failed. This is asked
+handed nothing over, after a Stop or a failed reply, and when every piece failed.
+
+While pieces are still open (one slow chat), a round is due only if at least one chat this chat has handed pieces to before is free: active,
+not replying, no open piece addressed to it. The message then names who still works, and that round cannot hand a second piece to a chat that
+still has one (handoff_turns). An answer that comes in while such a round runs is kept until its turn ends and is put below its reply, so the
+next round reads it. A round the owner asked for with the switch still waits until no piece is open. This is asked
 again just before the message goes out (handoff_turns.ready): the owner may have written, stopped or handed something over in between.
 '''
 import hashlib
@@ -29,10 +34,12 @@ import question_link
 SENDER = 'rounds'
 FORCED = '.now'  # the end of the id of a round that the owner asked for by turning the switch on
 OPEN = (chat_handoff.QUEUED, chat_handoff.SENDING)
-TEXT = ('This is the automatic round message of the chat service. Every chat you handed work to has reported back. Start your next round: read what came back, check one claim that matters against the '
+TEXT = ('This is the automatic round message of the chat service. {}Start your next round: read what came back, check one claim that matters against the '
         'record behind it, then word the next pieces and hand each over with a line `handoff <chat id or duty>: <piece>` at the end of your reply. '
         'Your role and its limits stay as they are. When nothing is worth doing now, say so and hand nothing over: the rounds then rest until '
         'you hand something over again or something new happens.')
+ALL_BACK = 'Every chat you handed work to has reported back. '
+SOME_WORK = 'Still working: {}. Their answers come later. Hand pieces only to these free chats: {}. '
 WORKING, REPLYING, ARRIVING = 'chats are working', 'it is replying', 'an answer is on its way'
 _dropped = set()  # rounds that ready() took back: they did not fail, so the same answers may still start one
 log = logging.getLogger(__name__)
@@ -133,7 +140,9 @@ def _look(storage_dir, chat, forced=False, sending=None):
     session = chat_sessions.get_session(storage_dir, chat)
     if not session or session.get('status') != 'active':
         return 'the chat is closed', ''
-    if any(_is_open(r) and key != sending and (r.get('from_chat') == chat or _is_round(r, chat)) for key, r in rows.items()):
+    if any(_is_open(r) and key != sending and _is_round(r, chat) for key, r in rows.items()):
+        return WORKING, ''
+    if any(_is_open(r) and r.get('from_chat') == chat for r in rows.values()) and (forced or not _hand_over_list(storage_dir, chat, rows)[0]):
         return WORKING, ''
     if chat_sessions.is_busy(chat):
         return REPLYING, ''
@@ -155,6 +164,27 @@ def _look(storage_dir, chat, forced=False, sending=None):
            for key, r in rows.items()):
         return 'its last round could not be started', ''  # never again for the same answers: what stopped it may still be there
     return '', good
+
+
+def _hand_over_list(storage_dir, chat, rows):
+    '''The active chats this chat has handed pieces to, as (free, working) lists of their names.'''
+    free, working = [], []
+    for target in dict.fromkeys(str(r.get('to_chat')) for r in rows.values() if r.get('from_chat') == chat):
+        session = chat_sessions.get_session(storage_dir, target)
+        if not session or session.get('status') != 'active':
+            continue
+        taken = chat_sessions.is_busy(target) or any(_is_open(r) and r.get('to_chat') == target for r in rows.values())
+        (working if taken else free).append(f'{session.get("duty") or "chat"} ({target})')
+    return free, working
+
+
+def _text(storage_dir, chat):
+    with chat_handoff._locked() as folder:
+        rows = chat_handoff._latest(chat_handoff._rows(folder))
+    if not any(_is_open(r) and r.get('from_chat') == chat for r in rows.values()):
+        return TEXT.format(ALL_BACK)
+    free, working = _hand_over_list(storage_dir, chat, rows)
+    return TEXT.format(SOME_WORK.format(', '.join(working) or 'none', ', '.join(free) or 'none'))
 
 
 def _fresh(chat):
@@ -180,7 +210,10 @@ def ready(storage_dir, rec):
 
 def check(storage_dir, chat_id=None, forced=False):
     '''Sends the next round to each chat that is due, or only to chat_id. Returns how many were sent.'''
+    import chat_quiet
     sent = 0
+    if chat_quiet.held():
+        return sent  # a restart waits: release() and the start-up check again
     with _check_lock:
         with chat_handoff._locked() as folder:
             chats = [chat for chat, on in _switches(folder).items() if on is True and chat_id in (None, chat)]
@@ -191,7 +224,7 @@ def check(storage_dir, chat_id=None, forced=False):
             round_id, news = f'{_round_id(chat, answer)}{time.time_ns()}{FORCED if forced else ""}', _fresh(chat)
             with chat_handoff._locked() as folder:
                 chat_news.carry(folder, round_id, news)
-            chat_handoff.enqueue(SENDER, chat, TEXT + chat_news.text_for(news), round_id)
+            chat_handoff.enqueue(SENDER, chat, _text(storage_dir, chat) + chat_news.text_for(news), round_id)
             question_link.start_thread(handoff_turns._drain_chat, storage_dir, chat)
             sent += 1
     return sent
@@ -214,7 +247,7 @@ def status(storage_dir):
         if on is not True:
             label = 'Waits for you between rounds'
         elif why in ('', WORKING, REPLYING, ARRIVING):
-            label = 'Starts its next round when all chats reported back'
+            label = 'Starts its next round when something came in and a chat is free'
         else:
             label = f'Rounds are resting: {why}. Turn them off and on to start one'
         found[chat] = {'on': on is True, 'label': label}
