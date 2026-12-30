@@ -1,0 +1,110 @@
+'''Job store: which pipeline task belongs to which Discord request, and its thread.
+
+JobStore(path) keeps every job in one JSON file. job_id is the task id.
+The methods job_threads.handle_task_event calls are:
+  get_thread_id(job_id), set_thread_id(job_id, thread_id), record_thread_error(job_id, reason)
+Every write goes to a temp file in the same directory, is fsynced, then os.replace()d
+onto the store file, under one lock. A damaged store file raises ValueError on open
+and is never overwritten, because no JobStore object exists to write it.
+'''
+import copy
+import datetime
+import json
+import os
+import tempfile
+import threading
+
+COMMENT_KINDS = ('owner', 'member')
+
+
+class JobStore(object):
+    def __init__(self, path):
+        self._path = path
+        self._lock = threading.Lock()
+        self._jobs = self._load()
+
+    def _load(self):
+        if not os.path.exists(self._path):
+            return {}
+        with open(self._path, 'r', encoding='utf-8') as fh:
+            raw = fh.read()
+        data = json.loads(raw)  # ValueError on a damaged file
+        if not isinstance(data, dict) or not isinstance(data.get('jobs'), dict):
+            raise ValueError('job store file has an unexpected layout: %s' % self._path)
+        return data['jobs']
+
+    def _write(self, jobs):
+        directory = os.path.dirname(os.path.abspath(self._path))
+        os.makedirs(directory, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(dir=directory, prefix='.job_store-', suffix='.tmp')
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8') as fh:
+                json.dump({'jobs': jobs}, fh, indent=2, sort_keys=True)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_path, self._path)
+        except BaseException:
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+            raise
+        self._jobs = jobs
+
+    @staticmethod
+    def _require(jobs, job_id):
+        if job_id not in jobs:
+            raise KeyError('no job with id %r' % (job_id,))
+        return jobs[job_id]
+
+    def link(self, task_id, project, source_channel_id, private):
+        with self._lock:
+            if task_id in self._jobs:
+                return
+            jobs = copy.deepcopy(self._jobs)
+            jobs[task_id] = {
+                'job_id': task_id,
+                'project': project,
+                'source_channel_id': source_channel_id,
+                'private': bool(private),
+                'thread_id': None,
+                'thread_error': None,
+                'comments': [],
+            }
+            self._write(jobs)
+
+    def by_task(self, task_id):
+        with self._lock:
+            job = self._jobs.get(task_id)
+            return copy.deepcopy(job) if job is not None else None
+
+    def get_thread_id(self, job_id):
+        with self._lock:
+            job = self._jobs.get(job_id)
+            return job['thread_id'] if job is not None else None
+
+    def set_thread_id(self, job_id, thread_id):
+        with self._lock:
+            jobs = copy.deepcopy(self._jobs)
+            self._require(jobs, job_id)['thread_id'] = thread_id
+            self._write(jobs)
+
+    def record_thread_error(self, job_id, reason):
+        with self._lock:
+            jobs = copy.deepcopy(self._jobs)
+            self._require(jobs, job_id)['thread_error'] = reason
+            self._write(jobs)
+
+    def add_comment(self, job_id, author_id, text, kind):
+        if kind not in COMMENT_KINDS:
+            raise ValueError('comment kind must be one of %s, got %r' % (COMMENT_KINDS, kind))
+        with self._lock:
+            jobs = copy.deepcopy(self._jobs)
+            job = self._require(jobs, job_id)
+            job['comments'].append({
+                'author_id': author_id,
+                'text': text,
+                'kind': kind,
+                'timestamp': datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            })
+            self._write(jobs)
