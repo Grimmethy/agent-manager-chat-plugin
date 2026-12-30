@@ -76,6 +76,26 @@ class CletusUrlTests(unittest.TestCase):
         self.assertEqual(chat_url, "http://localhost:11434/api/chat")
         self.assertEqual(gen_url, "http://localhost:11434/api/generate")
 
+    def test_chat_url_is_exact_with_env_override(self):
+        with mock.patch.dict(os.environ, {"OLLAMA_URL": "http://new-host.test:9999"}, clear=False):
+            self._post_chat()
+        self.assertEqual(self.urls[-1], "http://new-host.test:9999/api/chat")
+
+    def test_generate_url_is_exact_with_env_override(self):
+        with mock.patch.dict(os.environ, {"OLLAMA_URL": "http://new-host.test:9999"}, clear=False):
+            self._generate()
+        self.assertEqual(self.urls[-1], "http://new-host.test:9999/api/generate")
+
+    def test_each_call_rereads_env(self):
+        with mock.patch.dict(os.environ, {"OLLAMA_URL": "http://host-a.test:1111"}, clear=False):
+            self._post_chat()
+            self._generate()
+        with mock.patch.dict(os.environ, {"OLLAMA_URL": "http://host-b.test:2222"}, clear=False):
+            self._post_chat()
+            self._generate()
+        self.assertEqual(self.urls[2], "http://host-b.test:2222/api/chat")
+        self.assertEqual(self.urls[3], "http://host-b.test:2222/api/generate")
+
     def test_both_paths_resolve_same_scheme_and_host(self):
         with mock.patch.dict(os.environ, {"OLLAMA_URL": "http://same-host.test:7777"}, clear=False):
             self._post_chat()
