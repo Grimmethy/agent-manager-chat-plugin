@@ -10,6 +10,7 @@ import sys
 import threading
 from pathlib import Path
 
+import chat_quiet
 import chat_sessions
 
 NOTE = ('Written while your previous reply was still running, before its writer had seen it. '
@@ -70,7 +71,7 @@ def _send(storage_dir, chat_id):
     with _lock:
         rows = _read(storage_dir, chat_id)
         row = next((r for r in rows if r.get('state') == WAITING), None)
-        if row is None or chat_sessions.is_busy(chat_id):
+        if row is None or chat_sessions.is_busy(chat_id) or chat_quiet.held():
             return
         row['state'] = SENDING
         _write(storage_dir, chat_id, rows)
@@ -85,8 +86,10 @@ def _send(storage_dir, chat_id):
     except Exception as e:  # noqa: BLE001 -- the owner sees the failed row with its text
         print(f'[chat-waiting] {type(e).__name__}: {e}', file=sys.stderr, flush=True)
         _set(storage_dir, chat_id, client_id, FAILED, error=str(e))
+        chat_quiet.check()
         return
     _set(storage_dir, chat_id, client_id, SENT)
+    chat_quiet.check()  # the turn ended before the row was marked
     _send(storage_dir, chat_id)
 
 
@@ -110,6 +113,14 @@ def cancel_for_chat(storage_dir, chat_id):
         if cancelled:
             _write(storage_dir, chat_id, rows)
     return cancelled
+
+
+def sending(storage_dir):
+    '''The chats with a kept message being sent now.'''
+    folder = Path(storage_dir) / 'waiting'
+    if not folder.is_dir():
+        return set()
+    return {p.stem for p in folder.glob('*.json') if any(r.get('state') == SENDING for r in _read(storage_dir, p.stem))}
 
 
 def replay_on_start(storage_dir):

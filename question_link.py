@@ -21,6 +21,7 @@ import time
 import uuid
 from pathlib import Path
 
+import chat_quiet
 import chat_sessions
 import item_chats
 import question_ask
@@ -238,7 +239,7 @@ def deliver(storage_dir: Path, chat_id: str, skip=()):
         if not session or session.get("status") != "active":
             _update(storage_dir, chat_id, row["localId"], error="this chat is closed")
             return
-        if chat_sessions.is_busy(chat_id):
+        if chat_sessions.is_busy(chat_id) or chat_quiet.held():
             return
         _delivering.add(chat_id)
     notify(chat_id)  # after the mark, so a screen that reads now is told a reply is running
@@ -271,6 +272,7 @@ def _answer_turn(storage_dir: Path, chat_id: str, row: dict, skip: tuple):
             chat_sessions._clear_stop_event(chat_id)
         with _lock:
             _delivering.discard(chat_id)
+        chat_quiet.check()
     if busy:
         if not chat_sessions.is_busy(chat_id):  # it ended while this thread still held the chat, so its own call did nothing
             deliver(storage_dir, chat_id, skip)

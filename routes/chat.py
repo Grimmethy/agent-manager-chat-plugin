@@ -328,6 +328,18 @@ def api_chat_stop(session_id):
     abort(404)
 
 
+@chat_bp.route("/api/chat/restart-when-quiet", methods=["GET", "POST", "DELETE"])
+def api_chat_restart_when_quiet():
+    """POST: hold every self-starting turn and restart the plugin when the running ones end (202). GET: what it waits for. DELETE: give up and start what waited."""
+    import chat_quiet
+    from app import CHAT_STORAGE_DIR
+    if request.method == "POST":
+        return jsonify(chat_quiet.hold(CHAT_STORAGE_DIR)), 202
+    if request.method == "DELETE":
+        chat_quiet.release()
+    return jsonify(chat_quiet.status())
+
+
 @chat_bp.route("/api/chat/handoffs", methods=["GET"])
 def api_chat_handoffs():
     """The chat-to-chat handoff switch and how many pieces are waiting (the chat page's Handoffs line)."""
