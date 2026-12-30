@@ -186,6 +186,46 @@ class OllamaClientBaseUrl(unittest.TestCase):
             ollama_client.generate("p")
         self.assertEqual(seen["url"], "http://example.test:9999/api/generate")
 
+    def test_base_url_ignores_stale_module_constant(self):
+        # Mutant: base_url() returning the import-time OLLAMA_URL constant must fail here.
+        with mock.patch.object(ollama_client, "OLLAMA_URL", "http://stale.test:1"), \
+                mock.patch.dict(os.environ, {"OLLAMA_URL": "http://fresh.test:2"}, clear=True):
+            self.assertEqual(ollama_client.base_url(), "http://fresh.test:2")
+
+    def test_base_url_default_ignores_stale_module_constant(self):
+        # Mutant: a wrong default, or a constant-based default, must fail here (env unset).
+        with mock.patch.object(ollama_client, "OLLAMA_URL", "http://stale.test:1"), \
+                mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(ollama_client.base_url(), "http://localhost:11434")
+
+    def test_generate_url_ignores_stale_module_constant(self):
+        # Mutant: generate() building its URL from the module constant must fail here.
+        seen = {}
+
+        def fake_urlopen(req, timeout=None):
+            seen["url"] = req.full_url
+            return _Resp(json.dumps({"response": "ok"}).encode("utf-8"))
+
+        with mock.patch.object(ollama_client, "OLLAMA_URL", "http://stale.test:1"), \
+                mock.patch.dict(os.environ, {"OLLAMA_URL": "http://fresh.test:2", "LOCAL_MODEL": "m"}, clear=True), \
+                mock.patch("urllib.request.urlopen", fake_urlopen):
+            ollama_client.generate("p")
+        self.assertEqual(seen["url"], "http://fresh.test:2/api/generate")
+
+    def test_generate_default_url_when_env_unset(self):
+        # With OLLAMA_URL unset, generate() must post to the default server, not a stale constant.
+        seen = {}
+
+        def fake_urlopen(req, timeout=None):
+            seen["url"] = req.full_url
+            return _Resp(json.dumps({"response": "ok"}).encode("utf-8"))
+
+        with mock.patch.object(ollama_client, "OLLAMA_URL", "http://stale.test:1"), \
+                mock.patch.dict(os.environ, {"LOCAL_MODEL": "m"}, clear=True), \
+                mock.patch("urllib.request.urlopen", fake_urlopen):
+            ollama_client.generate("p")
+        self.assertEqual(seen["url"], "http://localhost:11434/api/generate")
+
     def test_module_constant_still_importable(self):
         self.assertTrue(hasattr(ollama_client, "OLLAMA_URL"))
         self.assertIsInstance(ollama_client.OLLAMA_URL, str)
