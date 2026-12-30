@@ -102,14 +102,61 @@ class ChatRoundsTest(unittest.TestCase):
         self.script = {self.manager: [f'handoff {self.one}: a\nhandoff {self.two}: b'], self.two: [self.held(0)]}
         self.say()
         self.wait(lambda: any(r['to_chat'] == self.one and r['state'] == 'sent' for r in self.rows()))
-        time.sleep(0.3)
-        self.assertEqual(self.rounds(), [])  # one of the two still works
+        self.wait(lambda: self.rounds())
         self.settle()
-        self.assertEqual(self.rounds(), [(2, 0)])
+        self.assertEqual(self.rounds(), [(1, 1), (2, 0)])
         chat_rounds.check(self.storage)  # as after a restart
         self.settle()
-        self.assertEqual(len(self.rounds()), 1)  # it handed nothing over, so the rounds rest
+        self.assertEqual(len(self.rounds()), 2)  # it handed nothing over, so the rounds rest
         self.assertIn('resting', self.label()['label'])
+
+    def round_texts(self):
+        stored = chat_sessions._read_session(self.storage, self.manager)['transcript']
+        return [row['text'] for row in stored if row.get('role') == 'user' and chat_rounds.TEXT[:40] in row.get('text', '')]
+
+    def start_with_one_slow_chat(self, *replies):
+        self.on()
+        self.script = {self.manager: [f'handoff {self.one}: a\nhandoff {self.two}: b', *replies], self.two: [self.held(0)]}
+        self.say()
+
+    def test_one_slow_chat_does_not_hold_up_the_round(self):
+        self.start_with_one_slow_chat()
+        self.wait(lambda: self.rounds())
+        time.sleep(0.3)
+        self.assertEqual(self.rounds(), [(1, 1)])  # once, while the second chat still works
+        text = self.round_texts()[0]
+        self.assertIn(f'Still working: chat ({self.two}).', text)
+        self.assertIn(f'free chats: chat ({self.one}).', text)
+        self.settle()
+        self.assertEqual(self.rounds(), [(1, 1), (2, 0)])  # its answer starts the next one
+
+    def test_a_round_beside_a_slow_chat_gives_it_no_second_piece(self):
+        self.start_with_one_slow_chat(f'handoff {self.two}: again\nhandoff {self.one}: c\nhandoff {self.one}: d')
+        self.wait(lambda: self.log.count(self.one) == 2)
+        time.sleep(0.3)
+        self.assertEqual([(r['to_chat'], r['text']) for r in self.rows() if r['from_chat'] == self.manager],
+                         [(self.one, 'a'), (self.two, 'b'), (self.one, 'c')])
+        stored = chat_sessions._read_session(self.storage, self.manager)['transcript']
+        self.assertEqual(sum('still has your earlier piece' in row.get('text', '') for row in stored), 2)
+
+    def test_an_answer_that_comes_in_during_such_a_round_is_read_by_the_next(self):
+        def while_the_slow_one_ends():
+            self.gates[0].set()
+            self.wait(lambda: sum(1 for r in self.rows() if r['state'] == 'sent' and r['from_chat'] == self.manager) == 2)
+            self.assertEqual(self.open_pieces(), 0)
+            return 'nothing to hand over'
+        self.start_with_one_slow_chat(while_the_slow_one_ends)
+        self.wait(lambda: len(self.rounds()) == 2)
+        self.settle()
+        self.assertEqual(self.rounds(), [(1, 1), (2, 0)])
+        self.assertIn('Every chat you handed work to has reported back', self.round_texts()[1])
+
+    def test_no_round_while_no_chat_is_free(self):
+        self.on()
+        self.script = {self.manager: [f'handoff {self.one}: a\nhandoff {self.two}: b'], self.one: [self.held(0)], self.two: [self.held(1)]}
+        self.say()
+        self.wait(lambda: self.one in self.log and self.two in self.log)
+        self.assertEqual(chat_rounds.why_not(self.storage, self.manager), 'chats are working')
 
     def test_a_round_may_hand_on_and_is_followed_by_the_next(self):
         self.on()
@@ -156,7 +203,7 @@ class ChatRoundsTest(unittest.TestCase):
                 self.assertEqual(self.rounds(), [])
                 self.assertEqual([r['state'] for r in self.rows()][-1], 'failed')
 
-    def test_no_round_while_the_owners_own_turn_handed_over_more(self):
+    def test_one_round_after_the_owners_own_turn_handed_over_more(self):
         self.on()
 
         def owners_turn():
@@ -166,10 +213,11 @@ class ChatRoundsTest(unittest.TestCase):
         self.script = {self.manager: [f'handoff {self.one}: a', owners_turn], self.one: [self.held(0)], self.two: [self.held(1)]}
         self.say()
         self.say()
-        time.sleep(0.4)
-        self.assertEqual(self.rounds(), [])
+        self.wait(lambda: self.rounds())  # the first answer is in and that chat is free: the slow one does not hold it up
+        time.sleep(0.3)
+        self.assertEqual(self.rounds(), [(1, 1)])
         self.settle()
-        self.assertEqual(self.rounds(), [(2, 0)])
+        self.assertEqual(self.rounds(), [(1, 1), (2, 0)])
 
     def test_a_round_sees_every_answer_that_came_in_while_the_chat_was_busy(self):
         self.on()
