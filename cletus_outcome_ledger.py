@@ -5,6 +5,7 @@ text, and nothing here writes it. The ledger path is outcome_ledger_path from th
 '''
 import datetime
 import json
+import os
 import logging
 
 import cletus_discord_config as cdc
@@ -23,6 +24,7 @@ def record_outcome(message_id, outcome, reason):
     try:
         path = cdc.load()['outcome_ledger_path']
         line = json.dumps(record, ensure_ascii=False)
+        os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
         with open(path, 'a', encoding='utf-8') as f:
             f.write(line + '\n')
     except Exception as exc:

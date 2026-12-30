@@ -83,5 +83,35 @@ class OutcomeLedgerTests(unittest.TestCase):
         self.assertEqual(set_status.call_args[0][0], 'error')
 
 
+    def test_missing_ledger_folder_is_created_and_no_error_status(self):
+        nested_dir = os.path.join(self.root, 'not_yet_there')
+        nested_path = os.path.join(nested_dir, 'ledger.jsonl')
+        cfg = self._write_config('nested.toml', f'outcome_ledger_path = "{nested_path}"\n')
+        self.assertFalse(os.path.exists(nested_dir))
+        with mock.patch.dict(os.environ, {'CLETUS_DISCORD_CONFIG': cfg}):
+            with mock.patch.object(cdc, 'set_status') as set_status:
+                ledger.record_outcome('m1', 'did', 'frozen')
+        self.assertTrue(os.path.isdir(nested_dir))
+        with open(nested_path, encoding='utf-8') as f:
+            lines = f.read().splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(json.loads(lines[0])['message_id'], 'm1')
+        for call in set_status.call_args_list:
+            self.assertNotEqual(call[0][0], 'error')
+
+    def test_uncreatable_ledger_folder_sets_error_and_does_not_raise(self):
+        blocker = os.path.join(self.root, 'blocker_file')
+        with open(blocker, 'w', encoding='utf-8') as f:
+            f.write('not a folder\n')
+        bad_path = os.path.join(blocker, 'sub', 'ledger.jsonl')
+        cfg = self._write_config('uncreatable.toml', f'outcome_ledger_path = "{bad_path}"\n')
+        with mock.patch.dict(os.environ, {'CLETUS_DISCORD_CONFIG': cfg}):
+            with mock.patch.object(cdc, 'set_status') as set_status:
+                with self.assertLogs(LOG_NAME, level=logging.ERROR):
+                    ledger.record_outcome('m1', 'did', 'frozen')
+        set_status.assert_called_once()
+        self.assertEqual(set_status.call_args[0][0], 'error')
+
+
 if __name__ == '__main__':
     unittest.main()
