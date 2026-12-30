@@ -435,7 +435,7 @@ class AskTests(wake_tests.WakeTests):
         try:
             with mock.patch.object(cletus_approval_buttons, 'make_view', lambda *ids: ids):
                 offer(ask)
-                user.send.assert_awaited_once_with(cletus_asks.message(ask), view=cletus_asks.button_ids(ask))
+                user.send.assert_awaited_once_with(cletus_asks.message(ask), view=(*cletus_asks.button_ids(ask), cletus_asks.change_id(ask)))
                 user.send.side_effect = ValueError('refused')
                 with self.assertRaises(ValueError):
                     offer(ask)
