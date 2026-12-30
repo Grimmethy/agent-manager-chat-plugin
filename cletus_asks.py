@@ -26,6 +26,7 @@ import secrets
 import cletus_requests
 
 WAITING, UNSENT, APPROVED, REFUSED = 'waiting', 'unsent', 'approved', 'refused'
+CHANGED = 'changed'  # the owner asked for another text; the old question is closed and a new one is WAITING
 POSTED, NOT_POSTED = 'posted', 'approved, but perhaps not posted'  # what became of an approved text
 MAX_TEXT = 1700  # Discord's limit for a message is 2000, and the owner must see all of it
 HERE = 'the channel of the request'
@@ -35,7 +36,7 @@ _BLANK = re.compile('[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\uf
 log = logging.getLogger(__name__)
 _LINE = re.compile(r'^ask the owner \((.*?)\):[ \t]*(.*)$', re.I)
 _FENCE = re.compile(r'^\s*(`{3,}|~{3,})([^`]*)$')
-_ID = re.compile(r'ask1:([ad]):([0-9a-f]{16}):([0-9a-f]{16})')
+_ID = re.compile(r'ask1:([adc]):([0-9a-f]{16}):([0-9a-f]{16})')
 
 
 def notice(request_id, why):
@@ -81,6 +82,10 @@ def _locked():
         yield os.path.join(folder, 'asks.jsonl')
 
 
+def _path():
+    return os.path.join(cletus_requests.state_dir(), 'asks.jsonl')
+
+
 def _latest():
     return {row['id']: row for row in cletus_requests._lines('asks.jsonl') if isinstance(row.get('id'), str)}
 
@@ -100,10 +105,14 @@ def digest(ask):
     return hashlib.sha256(json.dumps([ask[key] for key in ('id', 'request', 'chat', 'place', 'channel', 'shown', 'text')]).encode()).hexdigest()[:16]
 
 
+def _new(request_id, chat_id, place, text, channel, shown):
+    return {'id': secrets.token_hex(8), 'request': str(request_id), 'chat': str(chat_id), 'place': place, 'channel': str(channel), 'shown': shown,
+            'text': text, 'state': WAITING}
+
+
 def add(request_id, chat_id, place, text, channel, shown):
     '''channel and shown: the id of the real channel, and its name as the owner reads it.'''
-    ask = {'id': secrets.token_hex(8), 'request': str(request_id), 'chat': str(chat_id), 'place': place, 'channel': str(channel), 'shown': shown,
-           'text': text, 'state': WAITING}
+    ask = _new(request_id, chat_id, place, text, channel, shown)
     with _locked() as path:
         _append(path, ask)
     return ask
@@ -163,6 +172,11 @@ def button_ids(ask):
     return f"ask1:a:{ask['id']}:{digest(ask)}", f"ask1:d:{ask['id']}:{digest(ask)}"
 
 
+def change_id(ask):
+    '''The button that asks for another text: ask1:c:<id>:<digest>.'''
+    return f"ask1:c:{ask['id']}:{ask['digest'] if 'digest' in ask else digest(ask)}"
+
+
 def is_ours(pressed_id):
     return isinstance(pressed_id, str) and pressed_id.startswith('ask1:')
 
@@ -173,26 +187,67 @@ def asked_id(pressed_id):
     return found and found.group(2)
 
 
-def press(pressed_id, account_id, owner_user_id):
-    '''One press: (the answered question or None, what to say). An answer is on disk before it counts, and a question is answered once.'''
+def _answerable(found, account_id, owner_user_id):
+    '''The question a button presses, or (None, why not). The checks every answer goes through: owner, digest, frozen, buttons on, still waiting, open. Call under the lock.'''
     import cletus_freeze_gate
     import cletus_handler_wake
-    found = _ID.fullmatch(pressed_id)
-    if found is None:
-        return None, 'I do not know this button.'
     if not owner_user_id or str(account_id) != str(owner_user_id):
         log.error('a button for question %s was pressed by another account', found.group(2))
         return None, 'Only the owner can answer this. Nothing was decided.'
+    ask = _latest().get(found.group(2))
+    if ask is None or digest(ask) != found.group(3):
+        return None, 'That question is gone or has changed. Nothing was decided.'
+    if cletus_freeze_gate.is_frozen() or not cletus_handler_wake.buttons_for(ask['chat']):
+        return None, 'I am not allowed to act right now. Nothing was decided.'
+    if ask['state'] != WAITING:
+        return None, f"Nothing was decided: this question is {ask['state']} already."
+    if ask['request'] not in {str(row.get('id')) for row in cletus_requests.open_requests()}:
+        return None, 'That request is closed. Nothing was decided.'
+    return ask, ''
+
+
+def press(pressed_id, account_id, owner_user_id, message=None):
+    '''One press: (the answered question or None, what to say). An answer is on disk before it counts, and a question is answered once.
+    message: stored on the answered row when given. Action c is not an answer and writes nothing.'''
+    found = _ID.fullmatch(pressed_id)
+    if found is None:
+        return None, 'I do not know this button.'
+    if found.group(1) == 'c':
+        return None, 'A change is not a yes or a no: nothing was decided.'
     with _locked() as path:
-        ask = _latest().get(found.group(2))
-        if ask is None or digest(ask) != found.group(3):
-            return None, 'That question is gone or has changed. Nothing was decided.'
-        if cletus_freeze_gate.is_frozen() or not cletus_handler_wake.buttons_for(ask['chat']):
-            return None, 'I am not allowed to act right now. Nothing was decided.'
-        if ask['state'] != WAITING:
-            return None, f"Nothing was decided: this question is {ask['state']} already."
-        if ask['request'] not in {str(row.get('id')) for row in cletus_requests.open_requests()}:
-            return None, 'That request is closed. Nothing was decided.'
+        ask, why = _answerable(found, account_id, owner_user_id)
+        if ask is None:
+            return None, why
         ask = dict(ask, state=APPROVED if found.group(1) == 'a' else REFUSED, by=str(account_id))
+        if message is not None:
+            ask = dict(ask, message=message)
         _append(path, ask)
     return ask, 'Approved.' if ask['state'] == APPROVED else 'Refused. It will not be posted.'
+
+
+def apply_change(pressed_id, account_id, owner_user_id, message):
+    '''A change: (the new question or None, what to say). The old question becomes CHANGED under the lock; the new WAITING question is stored after the lock is released.
+    The same checks as press run first, and the new text must pass by_button and the sharing filter before anything is written.'''
+    import outgoing_filter
+    found = _ID.fullmatch(pressed_id or '')
+    if found is None or found.group(1) != 'c':
+        return None, 'I do not know this button.'
+    text = (message or '').replace('\r\n', '\n').replace('\r', '\n').replace('\n', '\\n')
+    with _locked() as path:
+        ask, why = _answerable(found, account_id, owner_user_id)
+        if ask is None:
+            return None, why
+        if not by_button(ask['place'], text):
+            return None, 'That text cannot be shown whole in one channel. Nothing was decided.'
+        if outgoing_filter.check(text).blocked:
+            return None, 'That text is held back by the sharing filter. Nothing was decided.'
+        _append(path, dict(ask, state=CHANGED, by=str(account_id)))
+    new = _new(ask['request'], ask['chat'], ask['place'], text, ask['channel'], ask['shown'])
+    try:
+        _append(_path(), new)
+    except Exception:
+        with _locked() as path:
+            if (_latest().get(ask['id']) or {}).get('state') == CHANGED:
+                _append(path, dict(ask, state=WAITING))
+        raise
+    return new, 'Changed. The new text is waiting for the owner.'
