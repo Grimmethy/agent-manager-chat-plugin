@@ -82,6 +82,47 @@ class JobStoreTest(unittest.TestCase):
         job = job_store.JobStore(self.path).by_task('T1')
         self.assertEqual(job['thread_error'], 'Missing Permissions')
 
+    def test_reopen_keeps_private_true(self):
+        store = job_store.JobStore(self.path)
+        store.link('T2', 'proj', 'chan-9', True)
+        job = job_store.JobStore(self.path).by_task('T2')
+        self.assertIsNotNone(job)
+        self.assertIs(job['private'], True)
+
+    def test_relink_does_not_overwrite_channel_or_private(self):
+        store = job_store.JobStore(self.path)
+        store.link('T1', 'proj', 'chan-9', False)
+        store.link('T1', 'other', 'chan-1', True)
+        job = job_store.JobStore(self.path).by_task('T1')
+        self.assertEqual(job['source_channel_id'], 'chan-9')
+        self.assertIs(job['private'], False)
+        self.assertEqual(job['project'], 'proj')
+
+    def test_get_thread_id_none_when_unset(self):
+        store = job_store.JobStore(self.path)
+        store.link('T1', 'proj', 'chan-9', False)
+        self.assertIsNone(store.get_thread_id('T1'))
+        self.assertIsNone(job_store.JobStore(self.path).get_thread_id('T1'))
+
+    def test_by_thread_finds_linked_job(self):
+        store = job_store.JobStore(self.path)
+        store.link('T1', 'proj', 'chan-9', False)
+        store.set_thread_id('T1', 'thread-5')
+        job = job_store.JobStore(self.path).by_thread('thread-5')
+        self.assertIsNotNone(job)
+        self.assertEqual(job['job_id'], 'T1')
+        self.assertIsNone(store.by_thread('nope'))
+
+    def test_comments_append_in_order(self):
+        store = job_store.JobStore(self.path)
+        store.link('T1', 'proj', 'chan', False)
+        store.add_comment('T1', 'u1', 'first', 'owner')
+        store.add_comment('T1', 'u2', 'second', 'member')
+        job = job_store.JobStore(self.path).by_task('T1')
+        self.assertEqual(len(job['comments']), 2)
+        self.assertEqual([c['text'] for c in job['comments']], ['first', 'second'])
+        self.assertEqual([c['kind'] for c in job['comments']], ['owner', 'member'])
+
 
 class DefaultStoreTest(unittest.TestCase):
     def setUp(self):
