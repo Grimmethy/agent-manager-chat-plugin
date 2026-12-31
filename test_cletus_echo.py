@@ -356,5 +356,17 @@ class ModeBranchTests(unittest.TestCase):
         self.assertEqual(len(generate.calls), 1)
 
 
+class BoundaryTests(unittest.TestCase):
+    def test_a_three_word_message_is_not_echoed_back_and_a_four_word_one_is(self):
+        self.assertEqual(echo.strip_echo('check the queue\n\nAll quiet.', 'check the queue'), 'check the queue\n\nAll quiet.')
+        self.assertEqual(echo.strip_echo('check the queue now\n\nAll quiet.', 'check the queue now'), 'All quiet.')
+
+    def test_a_short_reply_said_before_is_allowed_again(self):
+        generate = model('Yes, will do.')
+        result = echo.guard(generate, 'will you do it?', own('Yes, will do.'))('X\n\nCletus:', num_predict=5)['response']
+        self.assertEqual(result, 'Yes, will do.')
+        self.assertEqual(len(generate.calls), 1)
+
+
 if __name__ == '__main__':
     unittest.main()
