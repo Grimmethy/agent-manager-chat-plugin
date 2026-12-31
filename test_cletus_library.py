@@ -35,6 +35,7 @@ class Library(unittest.TestCase):
             self.write(name + '.package', '')
         self.config = self.write('library.toml', f'command="{self.fake}"\nregistry="r"\npackages="{self.tmp}"\nroots=["ff=x"]\n')
         self.prompts = []
+        self.num_predicts = []
 
     def write(self, name, text):
         path = os.path.join(self.tmp, name)
@@ -47,6 +48,7 @@ class Library(unittest.TestCase):
 
         def generate(prompt, num_predict=0):
             self.prompts.append(prompt)
+            self.num_predicts.append(num_predict)
             return {'response': next(answers)}
         return lib.wrap(generate, member, room, config or self.config)('Q\n\nCletus:', num_predict=5)['response']
 
@@ -66,6 +68,22 @@ class Library(unittest.TestCase):
     def test_a_members_near_match_to_an_owner_only_slug_opens_nothing(self):
         self.assertEqual(self.ask(['READ: ff/privat', 'Nothing.'], member=True), 'Nothing.')
         self.assertNotIn('TEXT OF ff/private', ''.join(self.prompts))
+
+    def test_a_members_exact_owner_only_slug_opens_nothing(self):
+        self.assertEqual(self.ask(['READ: ff/private', 'Nothing.'], member=True), 'Nothing.')
+        self.assertNotIn('TEXT OF ff/private', ''.join(self.prompts))
+
+    def test_an_owners_exact_owner_only_slug_opens_its_page(self):
+        self.assertEqual(self.ask(['READ: ff/private', 'Done.']), 'Done.')
+        self.assertIn('TEXT OF ff/private', self.prompts[1])
+
+    def test_a_page_marked_unreadable_is_not_opened(self):
+        self.assertEqual(self.ask(['READ: ff/gone', 'x']), 'x')
+        self.assertNotIn('TEXT OF ff/gone', ''.join(self.prompts))
+
+    def test_the_token_budget_reaches_the_model(self):
+        self.ask(['Hi.'])
+        self.assertEqual(self.num_predicts[0], 5)
 
     def test_a_miss_is_logged_with_the_name_written(self):
         with self.assertLogs('cletus_library', level='INFO') as logs:
