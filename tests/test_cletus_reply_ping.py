@@ -120,13 +120,13 @@ class HandlePingCommandTests(unittest.TestCase):
         handled, channel, file_request, message = _run_command('!ping alice', author=STRANGER)
         self.assertIs(handled, True)
         self.assertEqual(channel.sent, [])
-        self.assertEqual(file_request.call_args_list, [mock.call(message, '!ping alice', files=[])])
+        self.assertEqual(file_request.call_args_list, [mock.call(message, '!ping alice', files=[], asker='member')])
 
     def test_no_member_named_is_refused_and_filed_exactly(self):
         handled, channel, file_request, message = _run_command('!ping')
         self.assertIs(handled, True)
         self.assertEqual(channel.sent, [])
-        self.assertEqual(file_request.call_args_list, [mock.call(message, '!ping', files=[])])
+        self.assertEqual(file_request.call_args_list, [mock.call(message, '!ping', files=[], asker='owner')])
 
     def test_not_found_asks_owner_and_files_exactly(self):
         handled, channel, file_request, message = _run_command('!ping nobody', resolve_result=(None, 'not_found'))
@@ -136,7 +136,7 @@ class HandlePingCommandTests(unittest.TestCase):
         self.assertIn(OWNER.mention, content)
         self.assertNotIn(MEMBER.mention, content)
         self.assertEqual(am.users, [OWNER])
-        self.assertEqual(file_request.call_args_list, [mock.call(message, '!ping nobody', files=[])])
+        self.assertEqual(file_request.call_args_list, [mock.call(message, '!ping nobody', files=[], asker='owner')])
 
     def test_ambiguous_asks_owner_and_files_exactly(self):
         handled, channel, file_request, message = _run_command('!ping alice', resolve_result=(None, 'ambiguous'))
@@ -146,7 +146,7 @@ class HandlePingCommandTests(unittest.TestCase):
         self.assertIn(OWNER.mention, content)
         self.assertNotIn(MEMBER.mention, content)
         self.assertEqual(am.users, [OWNER])
-        self.assertEqual(file_request.call_args_list, [mock.call(message, '!ping alice', files=[])])
+        self.assertEqual(file_request.call_args_list, [mock.call(message, '!ping alice', files=[], asker='owner')])
 
     def test_bot_author_short_circuits_and_files_nothing(self):
         handled, channel, file_request, _ = _run_command('!ping alice', author=BOT)
