@@ -201,13 +201,25 @@ def _look(storage_dir, chat, forced=False, sending=None):
     return '', good
 
 
+def _error_at(row):
+    '''The moment the failed reply was written (its timestamp, ISO text ending in Z), or None when it cannot be read.'''
+    stamp = row.get('timestamp')
+    if not isinstance(stamp, str) or not stamp.endswith('Z'):
+        return None
+    try:
+        return datetime.fromisoformat(stamp[:-1] + '+00:00')
+    except ValueError:
+        return None
+
+
 def _usage_limited(row):
-    return limit_errors.classify(row.get('text') or '')['kind'] == 'usage_limit'
+    return limit_errors.classify(row.get('text') or '', _error_at(row))['kind'] == 'usage_limit'
 
 
 def _after_limit(storage_dir, chat, last, rows, sending):
     '''A usage limit ended the last reply: the rounds wait for its reset time, and the round is due then, once for that limit.'''
-    reset = limit_errors.classify(last.get('text') or '')['reset_time']
+    error_at = _error_at(last)
+    reset = limit_errors.classify(last.get('text') or '', error_at)['reset_time'] if error_at else None
     if reset is None:
         return 'a usage limit ended its last reply and no reset time is known', ''
     if _now() < reset:
