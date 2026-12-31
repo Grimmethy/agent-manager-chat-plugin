@@ -98,8 +98,23 @@ def release(failed=False):
     return True
 
 
+_quiet = threading.Event()
+
+
+def wait_until_quiet(timeout):
+    '''True once nothing runs any more, waiting at most timeout seconds for the end of what runs (woken by check(), no polling).
+    Holds nothing and asks for no restart: the self-update restarts the process itself.'''
+    _quiet.clear()
+    if not working():
+        return True
+    _quiet.wait(timeout)
+    return not working()
+
+
 def check(*_):
     '''Called whenever something ends. Asks for the restart once, when a restart waits and nothing runs any more.'''
+    if not working():
+        _quiet.set()
     with _lock:
         if not _state['held'] or _state['asking'] or working():
             return
