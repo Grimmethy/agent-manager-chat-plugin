@@ -5,6 +5,7 @@ import tempfile
 import threading
 import time
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -305,6 +306,91 @@ class ChatRoundsTest(unittest.TestCase):
         round_turn = [{'role': 'user', 'text': 't', 'handoff': {'from': 'rounds'}, 'answer': {}}, {'role': 'assistant', 'text': 'rest'}]
         self.assertEqual(chat_rounds._last_own_reply(own + [answer] + round_turn), (round_turn[1], []))
         self.assertEqual(chat_rounds._last_own_reply([])[0], None)
+
+    def limit_clock(self, now):
+        '''A faked clock for chat_rounds; its one-shot wake-ups are recorded in self.timers instead of being run by a timer.'''
+        self.now, self.timers = now, []
+        for patch in (mock.patch.object(chat_rounds, '_now', lambda: self.now),
+                      mock.patch.object(chat_rounds, '_start_timer', lambda delay, fn, *args: self.timers.append((delay, fn, args)))):
+            patch.start()
+            self.addCleanup(patch.stop)
+        chat_rounds._timers.clear()
+
+    def limit_error(self, reset):
+        '''The reply of a turn that fails on a usage limit: the error is kept in the chat as the page does, then the turn raises.'''
+        text = f'usage_limit_reached: resets {reset} (UTC)' if reset else 'usage limit reached'
+
+        def fail():
+            chat_sessions.record_turn_error(self.storage, self.manager, text)
+            return RuntimeError(text)
+        return fail
+
+    def test_a_usage_limit_waits_until_its_reset_time_and_then_one_round_starts(self):
+        self.limit_clock(datetime(2026, 12, 31, 23, 0, tzinfo=timezone.utc))
+        self.on()
+        self.script = {self.manager: [self.limit_error('Jan 2 2027 11am')]}
+        self.say()
+        chat_rounds.check_safely(self.storage)
+        self.settle()
+        self.assertEqual(self.rounds(), [])
+        self.assertIn('until 2027-01-02 11:00 UTC', self.label()['label'])
+        self.assertEqual([delay for delay, _, _ in self.timers], [129600.0])
+        self.now = datetime(2027, 1, 2, 11, 0, tzinfo=timezone.utc)
+        _, wake, args = self.timers[0]
+        wake(*args)  # the one-shot wake-up at the reset time
+        self.wait(lambda: self.rounds())
+        self.settle()
+        self.assertEqual(len(self.rounds()), 1)
+        chat_rounds.check_safely(self.storage)
+        self.settle()
+        self.assertEqual(len(self.rounds()), 1)
+
+    def test_after_a_restart_the_round_still_starts_once_at_the_reset_time(self):
+        self.limit_clock(datetime(2026, 12, 31, 23, 0, tzinfo=timezone.utc))
+        self.on()
+        self.script = {self.manager: [self.limit_error('Jan 2 2027 11am')]}
+        self.say()
+        chat_rounds.check_safely(self.storage)
+        chat_rounds._timers.clear()  # a restart loses the in-memory wake-up
+        self.now = datetime(2027, 1, 2, 11, 0, tzinfo=timezone.utc)
+        chat_rounds.check_safely(self.storage)  # the start-up check
+        self.wait(lambda: self.rounds())
+        self.settle()
+        self.assertEqual(len(self.rounds()), 1)
+
+    def test_a_second_usage_limit_after_the_reset_waits_for_its_own_reset_time(self):
+        self.limit_clock(datetime(2026, 12, 31, 23, 0, tzinfo=timezone.utc))
+        self.on()
+        self.script = {self.manager: [self.limit_error('Jan 2 2027 11am'), self.limit_error('Jan 5 2027 11am')]}
+        self.say()
+        chat_rounds.check_safely(self.storage)
+        self.now = datetime(2027, 1, 2, 11, 0, tzinfo=timezone.utc)
+        chat_rounds.check_safely(self.storage)
+        self.wait(lambda: len(self.rounds()) == 1)
+        self.settle()
+        self.assertEqual(len(self.rounds()), 1)
+        self.assertIn('until 2027-01-05 11:00 UTC', self.label()['label'])
+        self.now = datetime(2027, 1, 5, 11, 0, tzinfo=timezone.utc)
+        chat_rounds.check_safely(self.storage)
+        self.wait(lambda: len(self.rounds()) == 2)
+        self.settle()
+        self.assertEqual(len(self.rounds()), 2)
+
+    def test_a_usage_limit_without_a_reset_time_rests_and_says_so(self):
+        self.on()
+        self.script = {self.manager: [self.limit_error(None)]}
+        self.say()
+        self.settle()
+        self.assertEqual(self.rounds(), [])
+        self.assertIn('no reset time is known', self.label()['label'])
+
+    def test_another_error_still_rests_the_rounds(self):
+        self.on()
+        self.script = {self.manager: [RuntimeError('no model')]}
+        self.say()
+        self.settle()
+        self.assertEqual(self.rounds(), [])
+        self.assertIn('failed or was stopped', self.label()['label'])
 
     def test_a_piece_cancelled_while_it_runs_is_still_open(self):
         self.on()

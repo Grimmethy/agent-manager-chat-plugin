@@ -24,11 +24,13 @@ import os
 import tempfile
 import threading
 import time
+from datetime import datetime, timezone
 
 import chat_handoff
 import chat_news
 import chat_sessions
 import handoff_turns
+import limit_errors
 import question_link
 
 SENDER = 'rounds'
@@ -41,9 +43,40 @@ TEXT = ('This is the automatic round message of the chat service. {}Start your n
 ALL_BACK = 'Every chat you handed work to has reported back. '
 SOME_WORK = 'Still working: {}. Their answers come later. Hand pieces only to these free chats: {}. '
 WORKING, REPLYING, ARRIVING = 'chats are working', 'it is replying', 'an answer is on its way'
+LIMIT_PREFIX = 'the rounds wait for the usage limit'
 _dropped = set()  # rounds that ready() took back: they did not fail, so the same answers may still start one
 log = logging.getLogger(__name__)
 _check_lock = threading.Lock()
+
+
+_timers = {}  # (chat, reset time) -> True while the one-shot wake-up for that reset time is set
+_timers_lock = threading.Lock()
+
+
+def _now():
+    return datetime.now(timezone.utc)
+
+
+def _start_timer(delay, fn, *args):
+    timer = threading.Timer(delay, fn, args)
+    timer.daemon = True
+    timer.start()
+
+
+def _arm(storage_dir, chat, reset):
+    '''One wake-up at the reset time, when the round is due again. After a restart the start-up check asks _look again, which sets it again.'''
+    key = (chat, reset.isoformat())
+    with _timers_lock:
+        if key in _timers:
+            return
+        _timers[key] = True
+    _start_timer(max(0.0, (reset - _now()).total_seconds()), _wake, storage_dir, chat, key)
+
+
+def _wake(storage_dir, chat, key):
+    with _timers_lock:
+        _timers.pop(key, None)
+    check_safely(storage_dir, chat)
 
 
 def _file(folder):
@@ -152,6 +185,8 @@ def _look(storage_dir, chat, forced=False, sending=None):
     if forced:
         return '', ''
     last, came_in = _last_own_reply(session.get('transcript'))
+    if last is not None and last.get('error') and not last.get('pending') and _usage_limited(last):
+        return _after_limit(storage_dir, chat, last, rows, sending)
     if last is None or last.get('error') or last.get('pending'):
         return 'its last reply failed or was stopped', ''
     good = next((key for key in came_in if rows.get(key, {}).get('state') == chat_handoff.SENT), '')
@@ -163,6 +198,24 @@ def _look(storage_dir, chat, forced=False, sending=None):
     if any(_is_round(r, chat) and r.get('state') == chat_handoff.FAILED and key not in _dropped and key.startswith(_round_id(chat, good))
            for key, r in rows.items()):
         return 'its last round could not be started', ''  # never again for the same answers: what stopped it may still be there
+    return '', good
+
+
+def _usage_limited(row):
+    return limit_errors.classify(row.get('text') or '')['kind'] == 'usage_limit'
+
+
+def _after_limit(storage_dir, chat, last, rows, sending):
+    '''A usage limit ended the last reply: the rounds wait for its reset time, and the round is due then, once for that limit.'''
+    reset = limit_errors.classify(last.get('text') or '')['reset_time']
+    if reset is None:
+        return 'a usage limit ended its last reply and no reset time is known', ''
+    if _now() < reset:
+        _arm(storage_dir, chat, reset)
+        return LIMIT_PREFIX + ' until ' + reset.strftime('%Y-%m-%d %H:%M UTC'), ''
+    good = f'limit-{reset:%Y%m%d%H%M%S}'
+    if any(key != sending and _is_round(r, chat) and key.startswith(_round_id(chat, good)) and key not in _dropped for key, r in rows.items()):
+        return 'its last round was already started for this limit', ''
     return '', good
 
 
@@ -248,6 +301,8 @@ def status(storage_dir):
             label = 'Waits for you between rounds'
         elif why in ('', WORKING, REPLYING, ARRIVING):
             label = 'Starts its next round when something came in and a chat is free'
+        elif why.startswith(LIMIT_PREFIX):
+            label = f'{why[0].upper()}{why[1:]}. The next round then starts by itself'
         else:
             label = f'Rounds are resting: {why}. Turn them off and on to start one'
         found[chat] = {'on': on is True, 'label': label}
