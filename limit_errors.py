@@ -2,7 +2,7 @@
 
 The classifier recognises real provider limit errors by the API error field
 `usage_limit_reached` (underscores, not spaces) and by the presence of a
-"resets <date> (<tz>)" clause, which also signals a usage limit even when the
+"resets <time> (<tz>)" clause, which also signals a usage limit even when the
 literal phrase is absent. Both `usage limit` and `limit reached` (with spaces)
 remain recognised as ASSUMED phrases for older providers.
 
@@ -14,65 +14,172 @@ Stdlib only; both functions take a storage_dir (path or str).
 import json
 import os
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 SAMPLES_FILE = "limit-error-samples.jsonl"
 _USAGE_LIMIT_PHRASES = ("usage limit", "limit reached")
 _RATE_LIMIT_PHRASES = ("429", "rate limit", "rate_limit")
 
-# Matches: "resets <date> (<tz>)" or "reset <date> (<tz>)" -- captures the date
-# string and the IANA timezone name in parentheses. The prefix allows any
-# non-alpha characters (like a bullet `·`) before the required whitespace.
+# Matches: "resets <value> (<tz>)" -- captures the value string and the
+# timezone name in parentheses. The prefix allows any non-alpha characters
+# (like a bullet `·`) before the required whitespace.
 _RESET_RE = re.compile(
-    r"resets?\s*"
-    r"((?:[A-Za-z]+\s+)?\d{1,2},?\s+\d{4},?\s+\d{1,2}(:\d{2})?(am|pm)?)\s*"
+    r"resets\s+"
+    r"(\S+(?:\s+\S+)*)\s*"
     r"\(([^)]+)\)",
     re.IGNORECASE,
 )
 
+_MONTH_MAP = {
+    'jan': 1, 'feb': 2, 'mar': 3, 'apr': 4, 'may': 5, 'jun': 6,
+    'jul': 7, 'aug': 8, 'sep': 9, 'oct': 10, 'nov': 11, 'dec': 12,
+}
 
-def _parse_reset_time(text):
-    """Return an aware UTC datetime for a 'resets <date> (<tz>)' clause in *text*,
-    or None if the clause is missing or cannot be parsed. Never guesses."""
+_VALID_TIMEZONES = None
+
+
+def _get_valid_timezones():
+    """Return the set of valid IANA timezone names (cached)."""
+    global _VALID_TIMEZONES
+    if _VALID_TIMEZONES is None:
+        try:
+            import zoneinfo
+            _VALID_TIMEZONES = zoneinfo.available_timezones()
+        except Exception:
+            _VALID_TIMEZONES = set()
+    return _VALID_TIMEZONES
+
+
+def _normalize_value(value_str):
+    """Normalize a reset value string: strip, remove commas, collapse whitespace."""
+    value_str = value_str.strip()
+    value_str = value_str.replace(",", " ")
+    value_str = re.sub(r"\s+", " ", value_str).strip()
+    return value_str
+
+
+def _parse_time_12h(hour_s, min_s, ampm):
+    """Convert 12-hour time to 24-hour hour integer."""
+    h = int(hour_s)
+    if ampm:
+        ampm_lower = ampm.lower()
+        if ampm_lower == 'pm' and h != 12:
+            h += 12
+        elif ampm_lower == 'am' and h == 12:
+            h = 0
+    mi = int(min_s) if min_s else 0
+    return h, mi
+
+
+def _is_time_like(value_str):
+    """Check if value_str looks like a time-like token (time, month+day, or full date)."""
+    normalized = _normalize_value(value_str)
+    parts = normalized.split()
+
+    # Time only: "10pm", "3:30pm", "11:30am"
+    if len(parts) == 1 and re.match(r"^\d{1,2}(?::\d{2})?\s*(am|pm)?$", parts[0], re.IGNORECASE):
+        return True
+
+    # Full date: "Jan 2 2027 11am" or "Jan 2 2027 11:30 AM"
+    if (len(parts) >= 4 and _MONTH_MAP.get(parts[0][:3].lower()) and
+            parts[2].isdigit() and len(parts[2]) == 4):
+        return True
+
+    # Month+day: "Dec 26 11am" or "Dec 26 11:30 AM"
+    if (len(parts) >= 2 and _MONTH_MAP.get(parts[0][:3].lower()) and
+            parts[1].isdigit()):
+        return True
+
+    return False
+
+
+def _parse_reset_time(text, error_at=None):
+    """Return an aware UTC datetime for a 'resets <value> (<tz>)' clause in *text*,
+    or None if the clause is missing or cannot be parsed. Never guesses.
+
+    *error_at* is the moment the error occurred (default: now UTC). Used to
+    find the next occurrence of a time-only or month+day form."""
+    if error_at is None:
+        error_at = datetime.now(timezone.utc)
+
     m = _RESET_RE.search(text)
     if not m:
         return None
-    date_str = m.group(1)
-    tz_name = m.group(4)  # group(2) is optional colon-time, group(3) is am/pm
-    # Normalise: strip trailing comma after the day, collapse whitespace around
-    # the time, and accept both "11am" and "11:00 AM" forms.
-    date_str = date_str.strip()
-    date_str = re.sub(r",\s*([A-Za-z]+)", r" \1", date_str)
-    date_str = re.sub(r"\s+", " ", date_str).strip()
-    # Try "Jan 2, 2027, 11am" / "Jan 2, 2027, 11:00 AM" first.
-    for fmt in ("%b %d, %Y, %I%p", "%b %d, %Y, %I:%M %p"):
-        try:
-            naive = datetime.strptime(date_str, fmt)
-            break
-        except ValueError:
-            continue
-    else:
-        # Fallback: "Jan 2 2027 11am" (no commas).
-        for fmt in ("%b %d %Y %I%p", "%b %d %Y %I:%M %p"):
-            try:
-                naive = datetime.strptime(date_str, fmt)
-                break
-            except ValueError:
-                continue
-        else:
-            return None
+
+    value_str = _normalize_value(m.group(1))
+    tz_name = m.group(2).strip()
+
+    # Validate timezone is real IANA
+    valid_zones = _get_valid_timezones()
+    if tz_name not in valid_zones:
+        return None
     try:
         import zoneinfo
         tz = zoneinfo.ZoneInfo(tz_name)
     except Exception:
-        tz = None
-    if tz is None:
         return None
-    aware = naive.replace(tzinfo=tz)
-    return aware.astimezone(timezone.utc)
+
+    parts = value_str.split()
+
+    # Full date: [Month] [Day] [Year] [time]
+    if (len(parts) >= 4 and _MONTH_MAP.get(parts[0][:3].lower()) and
+            parts[1].isdigit() and parts[2].isdigit() and len(parts[2]) == 4):
+        month_name, day_s, year_s = parts[0], parts[1], parts[2]
+        month = _MONTH_MAP.get(month_name[:3].lower())
+        if month is None:
+            return None
+        # Parse time part
+        time_parts = parts[3:]
+        hour_s, min_s, ampm = '12', '00', None
+        if len(time_parts) >= 1:
+            time_str = time_parts[0]
+            tm = re.match(r"(\d{1,2})(?::(\d{2}))?\s*(am|pm)?", time_str, re.IGNORECASE)
+            if tm:
+                hour_s, min_s, ampm = tm.groups()
+        h, mi = _parse_time_12h(hour_s, min_s, ampm)
+        naive = datetime(int(year_s), month, int(day_s), h, mi, 0)
+        aware = naive.replace(tzinfo=tz)
+        return aware.astimezone(timezone.utc)
+
+    # Month+day: [Month] [Day] [optional time]
+    if (len(parts) >= 2 and _MONTH_MAP.get(parts[0][:3].lower()) and
+            parts[1].isdigit()):
+        month_name, day_s = parts[0], parts[1]
+        month = _MONTH_MAP.get(month_name[:3].lower())
+        if month is None:
+            return None
+        # Parse time part if present
+        hour_s, min_s, ampm = '12', '00', None
+        if len(parts) > 2:
+            time_str = " ".join(parts[2:])
+            tm = re.match(r"(\d{1,2})(?::(\d{2}))?\s*(am|pm)?", time_str, re.IGNORECASE)
+            if tm:
+                hour_s, min_s, ampm = tm.groups()
+        h, mi = _parse_time_12h(hour_s, min_s, ampm)
+        now_in_tz = error_at.astimezone(tz)
+        year = now_in_tz.year
+        candidate = datetime(year, month, int(day_s), h, mi, 0, tzinfo=tz)
+        if candidate < error_at.astimezone(tz):
+            candidate = candidate.replace(year=year + 1)
+        return candidate.astimezone(timezone.utc)
+
+    # Time only: [Hour]:[Min] [AM/PM]
+    if len(parts) >= 1:
+        time_str = " ".join(parts)
+        tm = re.match(r"(\d{1,2})(?::(\d{2}))?\s*(am|pm)?", time_str, re.IGNORECASE)
+        if tm:
+            hour_s, min_s, ampm = tm.groups()
+            h, mi = _parse_time_12h(hour_s, min_s, ampm)
+            now_in_tz = error_at.astimezone(tz)
+            today = now_in_tz.replace(hour=h, minute=mi, second=0, microsecond=0)
+            if today < error_at.astimezone(tz):
+                today = today + timedelta(days=1)
+            return today.astimezone(timezone.utc)
+
+    return None
 
 
-def classify(error_text):
+def classify(error_text, error_at=None):
     """Return {'kind': 'usage_limit' | 'rate_limit' | None, 'reset_time': <aware UTC datetime | None>}
     for a failed Claude turn's error text. The classifier recognises usage
     limits by: the literal 'usage_limit_reached' (underscores), the ASSUMED
@@ -80,21 +187,30 @@ def classify(error_text):
     clause that signals a usage limit even when the literal phrase is absent.
     'rate_limit' is returned only when no usage-limit signal is present but a
     rate-limit signal is. 'None' is returned when neither signal is present.
-    `reset_time` is parsed from the message when possible, else None."""
+    `reset_time` is parsed from the message when possible, else None.
+
+    *error_at* is the moment the error occurred (default: now UTC). Used by
+    the reset-time parser to find the next occurrence of a time-only or
+    month+day form."""
     text = error_text or ""
     text_lower = text.lower()
-    reset_time = None
-    # Usage-limit detection: literal api_error field, ASSUMED phrases, or a
-    # 'resets ...' clause that implies a usage limit (even if the date is
-    # unreadable -- the timezone in parentheses is itself a signal).
+
+    # Usage-limit detection: literal api_error field or ASSUMED phrases
     if "usage_limit_reached" in text_lower:
-        return {"kind": "usage_limit", "reset_time": _parse_reset_time(text)}
+        return {"kind": "usage_limit", "reset_time": _parse_reset_time(text, error_at)}
     if any(p in text_lower for p in _USAGE_LIMIT_PHRASES):
-        return {"kind": "usage_limit", "reset_time": _parse_reset_time(text)}
-    # Check for "resets <something> (<tz>)" pattern -- the timezone in parens
-    # is a usage-limit signal even if the date is unreadable.
-    if re.search(r"resets?\s+.+\s+\([^)]+\)", text, re.IGNORECASE):
-        return {"kind": "usage_limit", "reset_time": _parse_reset_time(text)}
+        return {"kind": "usage_limit", "reset_time": _parse_reset_time(text, error_at)}
+
+    # Check for "resets <time-like> (<tz>)" pattern -- only classify as usage
+    # limit when the value is time-like AND the timezone is a real IANA zone.
+    m = _RESET_RE.search(text)
+    if m:
+        value_str = m.group(1)
+        tz_name = m.group(2).strip()
+        valid_zones = _get_valid_timezones()
+        if tz_name in valid_zones and _is_time_like(value_str):
+            return {"kind": "usage_limit", "reset_time": _parse_reset_time(text, error_at)}
+
     if any(p in text_lower for p in _RATE_LIMIT_PHRASES):
         return {"kind": "rate_limit", "reset_time": None}
     return {"kind": None, "reset_time": None}
