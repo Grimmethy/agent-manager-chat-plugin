@@ -70,6 +70,9 @@ REQUIRED_KEYS = ('name', 'persona', 'tools', 'sources', 'sharing', 'allowedUrls'
 #   signInWhitelist     site names the profession may sign in to without asking
 #   startingPages       titles of the context pages the profession starts with
 PROFESSION_KEYS = ('skill', 'folders', 'provider', 'fallbackProvider', 'model', 'cloud', 'edits', 'mayDoWithoutAsking', 'signInWhitelist', 'startingPages')
+# Optional version fields: version (positive integer, default 1), stability (default 'stable'), primary (default true).
+OPTIONAL_KEYS = ('version', 'stability', 'primary')
+STABILITY_VALUES = ('stable', 'experimental')
 KNOWN_FOLDER_ACCESS = frozenset(['read-only', 'read-write'])
 KNOWN_PROVIDERS = frozenset(['local', 'claude'])
 KNOWN_CLOUD = frozenset(['owner-switch', 'owner-account'])
@@ -181,7 +184,7 @@ def validate_profile(data, stem, profiles_dir):
     missing = [k for k in REQUIRED_KEYS if k not in data]
     if missing:
         return None, 'missing key(s): ' + ', '.join(missing)
-    extra = [k for k in data if k not in REQUIRED_KEYS and k not in PROFESSION_KEYS]
+    extra = [k for k in data if k not in REQUIRED_KEYS and k not in PROFESSION_KEYS and k not in OPTIONAL_KEYS]
     if extra:
         return None, 'unknown key(s): ' + ', '.join(str(k) for k in extra)
     name = data['name']
@@ -217,6 +220,17 @@ def validate_profile(data, stem, profiles_dir):
     for key, required in RESTRICTED_PROFILES.get(name, {}).items():
         if data.get(key) != required:
             return None, 'profile ' + name + ' must have ' + key + ' = ' + json.dumps(required)
+    if 'version' in data:
+        v = data['version']
+        if type(v) is not int or v <= 0:
+            return None, 'version must be a positive integer (got ' + repr(v) + ')'
+    if 'stability' in data and data['stability'] not in STABILITY_VALUES:
+        return None, 'stability must be stable or experimental (got ' + repr(data['stability']) + ')'
+    if 'primary' in data and not isinstance(data['primary'], bool):
+        return None, 'primary must be true or false (got ' + repr(data['primary']) + ')'
+    # Refused on purpose when only stability is set to experimental, because primary defaults to True.
+    if data.get('primary', True) is True and data.get('stability', 'stable') == 'experimental':
+        return None, 'a primary profile cannot be experimental (set primary false or stability stable)'
     return dict(data), None
 
 
