@@ -6,11 +6,13 @@ neutral line. Posts ping only owner_id. Failures are not caught here: they propa
 source channel and records the reason. discord is imported inside the methods that use it.
 '''
 import asyncio
+import concurrent.futures
 
 import outgoing_filter
 
 HELD_BACK_LINE = 'An update is held back.'
 THREAD_NAME_LIMIT = 100
+SEND_WAIT_SECONDS = 30
 
 
 async def _channel(client, channel_id):
@@ -33,7 +35,12 @@ class JobDiscord:
         if loop is None or not loop.is_running():
             coro.close()
             raise RuntimeError('the gateway loop is not running')
-        return asyncio.run_coroutine_threadsafe(coro, loop).result(timeout=30)  # a loop that ends meanwhile never answers
+        future = asyncio.run_coroutine_threadsafe(coro, loop)
+        try:
+            return future.result(timeout=SEND_WAIT_SECONDS)  # a loop that ends meanwhile never answers
+        except concurrent.futures.TimeoutError:
+            future.cancel()  # the update is kept and sent again, so this send must not go out later too
+            raise
 
     def _filtered(self, text):
         verdict = outgoing_filter.check(text)

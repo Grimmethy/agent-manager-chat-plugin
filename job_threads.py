@@ -46,6 +46,8 @@ def handle_task_event(event, config, discord_client, store):
             store.record_thread_error(job_id, reason)
             return
         store.set_thread_id(job_id, thread_id)
-    discord_client.post_message(thread_id, text)
+    if not event.get('progress_posted'):
+        discord_client.post_message(thread_id, text)
+        event['progress_posted'] = True  # kept with the event, so a retry of the final line does not repeat this one
     if event['state'] in ('merged', 'stopped'):
         discord_client.post_message(thread_id, job_messages.build_final_text(event))
