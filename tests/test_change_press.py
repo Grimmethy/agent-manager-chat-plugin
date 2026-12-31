@@ -39,7 +39,12 @@ FAKE_DISCORD = types.SimpleNamespace(
 class ChangePressTests(unittest.TestCase):
     def test_a_change_press_in_a_server_channel_is_refused_and_decides_nothing(self):
         interaction = _interaction(7, guild_id=5)
-        with mock.patch.object(cletus_asks, 'press') as press:
+        ask = {'id': '0123456789abcdef', 'digest': '0123456789abcdef', 'text': 'present text'}
+        with mock.patch.dict('sys.modules', {'discord': FAKE_DISCORD}), \
+                mock.patch.object(cletus_asks, '_latest', return_value={'0123456789abcdef': ask}), \
+                mock.patch.object(cletus_asks, 'digest', return_value='0123456789abcdef'), \
+                mock.patch.object(cletus_asks, 'words', return_value='present text'), \
+                mock.patch.object(cletus_asks, 'press') as press:
             asyncio_run(discord_gateway.CletusGateway._change_press(_gateway(), interaction, PRESSED))
         press.assert_not_called()
         interaction.response.send_modal.assert_not_awaited()
@@ -73,6 +78,34 @@ class ChangePressTests(unittest.TestCase):
         self.assertEqual(form.custom_id, f'change-modal:{PRESSED}')
         self.assertEqual(len(form.items), 1)
         self.assertEqual(form.items[0].kwargs['default'], 'present text')
+
+    def test_an_id_that_only_contains_the_owner_id_is_refused_and_opens_no_form(self):
+        ask = {'id': '0123456789abcdef', 'digest': '0123456789abcdef', 'text': 'present text'}
+        interaction = _interaction('70', guild_id=None)
+        with mock.patch.dict('sys.modules', {'discord': FAKE_DISCORD}), \
+                mock.patch.object(cletus_asks, '_latest', return_value={'0123456789abcdef': ask}), \
+                mock.patch.object(cletus_asks, 'digest', return_value='0123456789abcdef'), \
+                mock.patch.object(cletus_asks, 'words', return_value='present text'), \
+                mock.patch.object(cletus_asks, 'press') as press:
+            asyncio_run(discord_gateway.CletusGateway._change_press(_gateway(), interaction, PRESSED))
+        press.assert_not_called()
+        interaction.response.send_modal.assert_not_awaited()
+        interaction.response.defer.assert_not_awaited()
+        self.assertIn('Nothing was decided', interaction.response.send_message.call_args.args[0])
+        self.assertTrue(interaction.response.send_message.call_args.kwargs.get('ephemeral'))
+
+    def test_the_form_default_is_the_words_of_the_ask_not_its_stored_text(self):
+        ask = {'id': '0123456789abcdef', 'digest': '0123456789abcdef', 'text': 'stored text'}
+        interaction = _interaction(7, guild_id=None)
+        with mock.patch.dict('sys.modules', {'discord': FAKE_DISCORD}), \
+                mock.patch.object(cletus_asks, '_latest', return_value={'0123456789abcdef': ask}), \
+                mock.patch.object(cletus_asks, 'digest', return_value='0123456789abcdef'), \
+                mock.patch.object(cletus_asks, 'words', return_value='words text'), \
+                mock.patch.object(cletus_asks, 'press') as press:
+            asyncio_run(discord_gateway.CletusGateway._change_press(_gateway(), interaction, PRESSED))
+        press.assert_not_called()
+        form = interaction.response.send_modal.call_args.args[0]
+        self.assertEqual(form.items[0].kwargs['default'], 'words text')
 
 
 def asyncio_run(coro):
