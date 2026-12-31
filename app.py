@@ -281,6 +281,8 @@ app.register_blueprint(session_index_bp)
 app.register_blueprint(spend_report_bp)
 app.register_blueprint(cletus_bp)
 app.register_blueprint(questions_bp)
+import chat_readings  # noqa: E402
+app.register_blueprint(chat_readings.blueprint())
 app.register_blueprint(manager_link_bp)
 
 

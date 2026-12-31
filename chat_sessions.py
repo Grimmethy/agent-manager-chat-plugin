@@ -42,6 +42,7 @@ from pathlib import Path
 import accounts
 import chat_sandbox
 import claude_client
+import chat_readings
 import cletus_profiles
 import command_runs
 import handoff
@@ -931,15 +932,19 @@ def _send_claude(session: dict, message: str, storage_dir: Path, context: str = 
             print(f"[chat-sessions] account label {label!r} not found in registry",
                   file=sys.stderr, flush=True)
     token_file = entry.get("tokenFile") if entry else None
-    result = claude_client.generate(
-        message, model=session.get("model"), effort=session.get("effort"),
-        cwd=session["repoRoot"],
-        allowed_tools=CHAT_CLAUDE_ALLOWED_TOOLS if writes else CHAT_CLAUDE_READ_ONLY_TOOLS, read_only=not writes,
-        max_turns=CHAT_CLAUDE_MAX_TURNS, resume=session.get("claudeSessionId"),
-        add_dirs=roots[1:], allow_amplification=True,
-        token_file=token_file, timeout_s=CHAT_CLAUDE_TIMEOUT_S,
-        watch_session_file=claude_client.claude_session_file(session.get("claudeSessionId")),
-    )
+    try:
+        result = claude_client.generate(
+            message, model=session.get("model"), effort=session.get("effort"),
+            cwd=session["repoRoot"],
+            allowed_tools=CHAT_CLAUDE_ALLOWED_TOOLS if writes else CHAT_CLAUDE_READ_ONLY_TOOLS, read_only=not writes,
+            max_turns=CHAT_CLAUDE_MAX_TURNS, resume=session.get("claudeSessionId"),
+            add_dirs=roots[1:], allow_amplification=True,
+            token_file=token_file, timeout_s=CHAT_CLAUDE_TIMEOUT_S,
+            watch_session_file=claude_client.claude_session_file(session.get("claudeSessionId")),
+            extra_env=chat_readings.turn_env(session["id"]),
+        )
+    finally:
+        chat_readings.revoke(session["id"])   # a reading counts only while its turn runs
     if result.get("sessionId"):
         session["claudeSessionId"] = result["sessionId"]
     session["claudeWrites"] = writes
