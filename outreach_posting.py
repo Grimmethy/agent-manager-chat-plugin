@@ -235,6 +235,11 @@ class OutreachPoster:
         content = draft.get("text", "")
         refuse_forbidden_mentions(content)
         msg = await self.client.send_message(self.channel_id, content)
-        if self.queue:
-            self.queue = [q for q in self.queue if q.get("text") != content or q is not draft]
+        # Remove only the first queued entry with this text. Matching by value, not
+        # identity: queue_reply() stores its own copy, so the caller's draft is never
+        # the object in the queue.
+        for i, q in enumerate(self.queue):
+            if q.get("text") == content:
+                del self.queue[i]
+                break
         return {"message_id": msg.id}
