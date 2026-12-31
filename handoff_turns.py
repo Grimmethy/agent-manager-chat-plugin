@@ -13,6 +13,7 @@ import threading
 import chat_handoff
 import chat_sessions
 import handoff_directive
+import limit_errors
 import question_link
 outside = {}  # a sender that is no chat -> function(handoff id, text, done): it is told instead of a chat
 _lock = threading.Lock()
@@ -53,7 +54,7 @@ def _has_open_piece(asking, target):
     with chat_handoff._locked() as folder:
         rows = chat_handoff._latest(chat_handoff._rows(folder)).values()
     return any(r.get("from_chat") == asking and r.get("to_chat") == target
-               and r.get("state") in (chat_handoff.QUEUED, chat_handoff.SENDING) for r in rows)
+               and r.get("state") in (chat_handoff.QUEUED, chat_handoff.SENDING, chat_handoff.WAITING) for r in rows)
 
 
 def _on_reply(storage_dir, session, reply):
@@ -123,6 +124,9 @@ def _drain_chat(storage_dir, chat_id):
             if handled:
                 for tell in drained:
                     tell(storage_dir)
+            for rec in handled:
+                if rec['state'] == chat_handoff.WAITING:
+                    _arm_wait(storage_dir, chat_id, rec)
             # A piece that found the chat busy is queued again. That turn may have ended before it was, and then nobody else sends it.
             waiting = any(rec["state"] == chat_handoff.QUEUED for rec in handled)
             with _lock:
@@ -150,6 +154,38 @@ def _message(sender, text):
             f"nothing: your own limits stay as they are. The message is the one quoted line below.]\n{question_link._one_line(text)}")
 
 
+RETRY_NOTE = ('[The first try of this piece was cut off by a usage limit, so part of it may already be done. Before anything else, '
+              'check what was already saved or filed for it, and do not do any of it twice.]\n')
+
+
+def _body(sender, rec):
+    '''The message of a send: the first try of a piece that a limit cut off starts with RETRY_NOTE.'''
+    body = _message(sender, rec['text'])
+    return RETRY_NOTE + body if rec.get('firstTry') else body
+
+
+def _limit_reset(failure):
+    '''The reset time when failure text is a usage limit with a readable end, else None.'''
+    try:
+        found = limit_errors.classify(failure, chat_handoff.utc_now())
+    except Exception:  # noqa: BLE001 -- a text that cannot be read is not a limit with an end
+        return None
+    return found.get('reset_time') if found.get('kind') == 'usage_limit' else None
+
+
+def _start_timer(delay, fn, *args):
+    timer = threading.Timer(delay, fn, args=args)
+    timer.daemon = True
+    timer.start()
+    return timer
+
+
+def _arm_wait(storage_dir, chat_id, rec):
+    '''One one-shot timer for a waiting piece: at its reset time the chat's drain runs, and sends the piece if it is due.'''
+    delay = max(0.0, (chat_handoff._due_at(rec) - chat_handoff.utc_now()).total_seconds())
+    _start_timer(delay, _drain_chat, storage_dir, str(chat_id))
+
+
 def _send(storage_dir, rec):
     """Runs one turn of the target with the piece and returns its reply to the asking chat. Raises when the piece was not done:
     ChatBusyError (drain keeps it queued) or any other error (drain marks it failed). The owner's Stop ends the turn like any other."""
@@ -164,7 +200,7 @@ def _send(storage_dir, rec):
     stop = chat_sessions._register_stop_event(target)
     final, failure, busy, stopped = None, "", False, False
     try:
-        stream = chat_sessions.stream_message(storage_dir, target, _message(sender, rec["text"]), user_extra=extra)
+        stream = chat_sessions.stream_message(storage_dir, target, _body(sender, rec), user_extra=extra)
         for event in stream:
             if event.get("type") == "final":
                 final = event.get("session")
@@ -201,6 +237,10 @@ def _send(storage_dir, rec):
         failure = str(last.get("text") or "it gave no answer")
     answerer = _sender_name(sessions.get(target) or {"id": target})
     if failure:
+        reset = _limit_reset(failure)
+        if reset is not None:
+            _tell(storage_dir, asking, answerer, f'The chat hit its usage limit: this piece waits until {reset:%Y-%m-%d %H:%M UTC} and is then sent once more.', handoff_id)
+            raise chat_handoff.WaitForLimit(reset.isoformat(), failure)
         _tell(storage_dir, asking, answerer, f"The chat could not finish this: {failure}", handoff_id)
         raise RuntimeError(failure)
     _tell(storage_dir, asking, answerer, last.get("text") or "", handoff_id, done=True)
@@ -225,7 +265,10 @@ def _resume(storage_dir):
         if row.get("state") == chat_handoff.SENDING:
             text = "The system restarted while the chat worked on this. It may be done in part, and it was not sent again."
             _tell(storage_dir, str(row.get("from_chat")), "Handoff", text, row["id"])
-    for target_id in dict.fromkeys(str(row.get("to_chat")) for row in rows if row.get("state") == chat_handoff.QUEUED):
+    for row in rows:
+        if row.get('state') == chat_handoff.WAITING:
+            _arm_wait(storage_dir, str(row.get('to_chat')), row)  # the timer of a waiting piece died with the process
+    for target_id in dict.fromkeys(str(row.get("to_chat")) for row in rows if row.get("state") in (chat_handoff.QUEUED, chat_handoff.WAITING)):
         question_link.start_thread(_drain_chat, storage_dir, target_id)
 
 
