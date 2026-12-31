@@ -20,6 +20,7 @@ import { flagsFromResponse, applyFlags } from './sidebar-flags.js';
 import { renderMiniMount } from './mini-card.js';
 import { readReducedMotion } from './chat-effects.js';
 import { runStore } from './stop-view.js';
+import { mountRoleActivations } from './role-activation-list.js';
 
 const PRESETS = ['1', '2col', '2x2'];
 
@@ -1015,6 +1016,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           onClose: closeChat,
           buttonLabel: 'All chats',
           getProfessions: () => (miniPalette && Array.isArray(miniPalette.professions) ? { items: miniPalette.professions } : null),
+        });
+        // The role-activation lines sit under the list; one GET each time the list opens (no timer).
+        const roleBox = document.createElement('div');
+        roleBox.className = 'multi-chat-role-activations';
+        switcher.menu.appendChild(roleBox);
+        switcherSlot.querySelector('.chat-switcher-btn').addEventListener('click', () => {
+          if (switcher && switcher.open) mountRoleActivations(roleBox, (p) => fetch(p));
         });
         render();
         ensureOnePane();
