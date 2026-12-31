@@ -73,3 +73,11 @@ test('loadRoleActivations reports failure for a body without ok:true', async () 
   const result = await loadRoleActivations(fetchReturning({ roles: {} }));
   assert.equal(result.ok, false);
 });
+
+// No container to fill: mount returns without making the GET or throwing.
+test('no container: mount resolves without calling fetch', async () => {
+  let called = false;
+  const fetchSpy = async () => { called = true; return { ok: true, status: 200, json: async () => ({ ok: true, roles: {}, missed: 0 }) }; };
+  await assert.doesNotReject(mountRoleActivations(null, fetchSpy));
+  assert.equal(called, false);
+});
