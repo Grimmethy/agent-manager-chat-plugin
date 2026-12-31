@@ -137,6 +137,14 @@ class RealTurnTest(unittest.TestCase):
         for key in ("youre_right_count", "context_log_mentions", "has_violations"):
             self.assertIn(key, audit)
 
+    def test_unimportable_chat_audit_stores_unavailable_audit_and_logs_an_error(self):
+        with mock.patch.dict(sys.modules, {"chat_audit": None}):
+            with self.assertLogs("chat_sessions", level="ERROR") as logs:
+                audit = self.turn("hello", [], reply="Hi there.")
+        self.assertEqual(audit["status"], "unavailable")
+        self.assertTrue(audit["error"])
+        self.assertTrue(any(r.levelname == "ERROR" for r in logs.records))
+
 
 class ExistingAuditUnchangedTest(unittest.TestCase):
     def test_the_existing_violations_still_count_and_a_clean_turn_stays_clean(self):
