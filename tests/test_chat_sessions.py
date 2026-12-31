@@ -365,5 +365,66 @@ class StreamMessageTurnTranscriptTest(unittest.TestCase):
         self.assertNotIn("ababcd", seen)
 
 
+class BusyMarkerOnStoredChatWrites(unittest.TestCase):
+    """Every stored-chat write holds the chat's busy marker. A second writer or a running turn gets ChatBusyError and the stored chat stays as it was."""
+
+    def setUp(self):
+        import tempfile
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.storage = Path(self._tmp.name)
+        base = {
+            "status": "active",
+            "startedAt": "2026-12-18T10:00:00Z",
+            "lastActivityAt": "2026-12-18T10:00:00Z",
+            "transcript": [{"role": "user", "text": "first"}],
+        }
+        chat_sessions._write_sessions(self.storage, {"chat-m": {**base, "id": "chat-m", "provider": "local"}})
+
+    def _stored(self):
+        return chat_sessions._read_session(self.storage, "chat-m")
+
+    def test_the_marker_is_held_while_the_stored_chat_is_written(self):
+        seen = []
+        real = chat_sessions._write_session
+
+        def spy(storage_dir, session):
+            seen.append(chat_sessions.is_busy("chat-m"))
+            return real(storage_dir, session)
+
+        with mock.patch.object(chat_sessions, "_write_session", spy):
+            chat_sessions.set_chosen_project(self.storage, "chat-m", "other")
+        self.assertEqual(seen, [True])
+        self.assertFalse(chat_sessions.is_busy("chat-m"))
+        self.assertEqual(self._stored()["chosen_project"], "other")
+
+    def test_a_write_while_a_turn_holds_the_chat_is_refused_and_stores_nothing(self):
+        before = self._stored()
+        chat_sessions._busy_sessions.add("chat-m")
+        self.addCleanup(chat_sessions._busy_sessions.discard, "chat-m")
+        with self.assertRaises(chat_sessions.ChatBusyError):
+            chat_sessions.set_chosen_project(self.storage, "chat-m", "other")
+        after = self._stored()
+        self.assertEqual(after["transcript"], before["transcript"])
+        self.assertIsNone(after.get("chosen_project"))
+
+    def test_a_second_holder_is_refused_while_the_first_holds_the_chat(self):
+        with chat_sessions.hold_session(self.storage, "chat-m"):
+            self.assertTrue(chat_sessions.is_busy("chat-m"))
+            with self.assertRaises(chat_sessions.ChatBusyError):
+                with chat_sessions.hold_session(self.storage, "chat-m"):
+                    pass
+        self.assertFalse(chat_sessions.is_busy("chat-m"))
+
+    def test_the_marker_is_released_when_the_write_raises(self):
+        def boom(storage_dir, session):
+            raise OSError("disk full")
+
+        with mock.patch.object(chat_sessions, "_write_session", boom):
+            with self.assertRaises(OSError):
+                chat_sessions.set_chosen_project(self.storage, "chat-m", "other")
+        self.assertFalse(chat_sessions.is_busy("chat-m"))
+
+
 if __name__ == "__main__":
     unittest.main()
