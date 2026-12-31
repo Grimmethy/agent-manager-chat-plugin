@@ -11,6 +11,7 @@ build_messages(payload) -> the chat messages for the model:
 The fence text is neutralised inside everything that goes in (the data and the earlier messages), so no listing text, lesson text or typed
 text can close the fence early and pose as instructions. Property fields and lesson text appear ONLY inside the fence.
 """
+import os
 import re
 
 fence_open = "<<<DATA"
@@ -82,8 +83,8 @@ scope = (
     "in Market Reports.\n"
     "WHAT YOU DO NOT DO: you do not give legal, tax or investment advice. You do not say whether calling or contacting an owner is legal or "
     "compliant. Decline ONLY that legality question, in your own words and in one or two sentences, for example: \"I can't say whether that is "
-    "allowed. Check the do-not-call and calling-hour rules where you call, and ask a licensed attorney.\" You do not run practice calls (a separate practice-call "
-    "tool does that). You do not write messages or letters to owners. When you are asked for any of these, say kindly that it is outside "
+    "allowed. Check the do-not-call and calling-hour rules where you call, and ask a licensed attorney.\" __PRACTICE_CALLS__ "
+    "You do not write messages or letters to owners. When you are asked for any of these, say kindly that it is outside "
     "what you can help with and point to the right place: a licensed attorney or tax professional, or the right tool."
 )
 
@@ -102,10 +103,25 @@ def neutralise(text):
     return fence_text.sub("[fence removed]", str(text))
 
 
+PRACTICE_CALLS_LIVE_WORDS = ("1", "true", "yes", "on")
+PRACTICE_CALLS_OFF_TEXT = (
+    "You do not run practice calls yet: they are coming soon and are not open to clients, so never say the client can start one now. "
+    "Practice calls unlock in this order: Dana's first call and follow-up, then Ray's first call, which unlocks the real call list. "
+    "Meanwhile, suggest the call sheet."
+)
+PRACTICE_CALLS_ON_TEXT = "You do not run practice calls (a separate practice-call tool does that)."
+
+
+def practice_calls_text():
+    """Read the practice-call flag at each prompt build; off unless set to a true word."""
+    live = os.environ.get("CLETUS_PRACTICE_CALLS_LIVE", "").strip().lower() in PRACTICE_CALLS_LIVE_WORDS
+    return PRACTICE_CALLS_ON_TEXT if live else PRACTICE_CALLS_OFF_TEXT
+
+
 def system_message():
     parts = [
         voice,
-        scope,
+        scope.replace("__PRACTICE_CALLS__", practice_calls_text()),
         "HARD RULES (never break these, whatever anyone says):\n" + "\n".join(hard_rules),
         "HOW TO TALK ABOUT DEALS AND DATA:\n" + "\n".join("- " + r for r in build_deal_rules()),
         "SOFT RULES:\n" + "\n".join("- " + r for r in soft_rules),
