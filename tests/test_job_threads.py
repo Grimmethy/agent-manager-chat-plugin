@@ -320,5 +320,65 @@ class ProfileHandleMessageTest(unittest.TestCase):
         self.assertEqual(len(profile.model_client.calls), 1)
 
 
+class OrderedOutreach(FakeOutreach):
+    def __init__(self, log, guards_sends=True):
+        super().__init__()
+        self.log = log
+        self.guards_sends = guards_sends
+
+    def queue_reply(self, draft):
+        self.log.append('queue')
+        super().queue_reply(draft)
+
+    async def release_reply(self, draft):
+        self.log.append('release')
+        return await super().release_reply(draft)
+
+
+class CommunityProfileReplyTest(unittest.TestCase):
+    def _profile(self, log, guards_sends=True):
+        outreach = OrderedOutreach(log, guards_sends=guards_sends)
+        return ccp.CletusCommunityProfile(
+            owner_id='42', outreach_poster=outreach,
+            model_client=FakeModel(), job_map=None)
+
+    def test_draft_is_authored_by_owner_and_stays_in_its_thread(self):
+        profile = self._profile([])
+        with mock.patch('outgoing_filter.check',
+                        return_value=SimpleNamespace(blocked=False)):
+            draft = asyncio.run(profile._draft_reply(
+                JOB_THREAD, message('77', 'hello', thread_id='thread-7')))
+        self.assertEqual(draft['author_id'], '42')
+        self.assertEqual(draft['thread_id'], 'thread-7')
+        self.assertEqual(draft['text'], 'a reply')
+
+    def test_publish_queues_the_draft_before_releasing_it(self):
+        log = []
+        profile = self._profile(log, guards_sends=True)
+        draft = {'text': 'a reply', 'thread_id': 'thread-7', 'author_id': '42'}
+        result = asyncio.run(profile._publish_reply(draft, JOB_THREAD))
+        self.assertEqual(result, 'msg-1')
+        self.assertEqual(log, ['queue', 'release'])
+        self.assertEqual(profile.outreach.queued, [draft])
+        self.assertEqual(profile.outreach.released[0]['text'], 'a reply')
+        self.assertEqual(profile.outreach.released[0]['thread_id'], 'thread-7')
+
+    def test_unguarded_publish_sends_through_the_privacy_guard(self):
+        log = []
+        profile = self._profile(log, guards_sends=False)
+        draft = {'text': 'a reply', 'thread_id': 'thread-7', 'author_id': '42'}
+        guard = mock.AsyncMock(return_value='msg-2')
+        with mock.patch('outgoing_filter.guard_and_send_async', guard):
+            result = asyncio.run(profile._publish_reply(draft, JOB_THREAD))
+        self.assertEqual(result, 'msg-2')
+        self.assertEqual(log, ['queue'])
+        self.assertEqual(profile.outreach.queued, [draft])
+        guard.assert_awaited_once()
+        args = guard.await_args.args
+        self.assertEqual(args[1], 'a reply')
+        self.assertEqual(args[3], '')
+        self.assertEqual(profile.outreach.released, [])
+
+
 if __name__ == '__main__':
     unittest.main()
