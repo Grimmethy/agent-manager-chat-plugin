@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import {
   applyPreset, closePane, serialize, deserialize, firstOpenPane, layoutForWidth,
   stripVisibleCount, clampStripIndex, stepStrip, stripLabel, stripButtons, indexFromScroll, shouldHandleArrowKey, placeChatInStrip, chatTabs,
@@ -353,4 +355,14 @@ test('chatTabs: an unknown, empty or non-string title reads "Chat"; a missing ti
   assert.deepEqual(chatTabs(state, null, 'a').map((t) => t.title), ['Chat', 'Chat', 'Chat']);
   assert.deepEqual(chatTabs(null, {}, 'a'), []);
   assert.equal(chatTabs(state, { toString: 'x' }, 'a')[0].title, 'Chat', 'inherited keys are not titles');
+});
+
+// The All chats list must keep the role-activation list wired in: imported, and mounted when the switcher opens.
+// Pure text check on static/multi-chat.js with comments stripped; the browser-only boot code is not run.
+test('multi-chat.js imports mountRoleActivations and mounts it when the All chats list opens', () => {
+  const src = readFileSync(fileURLToPath(new URL('../static/multi-chat.js', import.meta.url)), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^\s*\/\/.*$/gm, '');
+  assert.match(src, /import \{ mountRoleActivations \} from '\.\/role-activation-list\.js';/);
+  assert.match(src, /if \(switcher && switcher\.open\) mountRoleActivations\(roleBox, \(p\) => fetch\(p\)\);/);
 });
