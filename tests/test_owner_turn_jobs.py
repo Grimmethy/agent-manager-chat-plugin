@@ -77,6 +77,17 @@ class OwnerTurnJobsTest(unittest.TestCase):
         self.assertEqual(clean, 'keep')
         self.assertEqual(jobs, [])
 
+    def test_blank_lines_between_job_lines_leave_no_blank_text(self):
+        clean, jobs = cot.take_jobs('JOB: a p\n\nJOB: b p\n\nJOB: c p')
+        self.assertEqual(clean, '')
+        self.assertEqual(jobs, [('a', 'p'), ('b', 'p'), ('c', 'p')])
+
+    def test_blank_line_before_a_job_line_is_trimmed_from_the_text(self):
+        self.assertEqual(cot.take_jobs('Done.\n\nJOB: a p'), ('Done.', [('a', 'p')]))
+
+    def test_text_without_a_job_line_is_returned_unchanged(self):
+        self.assertEqual(cot.take_jobs('  spaced out  \n\n'), ('  spaced out  \n\n', []))
+
     def test_only_job_lines_before_the_question_link_and_all_are_stripped(self):
         clean, jobs = cot.take_jobs('Filed.\nJOB: a p\nask the owner (dashboard): merge it\nJOB: b p')
         self.assertEqual((clean, jobs), ('Filed.\nask the owner (dashboard): merge it', [('a', 'p')]))

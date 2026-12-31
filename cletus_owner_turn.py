@@ -44,7 +44,7 @@ def take_jobs(text, said=''):
     said = str(said or '').lower()
     jobs = []
     kept = []
-    fence = asked = False
+    fence = asked = took = False
     for line in str(text or '').split('\n'):
         if not line.startswith('JOB:'):
             if FENCE_LINE.match(line):
@@ -53,6 +53,7 @@ def take_jobs(text, said=''):
                 asked = True
             kept.append(line)
             continue
+        took = True
         m = JOB_LINE.fullmatch(line.rstrip())
         if not m:
             LOG.warning('dropped malformed JOB line: %r', line[:200])
@@ -60,7 +61,8 @@ def take_jobs(text, said=''):
             LOG.warning('JOB line not linked (after the question, in a code block or copied from the chat): %r', line[:200])
         else:
             jobs.append((m.group(1), m.group(2)))
-    return '\n'.join(kept), jobs
+    clean = '\n'.join(kept)
+    return (clean.strip() if took else clean), jobs
 
 
 def agent_manager_root(env=None):
