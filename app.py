@@ -307,6 +307,8 @@ if __name__ == "__main__":
     chat_wake.start(CHAT_STORAGE_DIR)
     if not chat_news.start(lambda: chat_rounds.check_safely(CHAT_STORAGE_DIR)):
         chat_rounds.check_safely(CHAT_STORAGE_DIR)  # a round whose last piece ended just before the shutdown
+    import reviewer_feed  # a task that enters review appears as a row in the Reviewer chat
+    reviewer_feed.start(CHAT_STORAGE_DIR, _chat_roots(), instances_dir())
     # After the clean-up above: the gateway can start a turn of the handler chat at once.
     try:
         import discord_gateway

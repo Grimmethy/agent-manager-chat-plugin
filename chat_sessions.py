@@ -510,6 +510,8 @@ def get_active_session(storage_dir: Path, roots: list, instances_dir=None,
     --resume history it didn't generate).
 """
     active = [s for s in _read_sessions(storage_dir).values() if s.get("status") == "active"]
+    # A standing chat that only a feed has written to (reviewer_feed.py) does not become the sidebar's chat on its own.
+    active = [s for s in active if not s.get("standing") or any(t.get("role") == "user" for t in s.get("transcript") or [])]
     if active:
         return max(active, key=_last_used)
     session = _new_session(roots, instances_dir, provider, model, effort)
@@ -722,6 +724,8 @@ def _persona_blurb(session: dict) -> str:
 
 
 def _session_title(session: dict) -> str:
+    if session.get("title"):  # a standing chat (reviewer_feed.py) is named, not titled by its first message
+        return session["title"]
     for turn in session.get("transcript") or []:
         if turn.get("role") == "user" and not turn.get("answer") and (turn.get("text") or "").strip():
             text = " ".join(turn["text"].split())
