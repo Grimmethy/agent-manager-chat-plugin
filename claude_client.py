@@ -185,7 +185,7 @@ def generate(prompt: str, model: str = None, effort: str = None, think: bool = F
              cwd: str = None, allowed_tools: str = None, max_turns: int = None,
              resume: str = None, add_dirs: list = None, allow_amplification: bool = False,
              token_file: str = None, timeout_s: float = None, read_only: bool = False,
-             watch_session_file=None, text_only: bool = False) -> dict:
+             watch_session_file=None, text_only: bool = False, extra_env: dict = None) -> dict:
     """Same return shape as ollama_client.generate(): {"response": str, "thinking": str}.
     `think`/`temperature`/`num_predict` are accepted but ignored -- they're Ollama sampling
     knobs with no Claude Code CLI equivalent; kept in the signature only so callers built
@@ -282,6 +282,9 @@ def generate(prompt: str, model: str = None, effort: str = None, think: bool = F
         child_env = dict(child_env if child_env is not None else os.environ)
         child_env["CHAT_REAL_CLAUDE_BIN"] = child_env.get("CLAUDE_CLI_BIN") or "claude"
         child_env["CLAUDE_CLI_BIN"] = str(TEXT_ONLY_CLAUDE_BIN if text_only else READ_ONLY_CLAUDE_BIN)
+
+    if extra_env:
+        child_env = {**(child_env if child_env is not None else os.environ), **extra_env}
 
     tmp_path = Path(tempfile.gettempdir()) / f"claude-client-req-{uuid.uuid4().hex}.json"
     try:
