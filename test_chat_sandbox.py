@@ -91,11 +91,12 @@ class PolicyTests(unittest.TestCase):
         self.assertFalse(sb.check_change(ro, 'pipeline', 'queue_reviewed_task')['allowed'])
         self.assertTrue(sb.check_change(sb.resolve_policy(True, None, self.scratch), 'git', 'commit')['allowed'])
 
-    def test_the_scratch_folder_is_next_to_the_stored_session_and_nothing_is_created(self):
-        got = sb.scratch_dir_for(self.tmp.name, SID)
-        self.assertEqual(got, os.path.join(self.tmp.name, 'scratch', SID))
-        self.assertEqual(sorted(os.listdir(self.tmp.name)), ['repo', 'scratch'])
-        self.assertEqual(os.listdir(self.scratch), [])
+    def test_the_scratch_folder_is_the_one_scratch_manager_owns(self):
+        made = os.path.join(self.tmp.name, 'owned', SID)
+        with mock.patch.object(sb.scratch_manager, 'ensure_scratch_dir', return_value=Path(made)) as ensure:
+            got = sb.scratch_dir_for(SID)
+        ensure.assert_called_once_with(SID)
+        self.assertEqual(got, made)
 
     def test_the_policy_module_starts_nothing_and_the_model_clients_do_not_use_it(self):
         here = Path(__file__).parent
