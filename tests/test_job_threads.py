@@ -200,6 +200,18 @@ class HandleTaskEventTest(unittest.TestCase):
         self.assertEqual(self.store.errors,
                          {'job-7': 'create_thread returned no id'})
 
+    def test_thread_is_created_in_clankers_channel_with_job_name(self):
+        job_threads.handle_task_event(event('building'), THREAD_CONFIG,
+                                      self.discord, self.store)
+        self.assertEqual(self.discord.created, [('clankers-1', 'job-job-7')])
+
+    def test_stopped_public_job_also_posts_final_text(self):
+        ev = event('stopped', stop_reason='reviewer rejected the change')
+        job_threads.handle_task_event(ev, THREAD_CONFIG,
+                                      self.discord, self.store)
+        self.assertEqual(self.discord.posts[1],
+                         ('thread-1', job_messages.build_final_text(ev)))
+
     def test_unknown_state_raises_before_any_call(self):
         with self.assertRaises(ValueError):
             job_threads.handle_task_event(event('bogus'), THREAD_CONFIG,
