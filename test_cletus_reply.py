@@ -789,3 +789,37 @@ class RecentRepliesTests(unittest.TestCase):
 
     def test_empty_history_passes_an_empty_list(self):
         self.assertEqual(self.recent_passed(''), [])
+
+
+class HeldDraftTests(unittest.TestCase):
+    '''A drafted reply is checked before it is posted: a secret or a rule breach freezes Cletus and a fixed line is posted instead.'''
+
+    def setUp(self):
+        cdc.set_status('connected')
+
+    def verdict(self, *categories):
+        return types.SimpleNamespace(blocked=bool(categories), categories=list(categories))
+
+    def test_a_secret_in_the_draft_freezes_him_and_posts_the_held_line(self):
+        with mock.patch.object(outgoing_filter, 'check', return_value=self.verdict('secret')), mock.patch.object(cr.cletus_freeze, 'freeze') as freeze:
+            result = cr.held_notice('my key is here', 7)
+        self.assertEqual(result, cr.HELD_NOTICE)
+        freeze.assert_called_once_with(cr.LEAK_FREEZE_REASON, 7)
+
+    def test_a_rule_breach_in_the_draft_freezes_him_with_the_rule_reason(self):
+        with mock.patch.object(outgoing_filter, 'check', return_value=self.verdict('email')), mock.patch.object(cr.cletus_freeze, 'freeze') as freeze:
+            result = cr.held_notice('write to alice@example.com', 8)
+        self.assertEqual(result, cr.HELD_NOTICE)
+        freeze.assert_called_once_with(cr.RULE_FREEZE_REASON, 8)
+
+    def test_a_clean_draft_is_posted_and_freezes_nothing(self):
+        with mock.patch.object(outgoing_filter, 'check', return_value=self.verdict()), mock.patch.object(cr.cletus_freeze, 'freeze') as freeze:
+            result = cr.held_notice('Baa. Hello!', 9)
+        self.assertIsNone(result)
+        freeze.assert_not_called()
+
+    def test_when_the_freeze_cannot_be_written_the_other_line_is_posted(self):
+        with mock.patch.object(outgoing_filter, 'check', return_value=self.verdict('secret')), mock.patch.object(cr.cletus_freeze, 'freeze', side_effect=OSError('disk full')), self.assertLogs('cletus_reply', level='ERROR'):
+            result = cr.held_notice('my key is here', 10)
+        self.assertEqual(result, cr.HELD_NOT_FROZEN_NOTICE)
+        self.assertEqual(cdc.get_status()['state'], 'error')
