@@ -752,6 +752,27 @@ def list_sessions(storage_dir: Path) -> list:
     return rows
 
 
+def waiting_since(transcript: list) -> str | None:
+    """When does this session's last user turn date from, if it is still waiting on the assistant?
+
+    Walks ``transcript`` from the end. Returns the ``timestamp`` of the last entry whose
+    ``role`` is ``"user"`` only when no subsequent entry has ``role == "assistant"`` -- the
+    chat is waiting for a reply. Returns ``None`` when the last entry is an assistant (or
+    the transcript is empty/missing), meaning the last user turn was already answered.
+
+    Pure: it never touches the file system, the clock, or the session store. Callers can
+    pass ``session.get("transcript", [])`` safely."""
+    if not transcript:
+        return None
+    last = transcript[-1]
+    if last.get("role") == "assistant":
+        return None
+    for entry in reversed(transcript):
+        if entry.get("role") == "user" and entry.get("timestamp"):
+            return entry["timestamp"]
+    return None
+
+
 def _roots_blurb(session: dict) -> str:
     roots = session.get("roots") or [session["repoRoot"]]
     lines = [f"- {roots[0]}  (agent-manager -- primary; relative paths resolve here)"]
@@ -2020,6 +2041,7 @@ def get_session(storage_dir: Path, session_id: str):
         for proposal in entry.get("commandProposals") or []:
             if not proposal.get("digest") and proposal.get("status") == "pending":  # from before digests: the page can only send one it was given
                 proposal["digest"] = command_runs.current_digest(proposal)
+    session["waitingSince"] = waiting_since(session.get("transcript", []))
     if session.get("status") != "ended" or is_busy(session_id):  # a command that is just finishing stores its own copy
         return session
     # Settle and write under the busy marker, on a copy read under the hold so the write is not based on an older copy.
