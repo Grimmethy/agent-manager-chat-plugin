@@ -13,3 +13,7 @@ ROLE_ACTIVATION_LEDGER = os.environ.get("AGENT_MANAGER_CHAT_ROLE_LEDGER") or Non
 SELF_UPDATE_DRAIN_DEADLINE_S = float(os.environ.get("AGENT_MANAGER_CHAT_UPDATE_DRAIN_S", "600"))
 SELF_UPDATE_HEALTH_TIMEOUT_S = float(os.environ.get("AGENT_MANAGER_CHAT_UPDATE_HEALTH_S", "60"))
 SELF_UPDATE_OWNER_CHANNEL_ID = os.environ.get("AGENT_MANAGER_CHAT_OWNER_CHANNEL_ID") or None
+
+# Source loading: size cap (characters) and time limit (seconds) applied per source before the text reaches a chat.
+SOURCE_LOAD_MAX_CHARS = int(os.environ.get("AGENT_MANAGER_CHAT_SOURCE_LOAD_MAX_CHARS", "20000"))
+SOURCE_LOAD_TIMEOUT_SECONDS = float(os.environ.get("AGENT_MANAGER_CHAT_SOURCE_LOAD_TIMEOUT_S", "10"))
