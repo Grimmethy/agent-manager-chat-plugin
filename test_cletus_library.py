@@ -155,6 +155,25 @@ class Library(unittest.TestCase):
         self.assertEqual(self.prompts[0], 'Q\n\nCletus:')
 
 
+    def test_a_page_that_times_out_on_every_open_gives_an_answer_without_its_text(self):
+        def always_slow(config, package, slug):
+            raise subprocess.TimeoutExpired('wikilink', 30)
+
+        with mock.patch.object(lib, '_open', side_effect=always_slow) as opened:
+            reply = self.ask(['READ: ff/plan', 'No page to show.'])
+        self.assertEqual(reply, 'No page to show.')
+        self.assertEqual(opened.call_count, 2)
+        self.assertEqual(len(self.prompts), 2)
+        self.assertIn('[T ff/plan] could not be opened just now.', self.prompts[1])
+        self.assertNotIn('TEXT OF ff/plan', ''.join(self.prompts))
+
+    def test_a_long_page_is_cut_to_the_room_and_marked(self):
+        reply = self.ask(['READ: ff/plan', 'Got it.'], room=40)
+        self.assertEqual(reply, 'Got it.')
+        self.assertIn('x' * 24, self.prompts[1])
+        self.assertNotIn('x' * 25, self.prompts[1])
+        self.assertIn('(cut short: no more room)', self.prompts[1])
+
     def search_config(self, registry_text):
         registry = self.write('registry.tsv', registry_text)
         return self.write('search.toml', f'command="{self.fake}"\nregistry="{registry}"\npackages="{self.tmp}"\nroots=["ff=x"]\n')
