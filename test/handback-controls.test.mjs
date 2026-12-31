@@ -61,3 +61,15 @@ test('setSession on a different chat clears the hand-back status and re-renders 
   assert.match(sw, /this\.setHandbackStatus\(''\);/);
   assert.match(sw, /this\.renderHandbacks\(session \? session\.handbacks : \[\]\);/);
 });
+
+test('both hand-back guards drop a stale reply with id !== this.sessionId (success and failure paths)', () => {
+  assert.equal((handbackMethods.match(/if \(id !== this\.sessionId\) return;/g) || []).length, 2);
+});
+
+test('renderHandbacks pluralises with the exact check s.count === 1', () => {
+  assert.match(handbackMethods, /s\.count === 1 \? '' : 's'/);
+});
+
+test('the root click handback check uses e.target.closest && with the handback selector', () => {
+  assert.match(chatJs, /const handbackBtn = e\.target\.closest && e\.target\.closest\('\[data-action="handback"\]'\);/);
+});
