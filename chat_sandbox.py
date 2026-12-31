@@ -14,6 +14,8 @@ Modes (see resolve_policy):
 '''
 import os
 
+import scratch_manager
+
 # Cletus professions are always off, whatever the toggle asks. Property Forager is the Cletus profession that exists today; add a
 # profession here to lock its toggle.
 ALWAYS_OFF_PROFESSIONS = frozenset(['property-forager'])
@@ -22,9 +24,9 @@ ALWAYS_OFF_PROFESSIONS = frozenset(['property-forager'])
 PIPELINE_COMMAND = 'queue_reviewed_task'
 
 
-def scratch_dir_for(storage_dir, session_id):
-    '''Where a chat's scratch folder lives: next to its stored session. Computed only; the caller creates it.'''
-    return os.path.join(str(storage_dir), 'scratch', str(session_id))
+def scratch_dir_for(session_id):
+    '''Where a chat's scratch folder lives. scratch_manager owns the path and creates the folder.'''
+    return str(scratch_manager.ensure_scratch_dir(session_id))
 
 
 def edits_locked(profession):

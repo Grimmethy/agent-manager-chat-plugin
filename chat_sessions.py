@@ -271,7 +271,7 @@ def _set_edits(storage_dir: Path, session_id: str, on: bool):
     )
     _touch(session)
     _write_session(storage_dir, session)
-    policy = chat_sandbox.resolve_policy(on, session.get("profession"), chat_sandbox.scratch_dir_for(storage_dir, session_id))
+    policy = chat_sandbox.resolve_policy(on, session.get("profession"), chat_sandbox.scratch_dir_for(session_id))
     return {"session": session, "policy": policy}
 
 

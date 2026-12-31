@@ -169,7 +169,7 @@ def api_chat_get_edits(session_id):
     if chat is None:
         return jsonify({"ok": False, "error": "Session not found"}), 404
     policy = chat_sandbox.resolve_policy(chat.get("edits") is True and not chat.get("readOnly"), chat.get("profession"),
-                                         chat_sandbox.scratch_dir_for(CHAT_STORAGE_DIR, session_id))
+                                         chat_sandbox.scratch_dir_for(session_id))
     return jsonify({"ok": True, "edits": policy["edits"], "policy": policy})
 
 
