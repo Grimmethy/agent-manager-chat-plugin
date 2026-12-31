@@ -208,6 +208,31 @@ def _undelivered():
     return [ask for ask in cletus_asks.answers() if (known.get(_name(ask)) or {}).get('state') not in over]
 
 
+_resending = threading.Lock()
+
+
+def _resend(still_open):
+    '''Sends the changed questions that nothing says the owner got. One caller at a time: a second start while a send still waits on Discord sends nothing.'''
+    if not offer_owner or not _resending.acquire(blocking=False):
+        return
+    try:
+        for ask in cletus_asks.never_sent():
+            if ask['request'] not in still_open or posting[ask['id']]:
+                continue
+            now = cletus_asks.find(ask['id'])  # read again: an earlier send of this loop takes time
+            if now.get('state') != cletus_asks.WAITING or now.get('sent') is not False:
+                continue
+            try:
+                offer_owner(now)
+                cletus_asks.sent(now)
+            except Exception as exc:  # noqa: BLE001 -- whatever Discord raises, the owner must hear where to look
+                log.error('a changed question for request %s was not sent: %s', now['request'], type(exc).__name__)
+                cletus_asks.unsent(now)
+                _tell(cletus_asks.notice(now['request'], 'I could not send you the changed question'))
+    finally:
+        _resending.release()
+
+
 def resume_answers():
     '''A press is stored first and handed over second. What a stop of the service cut off between the two is handed over now. Never raises.'''
     try:
@@ -217,6 +242,7 @@ def resume_answers():
             if not posting[ask['id']] and cletus_asks.settle(ask, cletus_asks.NOT_POSTED)[1]:  # never posted again: it may be out already
                 _tell(f"(I was cut off while posting what you approved for request {ask['request']}. Look in {ask['shown']} whether it is there.)")
         still_open = {str(row.get('id')) for row in cletus_requests.open_requests()}
+        _resend(still_open)
         for ask in _undelivered():
             if ask['request'] in still_open and ask['state'] != cletus_asks.APPROVED:
                 answered(ask)

@@ -302,8 +302,13 @@ class CletusGateway:
         if old is None or text is None:
             await _say('That question is gone or has changed. Nothing was decided.')
             return
+        busy, held = cletus_handler_wake.posting, []
+
+        def holding(ask_id):  # busy from before it is written until its send has ended: a reconnect must not send it a second time
+            held.append(ask_id)
+            busy[ask_id] += 1
         try:
-            new, said = await asyncio.to_thread(cletus_asks.apply_change, pressed_id, interaction.user.id, self.owner_user_id, text)
+            new, said = await asyncio.to_thread(cletus_asks.apply_change, pressed_id, interaction.user.id, self.owner_user_id, text.strip(), holding)
         except Exception:
             log.exception('Could not write down a change')
             await _say('The change could not be saved, so nothing is posted. The question stays in the dashboard.')
@@ -318,6 +323,7 @@ class CletusGateway:
             log.exception('Could not acknowledge a change form; it is handled all the same')
         try:
             await make_owner_sender(self)(new)
+            await asyncio.to_thread(cletus_asks.sent, new)
         except Exception:
             log.exception('Could not send the changed question to the owner')
             try:
@@ -327,6 +333,9 @@ class CletusGateway:
                 back = 'The old question could not be checked. Look at the chat in the dashboard.'
             await _tell_owner('The changed question could not be sent to you. ' + back)
             return
+        finally:
+            for ask_id in held:
+                busy[ask_id] -= 1
         try:
             if old_message is not None:
                 await old_message.edit(view=None)
