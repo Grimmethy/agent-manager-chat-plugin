@@ -40,3 +40,12 @@
 - [ ] **Resize the browser window** while in a multi-pane layout; panes reflow without overlapping, clipping, or losing content.
 - [ ] **Rapidly toggle** between presets (1 → 2-column → 2×2 → 1) several times in quick succession; the final state is stable and matches the last preset selected.
 - [ ] At a **viewport width < 760 px** (the phone-width breakpoint), the layout collapses to a **single group** and the session switcher remains visible and functional.
+
+## Per-role card at 375 px (dashboard)
+
+> Checks the per-role card on the dashboard at phone width. The card is not visible until the card renderer and its dashboard wiring are both merged, so these checks cannot pass before then.
+
+- [ ] Open the **dashboard** in a browser, open DevTools, and set the device toolbar to **375 px** width. Reload the page.
+- [ ] The per-role card is visible at 375 px with **no horizontal scroll** and sits in the phone layout (the `< 760 px` breakpoint above applies).
+- [ ] At 375 px, the card's **count**, **since** date and **missed** count are shown together on **one line** with no wrap.
+- [ ] Compare each value on the card (count, since date, missed count) with the activation list for that role; each one matches.
