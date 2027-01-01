@@ -848,6 +848,13 @@ class ChatPane {
       const body = await resp.json().catch(() => ({}));
       if (!resp.ok) throw new Error(body.description || `HTTP ${resp.status}`);
       this.setSession(body);
+      // The server returns editsMark so the band shows the right value before the first toggle.
+      if (typeof body.editsMark === 'boolean') {
+        this.editsFor = this.sessionId;
+        this.editsView = { known: true, on: body.editsMark, mark: body.editsMark ? 'red' : null, note: '' };
+        this.editsNote = '';
+        this.editsBusy = false;
+      }
       ok = true;
     } catch (e) {
       showToast('Could not start a new conversation: ' + e.message);

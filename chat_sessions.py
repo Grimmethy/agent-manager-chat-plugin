@@ -250,6 +250,16 @@ def writes_enabled(session: dict) -> bool:
     return not chat_sandbox.edits_locked(session.get("profession"))[0]
 
 
+def edits_mark(session: dict) -> bool:
+    """What the UI should show for this chat's Edits mark: True when writes are allowed, False otherwise. The single source of truth
+    for the mark -- the chat creation response, the session GET, and the toggle response all use this so the UI never disagrees with the
+    gate that actually blocks writes. A turn marked read-only for this one turn (the automatic reply to an arriving answer) is ignored:
+    the mark reflects the stored setting, not a transient per-turn override."""
+    if session.get("readOnly") or session.get("edits") is not True:
+        return False
+    return not chat_sandbox.edits_locked(session.get("profession"))[0]
+
+
 def wake_on_events(session: dict) -> bool:
     """Is this chat set to wake on journal events? Only when its stored 'wakeOnEvents' field is exactly True; a missing field is off."""
     return session.get("wakeOnEvents") is True
