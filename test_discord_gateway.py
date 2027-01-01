@@ -230,6 +230,295 @@ class RestartTests(unittest.TestCase):
         self.assertFalse(thread.is_alive())
         self.assertEqual(built, [])
 
+    def test_failed_start_sets_status_to_error_with_failure_description(self):
+        '''When a start fails, the status is set to 'error' with a description of the failure.'''
+        gateway = dg.CletusGateway(CHANNEL, '9')
+        stop = threading.Event()
+
+        class FailingClient(FakeDiscordClient):
+            async def start(self, token):
+                raise ConnectionError('network dropped')
+
+        def factory():
+            return FailingClient()
+
+        thread = dg.start_in_background(FailingClient(), 'tok', gateway=gateway, client_factory=factory,
+                                        stop_event=stop, backoff=(0, 0))
+        # Let it run a couple attempts, then stop
+        import time
+        time.sleep(0.5)
+        stop.set()
+        thread.join(timeout=5)
+        self.assertFalse(thread.is_alive())
+        # Give a moment for the status to be set
+        time.sleep(0.1)
+        status = cdc.get_status()
+        self.assertEqual(status['state'], 'error')
+        # describe_failure uses the exception type name, not the message
+        self.assertIn('ConnectionError', status['detail'])
+
+    def test_backoff_delay_is_clamped_to_maximum(self):
+        '''The delay between restart attempts is clamped to the configured maximum.'''
+        gateway = dg.CletusGateway(CHANNEL, '9')
+        delays = []
+        stop = threading.Event()
+
+        class FailingClient(FakeDiscordClient):
+            async def start(self, token):
+                raise ConnectionError('network dropped')
+
+        def factory():
+            return FailingClient()
+
+        # Create a custom event that records the timeout
+        class RecordingEvent(threading.Event):
+            def wait(self, timeout=None):
+                delays.append(timeout)
+                return stop.is_set()
+
+        recording_event = RecordingEvent()
+        thread = dg.start_in_background(FailingClient(), 'tok', gateway=gateway, client_factory=factory,
+                                        stop_event=recording_event, backoff=(5, 10))
+        # Let it run a few attempts
+        import time
+        time.sleep(0.5)
+        stop.set()
+        thread.join(timeout=5)
+
+        # All delays should be clamped to max (10 seconds)
+        if delays:
+            self.assertTrue(all(d <= 10 for d in delays), f'Delays {delays} should all be <= 10')
+
+    def test_backoff_follows_exponential_growth(self):
+        '''The delay grows exponentially: min * 2^(attempt-1), capped at max.'''
+        gateway = dg.CletusGateway(CHANNEL, '9')
+        stop = threading.Event()
+        attempt_delays = []
+
+        class FailingClient(FakeDiscordClient):
+            async def start(self, token):
+                raise ConnectionError('network dropped')
+
+        def factory():
+            return FailingClient()
+
+        # Create a custom event that records the timeout
+        class RecordingEvent(threading.Event):
+            def wait(self, timeout=None):
+                attempt_delays.append(timeout)
+                if len(attempt_delays) >= 4:
+                    self.set()
+                return False
+
+        recording_event = RecordingEvent()
+        thread = dg.start_in_background(FailingClient(), 'tok', gateway=gateway, client_factory=factory,
+                                        stop_event=recording_event, backoff=(5, 300))
+        thread.join(timeout=5)
+
+        # Expected delays: 5*2^0=5, 5*2^1=10, 5*2^2=20, 5*2^3=40
+        # All should be <= 300 (max)
+        self.assertEqual(len(attempt_delays), 4)
+        self.assertEqual(attempt_delays[0], 5)
+        self.assertEqual(attempt_delays[1], 10)
+        self.assertEqual(attempt_delays[2], 20)
+        self.assertEqual(attempt_delays[3], 40)
+
+    def test_first_wait_uses_minimum(self):
+        '''The first wait uses the minimum delay.'''
+        gateway = dg.CletusGateway(CHANNEL, '9')
+        stop = threading.Event()
+        first_delay = []
+
+        class FailingClient(FakeDiscordClient):
+            async def start(self, token):
+                raise ConnectionError('network dropped')
+
+        def factory():
+            return FailingClient()
+
+        # Create a custom event that records the timeout
+        class RecordingEvent(threading.Event):
+            def wait(self, timeout=None):
+                if not first_delay:
+                    first_delay.append(timeout)
+                self.set()
+                return False
+
+        recording_event = RecordingEvent()
+        thread = dg.start_in_background(FailingClient(), 'tok', gateway=gateway, client_factory=factory,
+                                        stop_event=recording_event, backoff=(7, 300))
+        thread.join(timeout=5)
+
+        self.assertEqual(first_delay, [7])
+
+    def test_later_waits_are_capped_at_maximum(self):
+        '''Later waits are capped at the configured maximum.'''
+        gateway = dg.CletusGateway(CHANNEL, '9')
+        stop = threading.Event()
+        delays = []
+
+        class FailingClient(FakeDiscordClient):
+            async def start(self, token):
+                raise ConnectionError('network dropped')
+
+        def factory():
+            return FailingClient()
+
+        # Create a custom event that records the timeout
+        class RecordingEvent(threading.Event):
+            def wait(self, timeout=None):
+                delays.append(timeout)
+                if len(delays) >= 5:
+                    self.set()
+                return False
+
+        recording_event = RecordingEvent()
+        thread = dg.start_in_background(FailingClient(), 'tok', gateway=gateway, client_factory=factory,
+                                        stop_event=recording_event, backoff=(100, 200))
+        thread.join(timeout=5)
+
+        # Expected: 100*2^0=100, 100*2^1=200, 100*2^2=400->200 (capped), 100*2^3=800->200 (capped), 100*2^4=1600->200 (capped)
+        self.assertEqual(delays, [100, 200, 200, 200, 200])
+
+
+class ConfigDefaultsTests(unittest.TestCase):
+    '''Tests for ack_window_seconds and restart_backoff config defaults.'''
+
+    def test_ack_window_seconds_returns_default_when_config_missing(self):
+        '''When the config is missing, ack_window_seconds returns ACK_WINDOW_DEFAULT (10).'''
+        result = cdc.ack_window_seconds(path='/nonexistent/path.toml')
+        self.assertEqual(result, cdc.ACK_WINDOW_DEFAULT)
+        self.assertEqual(result, 10)
+
+    def test_ack_window_seconds_returns_configured_value(self):
+        '''When the config has ack_window_seconds, that value is returned.'''
+        with tempfile.TemporaryDirectory() as d:
+            token_file = os.path.join(d, 'token.env')
+            with open(token_file, 'w', encoding='utf-8') as f:
+                f.write('DISCORD_BOT_TOKEN="tok-123"')
+            config_path = os.path.join(d, 'config.toml')
+            with open(config_path, 'w', encoding='utf-8') as f:
+                f.write('[discord]\n')
+                f.write(f'channel_id = "111"\n')
+                f.write(f'owner_user_id = "222"\n')
+                f.write(f'token_file = "{token_file}"\n')
+                f.write(f'ack_window_seconds = 20\n')
+            result = cdc.ack_window_seconds(path=config_path)
+            self.assertEqual(result, 20)
+
+    def test_ack_window_seconds_returns_default_when_config_has_negative_value(self):
+        '''When ack_window_seconds is negative, the function returns the default (load raises ConfigError, which is caught).'''
+        with tempfile.TemporaryDirectory() as d:
+            token_file = os.path.join(d, 'token.env')
+            with open(token_file, 'w', encoding='utf-8') as f:
+                f.write('DISCORD_BOT_TOKEN="tok-123"')
+            config_path = os.path.join(d, 'config.toml')
+            with open(config_path, 'w', encoding='utf-8') as f:
+                f.write('[discord]\n')
+                f.write(f'channel_id = "111"\n')
+                f.write(f'owner_user_id = "222"\n')
+                f.write(f'token_file = "{token_file}"\n')
+                f.write(f'ack_window_seconds = -5\n')
+            # ack_window_seconds catches ConfigError and returns the default
+            result = cdc.ack_window_seconds(path=config_path)
+            self.assertEqual(result, cdc.ACK_WINDOW_DEFAULT)
+            self.assertEqual(result, 10)
+
+    def test_restart_backoff_returns_defaults_when_config_missing(self):
+        '''When the config is missing, restart_backoff returns (RESTART_MIN_DEFAULT, RESTART_MAX_DEFAULT).'''
+        result = cdc.restart_backoff(path='/nonexistent/path.toml')
+        self.assertEqual(result, (cdc.RESTART_MIN_DEFAULT, cdc.RESTART_MAX_DEFAULT))
+        self.assertEqual(result, (5, 300))
+
+    def test_restart_backoff_returns_configured_values(self):
+        '''When the config has restart_min_seconds and restart_max_seconds, those values are returned.'''
+        with tempfile.TemporaryDirectory() as d:
+            token_file = os.path.join(d, 'token.env')
+            with open(token_file, 'w', encoding='utf-8') as f:
+                f.write('DISCORD_BOT_TOKEN="tok-123"')
+            config_path = os.path.join(d, 'config.toml')
+            with open(config_path, 'w', encoding='utf-8') as f:
+                f.write('[discord]\n')
+                f.write(f'channel_id = "111"\n')
+                f.write(f'owner_user_id = "222"\n')
+                f.write(f'token_file = "{token_file}"\n')
+                f.write(f'restart_min_seconds = 10\n')
+                f.write(f'restart_max_seconds = 600\n')
+            result = cdc.restart_backoff(path=config_path)
+            self.assertEqual(result, (10, 600))
+
+    def test_restart_backoff_returns_defaults_when_min_is_negative(self):
+        '''When restart_min_seconds is negative, load raises ConfigError and restart_backoff returns defaults.'''
+        with tempfile.TemporaryDirectory() as d:
+            token_file = os.path.join(d, 'token.env')
+            with open(token_file, 'w', encoding='utf-8') as f:
+                f.write('DISCORD_BOT_TOKEN="tok-123"')
+            config_path = os.path.join(d, 'config.toml')
+            with open(config_path, 'w', encoding='utf-8') as f:
+                f.write('[discord]\n')
+                f.write(f'channel_id = "111"\n')
+                f.write(f'owner_user_id = "222"\n')
+                f.write(f'token_file = "{token_file}"\n')
+                f.write(f'restart_min_seconds = -5\n')
+                f.write(f'restart_max_seconds = 600\n')
+            # restart_backoff catches ConfigError and returns the defaults
+            result = cdc.restart_backoff(path=config_path)
+            self.assertEqual(result, (cdc.RESTART_MIN_DEFAULT, cdc.RESTART_MAX_DEFAULT))
+            self.assertEqual(result, (5, 300))
+
+    def test_restart_backoff_returns_defaults_when_max_is_negative(self):
+        '''When restart_max_seconds is negative, load raises ConfigError and restart_backoff returns defaults.'''
+        with tempfile.TemporaryDirectory() as d:
+            token_file = os.path.join(d, 'token.env')
+            with open(token_file, 'w', encoding='utf-8') as f:
+                f.write('DISCORD_BOT_TOKEN="tok-123"')
+            config_path = os.path.join(d, 'config.toml')
+            with open(config_path, 'w', encoding='utf-8') as f:
+                f.write('[discord]\n')
+                f.write(f'channel_id = "111"\n')
+                f.write(f'owner_user_id = "222"\n')
+                f.write(f'token_file = "{token_file}"\n')
+                f.write(f'restart_min_seconds = 10\n')
+                f.write(f'restart_max_seconds = -600\n')
+            # restart_backoff catches ConfigError and returns the defaults
+            result = cdc.restart_backoff(path=config_path)
+            self.assertEqual(result, (cdc.RESTART_MIN_DEFAULT, cdc.RESTART_MAX_DEFAULT))
+            self.assertEqual(result, (5, 300))
+
+    def test_restart_backoff_load_raises_on_negative_min(self):
+        '''load() itself raises ConfigError for negative restart_min_seconds.'''
+        with tempfile.TemporaryDirectory() as d:
+            token_file = os.path.join(d, 'token.env')
+            with open(token_file, 'w', encoding='utf-8') as f:
+                f.write('DISCORD_BOT_TOKEN="tok-123"')
+            config_path = os.path.join(d, 'config.toml')
+            with open(config_path, 'w', encoding='utf-8') as f:
+                f.write('[discord]\n')
+                f.write(f'channel_id = "111"\n')
+                f.write(f'owner_user_id = "222"\n')
+                f.write(f'token_file = "{token_file}"\n')
+                f.write(f'restart_min_seconds = -5\n')
+                f.write(f'restart_max_seconds = 600\n')
+            with self.assertRaises(cdc.ConfigError):
+                cdc.load(config_path)
+
+    def test_restart_backoff_load_raises_on_negative_max(self):
+        '''load() itself raises ConfigError for negative restart_max_seconds.'''
+        with tempfile.TemporaryDirectory() as d:
+            token_file = os.path.join(d, 'token.env')
+            with open(token_file, 'w', encoding='utf-8') as f:
+                f.write('DISCORD_BOT_TOKEN="tok-123"')
+            config_path = os.path.join(d, 'config.toml')
+            with open(config_path, 'w', encoding='utf-8') as f:
+                f.write('[discord]\n')
+                f.write(f'channel_id = "111"\n')
+                f.write(f'owner_user_id = "222"\n')
+                f.write(f'token_file = "{token_file}"\n')
+                f.write(f'restart_min_seconds = 10\n')
+                f.write(f'restart_max_seconds = -600\n')
+            with self.assertRaises(cdc.ConfigError):
+                cdc.load(config_path)
+
 
 class DownWatchWiringTests(unittest.TestCase):
     class RecordingWatch:
