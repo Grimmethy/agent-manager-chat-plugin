@@ -168,6 +168,43 @@ class DraftFilterQueueReleaseTests(unittest.TestCase):
         self.assertEqual(len(outreach.queue), 1)
         self.assertEqual(outreach.queue[0]["text"], "second reply")
 
+    def test_release_removes_only_first_of_duplicate_texts(self):
+        import asyncio
+        import outreach_posting as op
+
+        client = op.FakeDiscordClient()
+        outreach = op.OutreachPoster(client, channel_id="111")
+        first = outreach.queue_reply({"text": "same", "thread_id": "t1"})
+        outreach.queue_reply({"text": "same", "thread_id": "t2"})
+        asyncio.run(outreach.release_reply(first))
+        self.assertEqual(len(outreach.queue), 1)
+        self.assertEqual(outreach.queue[0]["thread_id"], "t2")
+
+    def test_release_refuses_forbidden_mention_and_keeps_queue(self):
+        import asyncio
+        import outreach_posting as op
+
+        client = op.FakeDiscordClient()
+        outreach = op.OutreachPoster(client, channel_id="111")
+        draft = outreach.queue_reply({"text": "ping @everyone now", "thread_id": "t1"})
+        with self.assertRaises(op.PostingError):
+            asyncio.run(outreach.release_reply(draft))
+        self.assertEqual(client.sent_messages, [])
+        self.assertEqual(len(outreach.queue), 1)
+
+    def test_release_posts_to_the_outreach_channel(self):
+        import asyncio
+        import outreach_posting as op
+
+        client = op.FakeDiscordClient()
+        outreach = op.OutreachPoster(client, channel_id="777")
+        draft = outreach.queue_reply({"text": "hello", "thread_id": "t1"})
+        asyncio.run(outreach.release_reply(draft))
+        self.assertEqual(len(client.sent_messages), 1)
+        self.assertEqual(client.sent_messages[0]["channel_id"], "777")
+        self.assertEqual(client.sent_messages[0]["content"], "hello")
+        self.assertEqual(len(outreach.queue), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
