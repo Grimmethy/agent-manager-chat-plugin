@@ -136,13 +136,17 @@ body {
    ".field-label" (Conversation) sibling above this box, so height:100% of the parent
    overflowed the parent's own box by that label's height, and .chat-transcript-host's
    overflow:hidden silently clipped the bottom of the transcript by the same amount. */
-.chat-transcript { max-height: none; flex: 1; min-height: 0; overflow-y: auto; background: var(--bg); border: 2px solid var(--border); border-radius: 6px; padding: 10px 12px; margin-top: 8px; display: flex; flex-direction: column; gap: 10px; }
+.chat-transcript { max-height: none; flex: 1; min-height: 0; overflow-y: auto; contain: layout; background: var(--bg); border: 2px solid var(--border); border-radius: 6px; padding: 10px 12px; margin-top: 8px; display: flex; flex-direction: column; gap: 10px; }
 .chat-msg-role { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
 .chat-msg-assistant .chat-msg-role { color: var(--accent); }
 .chat-msg-text { font-size: 13px; white-space: pre-wrap; word-break: break-word; margin-top: 2px; }
 .chat-msg-text p { margin: 0 0 1em 0; }
 .chat-msg-text p:last-child { margin-bottom: 0; }
 .chat-seg-ts { display: inline-block; font-size: 10px; font-variant-numeric: tabular-nums; color: var(--muted); margin-right: 0.5em; }
+/* Off-screen messages are skipped for layout and paint (content-visibility), so typing in
+   the message box does not re-lay out the whole history. The size estimate keeps the
+   scrollbar stable; "auto" remembers each message's last rendered size. */
+.chat-transcript > * { content-visibility: auto; contain-intrinsic-size: auto 96px; }
 
 /* Markdown rendering for assistant text (2026-09-22, vendored static/vendor/smd.js --
    see chat.js's own comment on why). .chat-msg-seg wraps one timestamped segment (a
