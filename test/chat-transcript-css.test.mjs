@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const css = readFileSync(fileURLToPath(new URL('../static/chat.css', import.meta.url)), 'utf8');
+// Comments are stripped first so a rule that survives only inside a /* ... */ block is not found.
+const css = readFileSync(fileURLToPath(new URL('../static/chat.css', import.meta.url)), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
 
 function ruleBody(selector) {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -25,4 +26,9 @@ test('messages in the list skip layout when off screen, with a size estimate', (
   const body = ruleBody('.chat-transcript > *');
   assert.match(body, /content-visibility:\s*auto\b/);
   assert.match(body, /contain-intrinsic-size:\s*auto\s+\d+px/);
+});
+
+test('the off-screen skip declarations are live CSS and the transcript keeps its containment', () => {
+  assert.match(ruleBody('.chat-transcript'), /contain:\s*layout\b/);
+  assert.match(ruleBody('.chat-transcript > *'), /content-visibility:\s*auto\b/);
 });
