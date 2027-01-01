@@ -43,6 +43,11 @@ Back to the [[doc/index/agent-manager-chat-plugin-am|repo map]].
 - `profiles/customer-service.json` -- It defines a customer-service profile with closed sharing, owner-start approval, and read-only permissions.
 - `profiles/customer-service.persona.txt` -- The file defines a Customer Service persona that answers facts, avoids refunds, and has no editing tools.
 
+## dev
+
+- `profiles/dev-manager.json` -- A JSON object defining a dev-manager profile with closed sharing and no tools.
+- `profiles/dev-manager.persona.txt` -- A text file containing persona instructions for a Dev Manager role.
+
 ## developer
 
 - `profiles/developer.json` -- A JSON object defining a developer profile with closed sharing and owner approval settings.
