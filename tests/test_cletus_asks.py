@@ -510,6 +510,18 @@ class AskTests(wake_tests.WakeTests):
         self.assertEqual(cletus_asks.find(new['id'])['state'], cletus_asks.UNSENT)
         self.assertIn('changed question', self.told[-1])
 
+    def test_an_approval_during_a_resend_that_then_fails_is_not_told_as_a_missing_question(self):
+        new = self._changed_and_stopped()
+        del self.told[:]
+
+        def offer(ask):
+            self._press(ask)
+            raise RuntimeError('no connection')
+        with mock.patch.object(cletus_handler_wake, 'offer_owner', offer), self.assertLogs(cletus_handler_wake.log):
+            cletus_handler_wake.resume_answers()
+        self.assertEqual(cletus_asks.find(new['id'])['state'], cletus_asks.APPROVED)
+        self.assertEqual([text for text in self.told if 'changed question' in text], [])
+
     def test_a_sent_change_and_one_being_sent_are_not_sent_again(self):
         ask = self._ask()
 

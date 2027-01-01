@@ -126,10 +126,12 @@ def waiting(request_id):
 
 
 def unsent(ask):
-    '''The owner never saw this question: its buttons, should they arrive late, count no more.'''
+    '''The owner never saw this question: its buttons, should they arrive late, count no more. True when it was still waiting and is now marked.'''
     with _locked() as path:
         if (_latest().get(ask['id']) or {}).get('state') == WAITING:
             _append(path, dict(ask, state=UNSENT))
+            return True
+    return False
 
 
 def asked_before(request_id):
