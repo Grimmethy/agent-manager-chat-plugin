@@ -2,6 +2,7 @@ import os
 import unittest
 from unittest import mock
 
+import test_000_sandbox_home  # noqa: F401
 import cletus_prompt
 
 FLAG = "CLETUS_PRACTICE_CALLS_LIVE"

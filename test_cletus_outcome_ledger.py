@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+import test_000_sandbox_home  # noqa: F401
 import cletus_discord_config as cdc
 import cletus_outcome_ledger as ledger
 

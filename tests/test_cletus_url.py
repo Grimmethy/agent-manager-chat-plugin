@@ -17,6 +17,7 @@ _ROOT = str(Path(__file__).resolve().parent.parent)
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
+import test_000_sandbox_home  # noqa: F401
 import cletus_model  # noqa: E402
 import ollama_client  # noqa: E402
 

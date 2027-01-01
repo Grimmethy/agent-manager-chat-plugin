@@ -1,6 +1,7 @@
 """Stream-level check that _filtered removes empty bold spans from what the client receives."""
 import unittest
 
+import test_000_sandbox_home  # noqa: F401
 import cletus_model as cm
 
 

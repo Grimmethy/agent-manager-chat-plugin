@@ -3,6 +3,7 @@ import os
 import tempfile
 import unittest
 
+import test_000_sandbox_home  # noqa: F401
 import cletus_search as search
 
 REGISTRY = '\n'.join([

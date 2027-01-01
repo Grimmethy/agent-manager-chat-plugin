@@ -11,6 +11,7 @@ import types
 import unittest
 from unittest import mock
 
+import test_000_sandbox_home  # noqa: F401
 import cletus_approval_buttons
 import cletus_asks
 import cletus_freeze_gate
