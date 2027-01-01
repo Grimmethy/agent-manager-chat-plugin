@@ -54,6 +54,28 @@ class HandoffGateTest(unittest.TestCase):
             json.dump({chat_rounds.SAVED_ROUNDS: 3}, f)
         self.assertEqual(chat_rounds.rounds_status_data(self.folder), 3)
 
+    def test_hand_next_job_skips_a_non_dict_entry_and_a_job_without_a_chat_id(self):
+        good = {'chat_id': 'None', 'text': 'ok', 'waits_for': []}
+        jobs = ['not a job', {'chat_id': None, 'text': 'ok', 'waits_for': []}, good]
+        self.assertIs(chat_rounds.hand_next_job(jobs, 'None'), good)
+
+    def test_hand_next_job_skips_a_job_whose_text_is_not_a_string(self):
+        good = {'chat_id': '1', 'text': 'ok', 'waits_for': []}
+        jobs = [{'chat_id': '1', 'text': None, 'waits_for': []}, {'chat_id': '1', 'text': 5, 'waits_for': []}, good]
+        self.assertIs(chat_rounds.hand_next_job(jobs, '1'), good)
+
+    def test_hand_next_job_skips_a_job_that_waits_even_with_text(self):
+        waiting = {'chat_id': '1', 'text': 'ok', 'waits_for': ['3']}
+        good = {'chat_id': '1', 'text': 'ok', 'waits_for': []}
+        self.assertIs(chat_rounds.hand_next_job([waiting, good], '1'), good)
+
+    def test_rounds_status_data_ignores_a_negative_or_non_integer_count(self):
+        path = os.path.join(self.folder, 'rounds.json')
+        for value in (-2, 0, True, 'x', 2.5):
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump({chat_rounds.SAVED_ROUNDS: value}, f)
+            self.assertEqual(chat_rounds.rounds_status_data(self.folder), 0, value)
+
 
 class FakeModelClient:
     '''Records each prompt it is asked to answer. Only a Manager round asks it.'''
