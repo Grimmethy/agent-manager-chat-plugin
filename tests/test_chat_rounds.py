@@ -340,9 +340,9 @@ class ChatRoundsTest(unittest.TestCase):
         chat_rounds.check_safely(self.storage)
         self.settle()
         self.assertEqual(self.rounds(), [])
-        self.assertIn('until 2027-01-02 11:00 UTC', self.label()['label'])
-        self.assertEqual([delay for delay, _, _ in self.timers], [129600.0])
-        self.now = datetime(2027, 1, 2, 11, 0, tzinfo=timezone.utc)
+        self.assertIn('until 2027-01-02 11:01 UTC', self.label()['label'])
+        self.assertEqual([delay for delay, _, _ in self.timers], [129660.0])
+        self.now = datetime(2027, 1, 2, 11, 1, tzinfo=timezone.utc)
         _, wake, args = self.timers[0]
         wake(*args)  # the one-shot wake-up at the reset time
         self.wait(lambda: self.rounds())
@@ -359,7 +359,7 @@ class ChatRoundsTest(unittest.TestCase):
         self.say()
         chat_rounds.check_safely(self.storage)
         chat_rounds._timers.clear()  # a restart loses the in-memory wake-up
-        self.now = datetime(2027, 1, 2, 11, 0, tzinfo=timezone.utc)
+        self.now = datetime(2027, 1, 2, 11, 1, tzinfo=timezone.utc)
         chat_rounds.check_safely(self.storage)  # the start-up check
         self.wait(lambda: self.rounds())
         self.settle()
@@ -371,13 +371,13 @@ class ChatRoundsTest(unittest.TestCase):
         self.script = {self.manager: [self.limit_error('Jan 2 2027 11am'), self.limit_error('Jan 5 2027 11am')]}
         self.say()
         chat_rounds.check_safely(self.storage)
-        self.now = datetime(2027, 1, 2, 11, 0, tzinfo=timezone.utc)
+        self.now = datetime(2027, 1, 2, 11, 1, tzinfo=timezone.utc)
         chat_rounds.check_safely(self.storage)
         self.wait(lambda: len(self.rounds()) == 1)
         self.settle()
         self.assertEqual(len(self.rounds()), 1)
-        self.assertIn('until 2027-01-05 11:00 UTC', self.label()['label'])
-        self.now = datetime(2027, 1, 5, 11, 0, tzinfo=timezone.utc)
+        self.assertIn('until 2027-01-05 11:01 UTC', self.label()['label'])
+        self.now = datetime(2027, 1, 5, 11, 1, tzinfo=timezone.utc)
         chat_rounds.check_safely(self.storage)
         self.wait(lambda: len(self.rounds()) == 2)
         self.settle()
@@ -400,9 +400,9 @@ class ChatRoundsTest(unittest.TestCase):
         chat_rounds.check_safely(self.storage)
         self.settle()
         self.assertEqual(self.rounds(), [])
-        self.assertIn('until 2026-12-31 18:10 UTC', self.label()['label'])
-        self.assertEqual([delay for delay, _, _ in self.timers], [8940.0])
-        self.now = datetime(2026, 12, 31, 18, 10, tzinfo=timezone.utc)
+        self.assertIn('until 2026-12-31 18:11 UTC', self.label()['label'])
+        self.assertEqual([delay for delay, _, _ in self.timers], [9000.0])
+        self.now = datetime(2026, 12, 31, 18, 11, tzinfo=timezone.utc)
         _, wake, args = self.timers[0]
         wake(*args)
         self.wait(lambda: self.rounds())

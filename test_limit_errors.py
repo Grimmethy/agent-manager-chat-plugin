@@ -60,7 +60,7 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(result["kind"], "usage_limit")
         self.assertIsNotNone(result["reset_time"])
         # 11am America/Denver in January is UTC-7, so 18:00 UTC.
-        self.assertEqual(result["reset_time"].isoformat(), "2027-01-02T18:00:00+00:00")
+        self.assertEqual(result["reset_time"].isoformat(), "2027-01-02T18:01:00+00:00")
 
     def test_last_sentence_alone_gives_usage_limit_with_reset(self):
         """When only the result clause is passed in, the 'resets ...' clause
@@ -68,7 +68,7 @@ class ClassifyTest(unittest.TestCase):
         result = limit_errors.classify(LAST_SENTENCE)
         self.assertEqual(result["kind"], "usage_limit")
         self.assertIsNotNone(result["reset_time"])
-        self.assertEqual(result["reset_time"].isoformat(), "2027-01-02T18:00:00+00:00")
+        self.assertEqual(result["reset_time"].isoformat(), "2027-01-02T18:01:00+00:00")
 
     def test_plain_429_without_usage_limit_is_rate_limit(self):
         """A plain 429 without any usage-limit signal stays rate_limit with
@@ -105,7 +105,7 @@ class ClassifyExtendedTest(unittest.TestCase):
         self.assertEqual(result["kind"], "usage_limit")
         self.assertIsNotNone(result["reset_time"])
         # 10pm MT on Dec 31, 2026 = 05:00 UTC Jan 1 (MT is UTC-7 in winter)
-        self.assertEqual(result["reset_time"].isoformat(), "2027-01-01T05:00:00+00:00")
+        self.assertEqual(result["reset_time"].isoformat(), "2027-01-01T05:01:00+00:00")
 
     def test_time_only_form_no_date_next_day(self):
         """'resets 10pm (America/Denver)' -- error AFTER 10pm MT, so next day."""
@@ -115,7 +115,7 @@ class ClassifyExtendedTest(unittest.TestCase):
         result = limit_errors.classify(text, error_at=error_at)
         self.assertEqual(result["kind"], "usage_limit")
         # Next 10pm MT = Jan 2, 2027, 05:00 UTC
-        self.assertEqual(result["reset_time"].isoformat(), "2027-01-02T05:00:00+00:00")
+        self.assertEqual(result["reset_time"].isoformat(), "2027-01-02T05:01:00+00:00")
 
     def test_time_only_with_minutes(self):
         """'resets 3:30pm (America/Denver)' -- next occurrence."""
@@ -123,7 +123,7 @@ class ClassifyExtendedTest(unittest.TestCase):
         result = limit_errors.classify(text, error_at=FIXED_MOMENT)
         self.assertEqual(result["kind"], "usage_limit")
         # 3:30pm MT on Dec 31 = 22:30 UTC (error at 22:00 UTC is before, so same day)
-        self.assertEqual(result["reset_time"].isoformat(), "2026-12-31T22:30:00+00:00")
+        self.assertEqual(result["reset_time"].isoformat(), "2026-12-31T22:31:00+00:00")
 
     def test_time_only_with_minutes_next_day(self):
         """'resets 3:30pm (America/Denver)' -- error after 3:30pm MT, so next day."""
@@ -132,7 +132,7 @@ class ClassifyExtendedTest(unittest.TestCase):
         result = limit_errors.classify(text, error_at=error_at)
         self.assertEqual(result["kind"], "usage_limit")
         # Next 3:30pm MT = Jan 1, 2027, 22:30 UTC
-        self.assertEqual(result["reset_time"].isoformat(), "2027-01-01T22:30:00+00:00")
+        self.assertEqual(result["reset_time"].isoformat(), "2027-01-01T22:31:00+00:00")
 
     def test_month_day_no_year(self):
         """'resets Dec 26, 11am (America/Denver)' -- Dec 26 already passed in 2026,
@@ -140,7 +140,7 @@ class ClassifyExtendedTest(unittest.TestCase):
         text = "You've hit your weekly limit · resets Dec 26, 11am (America/Denver) · out of usage credits"
         result = limit_errors.classify(text, error_at=FIXED_MOMENT)
         self.assertEqual(result["kind"], "usage_limit")
-        self.assertEqual(result["reset_time"].isoformat(), "2027-12-26T18:00:00+00:00")
+        self.assertEqual(result["reset_time"].isoformat(), "2027-12-26T18:01:00+00:00")
 
     def test_month_day_no_year_not_passed(self):
         """'resets Jan 2, 11am (America/Denver)' on Dec 31 -- Jan 2 is in the future,
@@ -149,7 +149,7 @@ class ClassifyExtendedTest(unittest.TestCase):
         result = limit_errors.classify(text, error_at=FIXED_MOMENT)
         self.assertEqual(result["kind"], "usage_limit")
         # Jan 2, 2027, 11am MT = 18:00 UTC (UTC-7 in winter)
-        self.assertEqual(result["reset_time"].isoformat(), "2027-01-02T18:00:00+00:00")
+        self.assertEqual(result["reset_time"].isoformat(), "2027-01-02T18:01:00+00:00")
 
     def test_connection_resets_not_usage_limit(self):
         """'connection resets while reading (timeout)' -- 'timeout' is not a real
@@ -173,7 +173,7 @@ class ClassifyExtendedTest(unittest.TestCase):
         result = limit_errors.classify(text, error_at=error_at)
         self.assertEqual(result["kind"], "usage_limit")
         # 5am MT Dec 31 = 12:00 UTC (error at 10:00 UTC is before, so same day)
-        self.assertEqual(result["reset_time"].isoformat(), "2026-12-31T12:00:00+00:00")
+        self.assertEqual(result["reset_time"].isoformat(), "2026-12-31T12:01:00+00:00")
 
     def test_time_later_in_day_gives_next_day(self):
         """If the reset time is later in the day, it should be today."""
@@ -183,7 +183,7 @@ class ClassifyExtendedTest(unittest.TestCase):
         self.assertEqual(result["kind"], "usage_limit")
         # 8pm MT Dec 31 = 3:00 UTC next day (UTC-7 → UTC-6 after DST? No, DST is in spring)
         # Actually, MT is UTC-7 in winter, so 8pm MT = 3:00 UTC next day
-        self.assertEqual(result["reset_time"].isoformat(), "2027-01-01T03:00:00+00:00")
+        self.assertEqual(result["reset_time"].isoformat(), "2027-01-01T03:01:00+00:00")
 
     def test_dst_transition_spring_forward(self):
         """A time on the DST transition day in America/Denver (spring forward,
@@ -197,7 +197,7 @@ class ClassifyExtendedTest(unittest.TestCase):
         self.assertIsNotNone(result["reset_time"])
         # 3:30 AM MT on March 10 exists (after spring forward at 2:00 AM)
         # 3:30 AM MT = 9:30 UTC (MT is UTC-6 after spring forward)
-        self.assertEqual(result["reset_time"].isoformat(), "2024-03-10T09:30:00+00:00")
+        self.assertEqual(result["reset_time"].isoformat(), "2024-03-10T09:31:00+00:00")
 
     def test_dst_transition_fall_back(self):
         """A time on the DST transition day in America/Denver (fall back,
@@ -211,7 +211,7 @@ class ClassifyExtendedTest(unittest.TestCase):
         self.assertIsNotNone(result["reset_time"])
         # 1:30 AM MT on Nov 3 (Python uses fold=0, the first occurrence, UTC-6)
         # 1:30 AM MT (UTC-6) = 7:30 UTC
-        self.assertEqual(result["reset_time"].isoformat(), "2024-11-03T07:30:00+00:00")
+        self.assertEqual(result["reset_time"].isoformat(), "2024-11-03T07:31:00+00:00")
 
 
 class RecordSampleTest(unittest.TestCase):
@@ -245,6 +245,38 @@ class RecordSampleTest(unittest.TestCase):
                 lines[0]["text"].endswith("You've hit your weekly limit"),
                 f"Expected cause at end, got: ...{lines[0]['text'][-80:]}",
             )
+
+
+class StatedMinuteTest(unittest.TestCase):
+    """The message gives only minutes: the stated minute has to be over before it counts as past."""
+
+    def reset(self, value, *at, zone="UTC"):
+        error_at = datetime(*at, tzinfo=timezone.utc)
+        return limit_errors.classify(f"usage_limit_reached: resets {value} ({zone})", error_at)["reset_time"]
+
+    def test_before_inside_and_after_the_stated_minute(self):
+        today, tomorrow = datetime(2027, 3, 5, 16, 11, tzinfo=timezone.utc), datetime(2027, 3, 6, 16, 11, tzinfo=timezone.utc)
+        self.assertEqual(self.reset("4:10pm", 2027, 3, 5, 16, 9, 59, 999999), today)
+        self.assertEqual(self.reset("4:10pm", 2027, 3, 5, 16, 10), today)
+        self.assertEqual(self.reset("4:10pm", 2027, 3, 5, 16, 10, 0, 400000), today)
+        self.assertEqual(self.reset("4:10pm", 2027, 3, 5, 16, 10, 59, 999999), today)
+        self.assertEqual(self.reset("4:10pm", 2027, 3, 5, 16, 11), tomorrow)
+        self.assertEqual(self.reset("4:10pm", 2027, 3, 5, 16, 11, 0, 400000), tomorrow)
+
+    def test_the_time_given_is_never_inside_the_stated_minute(self):
+        at = (2027, 3, 5, 16, 10, 30)
+        self.assertGreater(self.reset("4:10pm", *at), datetime(2027, 3, 5, 16, 10, 59, 999999, tzinfo=timezone.utc))
+
+    def test_around_midnight(self):
+        self.assertEqual(self.reset("11:59pm", 2027, 3, 5, 23, 59, 0, 400000), datetime(2027, 3, 6, 0, 0, tzinfo=timezone.utc))
+        self.assertEqual(self.reset("11:59pm", 2027, 3, 6, 0, 0), datetime(2027, 3, 7, 0, 0, tzinfo=timezone.utc))
+        self.assertEqual(self.reset("12am", 2027, 3, 6, 0, 0, 0, 400000), datetime(2027, 3, 6, 0, 1, tzinfo=timezone.utc))
+        self.assertEqual(self.reset("12am", 2027, 3, 5, 23, 59, 59), datetime(2027, 3, 6, 0, 1, tzinfo=timezone.utc))
+
+    def test_a_date_inside_its_stated_minute_is_not_moved_a_year_on(self):
+        self.assertEqual(self.reset("Mar 5 4:10pm", 2027, 3, 5, 16, 10, 0, 400000), datetime(2027, 3, 5, 16, 11, tzinfo=timezone.utc))
+        self.assertEqual(self.reset("Mar 5 4:10pm", 2027, 3, 5, 16, 11), datetime(2028, 3, 5, 16, 11, tzinfo=timezone.utc))
+        self.assertEqual(self.reset("Mar 5 2027 4:10pm", 2027, 3, 5, 16, 10, 30), datetime(2027, 3, 5, 16, 11, tzinfo=timezone.utc))
 
 
 if __name__ == "__main__":
