@@ -1,8 +1,10 @@
+import contextlib
 import json
 import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 
@@ -51,6 +53,94 @@ class HandoffGateTest(unittest.TestCase):
         with open(os.path.join(self.folder, 'rounds.json'), 'w', encoding='utf-8') as f:
             json.dump({chat_rounds.SAVED_ROUNDS: 3}, f)
         self.assertEqual(chat_rounds.rounds_status_data(self.folder), 3)
+
+
+class FakeModelClient:
+    '''Records each prompt it is asked to answer. Only a Manager round asks it.'''
+
+    def __init__(self):
+        self.calls = []
+
+    def generate(self, prompt):
+        self.calls.append(prompt)
+        return 'model reply'
+
+
+class DirectHandoffTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.folder = self._tmp.name
+        self.job_path = os.path.join(self.folder, 'jobs.json')
+        self.client = FakeModelClient()
+        self.sent = []
+        # Everything that would reach a live system is replaced: the job list, the chat, the model, the counter folder.
+        self.manager_round = self._patch(chat_rounds, 'check', side_effect=lambda *a: self.client.generate('manager round'))
+        self._patch(chat_rounds, '_job_list_path', return_value=self.job_path)
+        self._patch(chat_rounds.chat_sessions, 'add_system_row', side_effect=self._add_row)
+        self._patch(chat_handoff, '_locked', side_effect=self._fake_locked)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _patch(self, owner, name, **kwargs):
+        p = mock.patch.object(owner, name, **kwargs)
+        started = p.start()
+        self.addCleanup(p.stop)
+        return started
+
+    @contextlib.contextmanager
+    def _fake_locked(self):
+        yield self.folder
+
+    def _add_row(self, storage_dir, chat_id, text):
+        self.sent.append((chat_id, text))
+        return {'transcript': []}
+
+    def _write_jobs(self, jobs):
+        with open(self.job_path, 'w', encoding='utf-8') as f:
+            json.dump(jobs, f)
+
+    def test_switch_off_starts_a_manager_round(self):
+        self._patch(chat_handoff, 'handoff_enabled', return_value=False)
+        self._write_jobs([{'chat_id': '1', 'text': 'ok', 'waits_for': []}])
+        chat_rounds.check_safely(self.folder, '1')
+        self.manager_round.assert_called_once_with(self.folder, '1', False)
+        self.assertEqual(self.client.calls, ['manager round'])
+        self.assertEqual(self.sent, [])
+
+    def test_switch_on_hands_the_job_text_over_with_zero_model_calls(self):
+        self._patch(chat_handoff, 'handoff_enabled', return_value=True)
+        self._write_jobs([{'chat_id': '1', 'text': 'ok', 'waits_for': []}])
+        chat_rounds.check_safely(self.folder, '1')
+        self.assertEqual(self.sent, [('1', 'ok')])
+        self.assertEqual(self.client.calls, [])
+        self.manager_round.assert_not_called()
+
+    def test_handed_off_payload_carries_only_job_text_and_chat_id(self):
+        self._patch(chat_handoff, 'handoff_enabled', return_value=True)
+        self._write_jobs([{'chat_id': '1', 'text': 'ok', 'patch': 'secret', 'waits_for': []}])
+        chat_rounds.check_safely(self.folder, '1')
+        self.assertEqual(self.sent, [('1', 'ok')])
+        self.assertNotIn('secret', self.sent[0][1])
+        self.assertEqual(set(chat_rounds._handoff_payload({'chat_id': '1', 'text': 'ok', 'patch': 'secret'}, '1')), {'chat_id', 'text'})
+
+    def test_unreadable_job_list_starts_the_manager_round(self):
+        self._patch(chat_handoff, 'handoff_enabled', return_value=True)
+        chat_rounds.check_safely(self.folder, '1')  # no jobs.json in the folder
+        self.manager_round.assert_called_once_with(self.folder, '1', False)
+        self.assertEqual(self.sent, [])
+
+    def test_saved_rounds_rises_by_one_per_handoff_and_rounds_status_returns_it(self):
+        self._patch(chat_handoff, 'handoff_enabled', return_value=True)
+        self.assertEqual(chat_rounds.rounds_status_data(), 0)
+        self._write_jobs([{'chat_id': '1', 'text': 'one', 'waits_for': []}])
+        chat_rounds.check_safely(self.folder, '1')
+        self.assertEqual(chat_rounds.rounds_status_data(), 1)
+        self._write_jobs([{'chat_id': '1', 'text': 'two', 'waits_for': []}])
+        chat_rounds.check_safely(self.folder, '1')
+        self.assertEqual(chat_rounds.rounds_status_data(), 2)
+        self.assertEqual(self.sent, [('1', 'one'), ('1', 'two')])
+        self.manager_round.assert_not_called()
 
 
 if __name__ == '__main__':
