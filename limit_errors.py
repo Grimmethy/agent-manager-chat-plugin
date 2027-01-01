@@ -36,6 +36,7 @@ _MONTH_MAP = {
 }
 
 _VALID_TIMEZONES = None
+_MINUTE = timedelta(minutes=1)
 
 
 def _get_valid_timezones():
@@ -71,6 +72,11 @@ def _parse_time_12h(hour_s, min_s, ampm):
     return h, mi
 
 
+def _end_of_minute(stated):
+    """The messages give a reset time only to the minute, so the limit is surely over only once that minute has ended."""
+    return stated.astimezone(timezone.utc) + _MINUTE
+
+
 def _is_time_like(value_str):
     """Check if value_str looks like a time-like token (time, month+day, or full date)."""
     normalized = _normalize_value(value_str)
@@ -94,11 +100,11 @@ def _is_time_like(value_str):
 
 
 def _parse_reset_time(text, error_at=None):
-    """Return an aware UTC datetime for a 'resets <value> (<tz>)' clause in *text*,
+    """Return an aware UTC datetime for a 'resets <value> (<tz>)' clause in *text*: the END of the stated minute,
     or None if the clause is missing or cannot be parsed. Never guesses.
 
     *error_at* is the moment the error occurred (default: now UTC). Used to
-    find the next occurrence of a time-only or month+day form."""
+    find the next occurrence of a time-only or month+day form; a stated minute counts as past only once it is over."""
     if error_at is None:
         error_at = datetime.now(timezone.utc)
 
@@ -138,8 +144,7 @@ def _parse_reset_time(text, error_at=None):
                 hour_s, min_s, ampm = tm.groups()
         h, mi = _parse_time_12h(hour_s, min_s, ampm)
         naive = datetime(int(year_s), month, int(day_s), h, mi, 0)
-        aware = naive.replace(tzinfo=tz)
-        return aware.astimezone(timezone.utc)
+        return _end_of_minute(naive.replace(tzinfo=tz))
 
     # Month+day: [Month] [Day] [optional time]
     if (len(parts) >= 2 and _MONTH_MAP.get(parts[0][:3].lower()) and
@@ -159,9 +164,9 @@ def _parse_reset_time(text, error_at=None):
         now_in_tz = error_at.astimezone(tz)
         year = now_in_tz.year
         candidate = datetime(year, month, int(day_s), h, mi, 0, tzinfo=tz)
-        if candidate < error_at.astimezone(tz):
+        if _end_of_minute(candidate) <= error_at:
             candidate = candidate.replace(year=year + 1)
-        return candidate.astimezone(timezone.utc)
+        return _end_of_minute(candidate)
 
     # Time only: [Hour]:[Min] [AM/PM]
     if len(parts) >= 1:
@@ -172,9 +177,9 @@ def _parse_reset_time(text, error_at=None):
             h, mi = _parse_time_12h(hour_s, min_s, ampm)
             now_in_tz = error_at.astimezone(tz)
             today = now_in_tz.replace(hour=h, minute=mi, second=0, microsecond=0)
-            if today < error_at.astimezone(tz):
+            if _end_of_minute(today) <= error_at:
                 today = today + timedelta(days=1)
-            return today.astimezone(timezone.utc)
+            return _end_of_minute(today)
 
     return None
 
