@@ -140,8 +140,33 @@ class DraftFilterQueueReleaseTests(unittest.TestCase):
             self.assertEqual(result["message_id"], "msg-1")
             self.assertEqual(len(client.sent_messages), 1)
             self.assertEqual(client.sent_messages[0]["content"], "Hello from Cletus!")
-            self.assertEqual(len(outreach.queue), 1)
-            self.assertEqual(outreach.queue[0]["text"], "Hello from Cletus!")
+            self.assertEqual(len(outreach.queue), 0)
+
+    def test_failed_send_keeps_item_queued(self):
+        import asyncio
+        import outreach_posting as op
+
+        class FailingClient:
+            async def send_message(self, channel_id, content, mention_roles=None):
+                raise RuntimeError("send failed")
+
+        outreach = op.OutreachPoster(FailingClient(), channel_id="111")
+        draft = outreach.queue_reply({"text": "hi", "thread_id": "t1"})
+        with self.assertRaises(RuntimeError):
+            asyncio.run(outreach.release_reply(draft))
+        self.assertEqual(len(outreach.queue), 1)
+
+    def test_release_removes_only_released_draft(self):
+        import asyncio
+        import outreach_posting as op
+
+        client = op.FakeDiscordClient()
+        outreach = op.OutreachPoster(client, channel_id="111")
+        first = outreach.queue_reply({"text": "first reply", "thread_id": "t1"})
+        outreach.queue_reply({"text": "second reply", "thread_id": "t1"})
+        asyncio.run(outreach.release_reply(first))
+        self.assertEqual(len(outreach.queue), 1)
+        self.assertEqual(outreach.queue[0]["text"], "second reply")
 
 
 if __name__ == "__main__":
