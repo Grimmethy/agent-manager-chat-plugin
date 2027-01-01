@@ -215,6 +215,30 @@ def set_chosen_project(storage_dir: Path, session_id: str, project: str):
 
 # Set on the turn's own copy of the chat for one turn only; _write_session never saves it, so a chat's Edits setting is never touched.
 TURN_READ_ONLY_KEY = "_turnReadOnly"
+# Set only for the turn of a handed-over piece that started a new model session; never saved.
+FRESH_PIECE_KEY = "_freshPiece"
+
+
+def _starts_fresh(session: dict, user_extra) -> bool:
+    """True for a piece another chat handed to a Claude chat whose freshPerPiece switch is on. A person's message, a round and a wake-up are not
+    sent by a chat id, so they go on in the running conversation."""
+    sender = ((user_extra or {}).get("handoff") or {}).get("from")
+    return bool(session.get("freshPerPiece") is True and session.get("provider") == PROVIDER_CLAUDE and str(sender or "").startswith("chat-"))
+
+
+def _notes_file(storage_dir: Path, session_id: str) -> Path:
+    """The chat's own notes file, in a folder of its own so a turn can be given that folder and nothing else of the chat storage."""
+    folder = Path(storage_dir).resolve() / "chat-notes" / session_id
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return folder / "notes.md"
+
+
+def _fresh_piece_brief(storage_dir: Path, session: dict) -> str:
+    keep = ("Before you finish, add to it what a later piece needs to know." if writes_enabled(session)
+            else "Edits are off for this chat, so you can read it but not add to it.")
+    return ("This piece starts a new model session: you do not have the earlier conversation of this chat. Your notes file is "
+            f"{_notes_file(storage_dir, session['id'])} . Read it first if it exists. {keep} "
+            "If the piece names something you were not given, say so in your answer.")
 
 
 def writes_enabled(session: dict) -> bool:
@@ -248,6 +272,21 @@ def _set_wake_on_events(storage_dir: Path, chat_id: str, value: bool):
     _touch(session)
     _write_session(storage_dir, session)
     return {"session": session}
+
+
+def set_fresh_per_piece(storage_dir: Path, chat_id: str, value: bool):
+    """Store the 'freshPerPiece' switch on a chat's session record (off when absent). Only a real True turns it on. Returns {'session': ...} when
+    stored, {'busy': True} while a turn of this chat runs, or None when the session does not exist or is no longer active."""
+    with _busy_lock:
+        if chat_id in _busy_sessions:
+            return {"busy": True}
+        session = _read_session(storage_dir, chat_id)
+        if session is None or session.get("status") != "active":
+            return None
+        session["freshPerPiece"] = value is True
+        _touch(session)
+        _write_session(storage_dir, session)
+        return {"session": session}
 
 
 def set_edits(storage_dir: Path, session_id: str, on: bool):
@@ -338,7 +377,7 @@ def _write_session(storage_dir: Path, session: dict):
             if str(p) in _ended and session.get("status") == "active":
                 session["status"], session["endedAt"] = "ended", _ended[str(p)]
             with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump({k: v for k, v in session.items() if k != TURN_READ_ONLY_KEY}, f, indent=2)
+                json.dump({k: v for k, v in session.items() if k not in (TURN_READ_ONLY_KEY, FRESH_PIECE_KEY)}, f, indent=2)
             os.replace(tmp, p)
     except BaseException:
         try:
@@ -889,7 +928,8 @@ def _send_claude(session: dict, message: str, storage_dir: Path, context: str = 
         message = (_EDITS_ON_NOTE if writes else _EDITS_OFF_NOTE) + "\n\n---\n\n" + message
     # What another chat returned is a stored row that started no reply (question_link.post_return): a resumed CLI session has not read it yet.
     returned = [row for row in session.get("transcript") or [] if row.get("handoffId") and not row.get("told")]
-    if session.get("claudeSessionId") and returned:
+    fresh = session.get(FRESH_PIECE_KEY) is True
+    if (session.get("claudeSessionId") or fresh) and returned:
         message = "\n\n".join(row["text"] for row in returned) + "\n\n---\n\n" + message
     if not session.get("claudeSessionId"):
         preamble_parts = []
@@ -914,6 +954,8 @@ def _send_claude(session: dict, message: str, storage_dir: Path, context: str = 
             preamble_parts.append(question_ask.INSTRUCTION)
         if context:
             preamble_parts.append(context)
+        if fresh:
+            preamble_parts.append(_fresh_piece_brief(storage_dir, session))
         if preamble_parts:
             message = "\n\n---\n\n".join(preamble_parts) + "\n\n---\n\n" + message
         # HUB0008 6/11: after a swap, claudeSessionId is None, so the new CLI session
@@ -934,7 +976,7 @@ def _send_claude(session: dict, message: str, storage_dir: Path, context: str = 
                 and earlier[-1].get("text") == message):
             earlier.pop()
         plain_earlier = [row for row in earlier if handoff.is_plain_row(row)]
-        if plain_earlier:
+        if plain_earlier and not fresh:  # a fresh piece gets its brief, never the earlier conversation
             summary = session.get("summary") or {}
             handoff_text = handoff.build_handoff(
                 earlier,
@@ -959,13 +1001,16 @@ def _send_claude(session: dict, message: str, storage_dir: Path, context: str = 
             print(f"[chat-sessions] account label {label!r} not found in registry",
                   file=sys.stderr, flush=True)
     token_file = entry.get("tokenFile") if entry else None
+    add_dirs = list(roots[1:])
+    if session.get("freshPerPiece") is True:  # later turns of the chat read and write the same notes
+        add_dirs.append(str(_notes_file(storage_dir, session["id"]).parent))
     try:
         result = claude_client.generate(
             message, model=session.get("model"), effort=session.get("effort"),
             cwd=session["repoRoot"],
             allowed_tools=CHAT_CLAUDE_ALLOWED_TOOLS if writes else CHAT_CLAUDE_READ_ONLY_TOOLS, read_only=not writes,
             max_turns=CHAT_CLAUDE_MAX_TURNS, resume=session.get("claudeSessionId"),
-            add_dirs=roots[1:], allow_amplification=True,
+            add_dirs=add_dirs, allow_amplification=True,
             token_file=token_file, timeout_s=CHAT_CLAUDE_TIMEOUT_S,
             watch_session_file=claude_client.claude_session_file(session.get("claudeSessionId")),
             extra_env=chat_readings.turn_env(session["id"]),
@@ -975,6 +1020,11 @@ def _send_claude(session: dict, message: str, storage_dir: Path, context: str = 
     if result.get("sessionId"):
         session["claudeSessionId"] = result["sessionId"]
     session["claudeWrites"] = writes
+    # Tokens the model read again from its own conversation, kept on the reply so before and after can be compared. Only when the client says.
+    reread = (result.get("usage") or {}).get("cache_read_input_tokens")
+    rows = session.get("transcript") or []
+    if type(reread) is int and rows and rows[-1].get("role") == "assistant":
+        rows[-1]["rereadTokens"] = reread
     for row in returned:  # only after a reply: a failed call tells it again
         row["told"] = True
     model_stats_client.record_call(session["id"], result["model"], int((time.time() - started) * 1000),
@@ -1792,6 +1842,12 @@ def _paragraph_count(text: str) -> int:
 def _stream_message_turn(storage_dir: Path, session: dict, message: str, clock=None, user_extra: dict = None, info_blocks=None):
     # HUB0072: injected clock used only for per-paragraph arrival times.
     clock = clock or _now_iso
+    # A fresh piece drops the running model session (and the record of the duty skill) for this turn, so the role page and the skill load again.
+    previous = None
+    if _starts_fresh(session, user_extra):
+        previous = {key: session.get(key) for key in ("claudeSessionId", "dutySkillHandled")}
+        session["claudeSessionId"] = session["dutySkillHandled"] = None
+        session[FRESH_PIECE_KEY] = True
     duty_text, duty_note = _duty_skill(session)  # the duty skill is recorded on the session, saved with the placeholder row below
     t0 = time.time()  # wall-clock start of the turn, for the role activation ledger's duration
     context = _profession_context(session)  # before the user row, so a "not loaded" row sits above the message it belongs to
@@ -1828,30 +1884,35 @@ def _stream_message_turn(storage_dir: Path, session: dict, message: str, clock=N
         # Size of the Claude session file before this reply: a step-limit failure keeps only the text this reply wrote after it.
         session_size_before = claude_client.session_file_size(session.get("claudeSessionId"))
         try:
-            reply = _send_claude(session, model_message, storage_dir, context)
-        except claude_client.ClaudeClientError as e:
-            # A step limit keeps the text this reply already wrote, read from the session file, instead of only the error.
-            partial = None
-            owner_reply = _owner_retry_claude(session, model_message, storage_dir, context, e) if session.get("ownerPage") else None
-            if owner_reply is not None:
-                partial = owner_reply
-            elif (session.get("fallbackProvider") != PROVIDER_LOCAL and not session.get("ownerPage")) or limit_errors.classify(str(e))["kind"] is None:
-                partial = _step_limit_partial_reply(session, e, session_size_before)
-                if partial is None:
-                    raise
-            if partial is not None:
-                reply = partial
-            else:
-                # A limit on Claude continues this same turn once on the local model when the profile names local as its fallback.
-                # The chat keeps its provider; the local run gets a copy with no model, so Claude's model name is not sent to local.
-                local_session = dict(session, provider=PROVIDER_LOCAL, model=None)
-                pieces = []
-                for item in _stream_local(local_session, model_message, result_box, context):
-                    if isinstance(item, dict):
-                        yield item
-                    else:
-                        pieces.append(item)
-                reply = "Claude hit its usage limit, so this turn continued on the local model.\n\n" + "".join(pieces)
+            try:
+                reply = _send_claude(session, model_message, storage_dir, context)
+            except claude_client.ClaudeClientError as e:
+                # A step limit keeps the text this reply already wrote, read from the session file, instead of only the error.
+                partial = None
+                owner_reply = _owner_retry_claude(session, model_message, storage_dir, context, e) if session.get("ownerPage") else None
+                if owner_reply is not None:
+                    partial = owner_reply
+                elif (session.get("fallbackProvider") != PROVIDER_LOCAL and not session.get("ownerPage")) or limit_errors.classify(str(e))["kind"] is None:
+                    partial = _step_limit_partial_reply(session, e, session_size_before)
+                    if partial is None:
+                        raise
+                if partial is not None:
+                    reply = partial
+                else:
+                    # A limit on Claude continues this same turn once on the local model when the profile names local as its fallback.
+                    # The chat keeps its provider; the local run gets a copy with no model, so Claude's model name is not sent to local.
+                    local_session = dict(session, provider=PROVIDER_LOCAL, model=None)
+                    pieces = []
+                    for item in _stream_local(local_session, model_message, result_box, context):
+                        if isinstance(item, dict):
+                            yield item
+                        else:
+                            pieces.append(item)
+                    reply = "Claude hit its usage limit, so this turn continued on the local model.\n\n" + "".join(pieces)
+        finally:
+            if previous and not session.get("claudeSessionId"):  # the fresh session never started: the chat keeps its earlier one
+                session.update(previous)
+                _write_session(storage_dir, session)
         reply_parts.append(reply)
         session["transcript"][-1]["text"] = reply
         session["transcript"][-1]["paragraph_times"] = [clock()] * _paragraph_count(reply)
