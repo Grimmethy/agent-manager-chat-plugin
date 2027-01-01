@@ -190,6 +190,15 @@ Small features that make several chats easy to watch. All of them are browser-si
 - **Filter and jump.** The switcher menu starts with a "Filter chats" box that narrows the terminal sessions by name, folder or host as you type. With the menu open, Ctrl+1 to Ctrl+9 highlights the nth terminal session as listed; terminal sessions are read-only, so this is a highlight only. A browser may reserve Ctrl+number for its own tabs.
 - **Popout panes are not available yet.** `static/vendor/dockview.js` is vendored, but nothing defines `window.DockviewGrid`, the adapter `multi-chat.js` looks for, so the plain flexbox panes are always used. Popout windows need that adapter first.
 
+## Weekly pace of the automatic rounds
+
+Two settings in the dashboard's `dashboard-settings.json`, read at each round (no restart). Neither has a default; one that is not set limits nothing.
+
+- `chatRoundsAheadHours`: how far ahead of an even spread over the week the automatic rounds may run.
+- `chatRoundsFreePercent`: the share of the weekly allowance the rounds leave free for urgent work.
+
+A held round is said in the rounds status with the time it goes on. Messages of the owner and a round started with the switch are never held. Details: `weekly_pace.py`.
+
 ## Merging VERIFY.md
 
 `VERIFY.md` is append-only: every stacked piece appends its own `## ... (piece n/m)` section to the end of the file, and the pieces are merged against each other. So two branches that each appended a section would otherwise always conflict at the end of the file even though both sides should simply be kept. To handle that, the root `.gitattributes` declares `VERIFY.md merge=union`, which uses git's built-in union merge driver: during a merge, both sides' lines are kept instead of reporting a conflict. Because each side's section is inserted at the point where that branch's file ended, the section order may interleave after a merge — check the headings after merging to make sure the logical order is what you intend. Do not use `merge=union` for source files: a union merge of code would hide real conflicts.

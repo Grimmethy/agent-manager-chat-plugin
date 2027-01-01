@@ -16,6 +16,9 @@ not replying, no open piece addressed to it. The message then names who still wo
 still has one (handoff_turns). An answer that comes in while such a round runs is kept until its turn ends and is put below its reply, so the
 next round reads it. A round the owner asked for with the switch still waits until no piece is open. This is asked
 again just before the message goes out (handoff_turns.ready): the owner may have written, stopped or handed something over in between.
+
+A due round is also held back while the weekly Claude allowance is used faster than the owner's settings allow (weekly_pace.py), with one
+wake-up for the time it goes on. A round the owner asked for with the switch is never held, and neither is a message of the owner.
 '''
 import hashlib
 import json
@@ -32,6 +35,7 @@ import chat_sessions
 import handoff_turns
 import limit_errors
 import question_link
+import weekly_pace
 
 SENDER = 'rounds'
 FORCED = '.now'  # the end of the id of a round that the owner asked for by turning the switch on
@@ -44,6 +48,7 @@ ALL_BACK = 'Every chat you handed work to has reported back. '
 SOME_WORK = 'Still working: {}. Their answers come later. Hand pieces only to these free chats: {}. '
 WORKING, REPLYING, ARRIVING = 'chats are working', 'it is replying', 'an answer is on its way'
 LIMIT_PREFIX = 'the rounds wait for the usage limit'
+HELD_PREFIX = 'the rounds hold back until'
 _dropped = set()  # rounds that ready() took back: they did not fail, so the same answers may still start one
 log = logging.getLogger(__name__)
 _check_lock = threading.Lock()
@@ -236,7 +241,16 @@ def _look(storage_dir, chat, forced=False, sending=None):
     if any(_is_round(r, chat) and r.get('state') == chat_handoff.FAILED and key not in _dropped and key.startswith(_round_id(chat, good))
            for key, r in rows.items()):
         return 'its last round could not be started', ''  # never again for the same answers: what stopped it may still be there
-    return '', good
+    return _paced(storage_dir, chat, good)
+
+
+def _paced(storage_dir, chat, good):
+    '''The last question before a due round starts: may it start at this point of the week?'''
+    until, why = weekly_pace.check(_now())
+    if until is None:
+        return '', good
+    _arm(storage_dir, chat, until)
+    return f'{HELD_PREFIX} {until:%Y-%m-%d %H:%M UTC}: {why}', ''
 
 
 def _error_at(row):
@@ -266,7 +280,7 @@ def _after_limit(storage_dir, chat, last, rows, sending):
     good = f'limit-{reset:%Y%m%d%H%M%S}'
     if any(key != sending and _is_round(r, chat) and key.startswith(_round_id(chat, good)) and key not in _dropped for key, r in rows.items()):
         return 'its last round was already started for this limit', ''
-    return '', good
+    return _paced(storage_dir, chat, good)
 
 
 def _hand_over_list(storage_dir, chat, rows):
@@ -394,10 +408,14 @@ def status(storage_dir):
             label = 'Waits for you between rounds'
         elif why in ('', WORKING, REPLYING, ARRIVING):
             label = 'Starts its next round when something came in and a chat is free'
-        elif why.startswith(LIMIT_PREFIX):
+        elif why.startswith((LIMIT_PREFIX, HELD_PREFIX)):
             label = f'{why[0].upper()}{why[1:]}. The next round then starts by itself'
         else:
             label = f'Rounds are resting: {why}. Turn them off and on to start one'
+        if on is True and not why.startswith(HELD_PREFIX):
+            until, note = weekly_pace.check(_now())
+            note = '' if until else note  # a hold is only said for a round that is due
+            label = '. '.join(filter(None, (label, note)))
         found[chat] = {'on': on is True, 'label': label}
     return found
 
