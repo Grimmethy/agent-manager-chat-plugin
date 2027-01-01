@@ -211,6 +211,7 @@ function waitingRowsHtml(rows) {
 
 function chatRenderTranscript(transcript, session) {
   const assistantLabel = session && session.provider === 'claude' ? 'Claude' : 'Local';
+  const waitingSince = session && session.waitingSince ? `<div class="chat-transcript-status" role="status">waiting since ${escapeHtml(session.waitingSince)}</div>` : '';
   const rows = transcript.map((t, idx) => {
     // 2026-10-25 (walkthrough): system rows are the "Project changed to: … (chosen)"
     // notes the project selector appends to the transcript.
@@ -245,7 +246,7 @@ function chatRenderTranscript(transcript, session) {
     }
     return `<div class="${cls}"><div class="chat-msg-role">${escapeHtml(roleLabel)}</div><div class="chat-msg-text">${body}</div>${renderToolsHtml(t.tools)}${renderCommandsHtml(t)}${cards}</div>`;
   }).join('');
-  return `<div class="field-label">Conversation</div><div class="chat-transcript">${rows}${waitingRowsHtml(session && session.waitingMessages)}</div>`;
+  return `<div class="field-label">Conversation</div>${waitingSince}<div class="chat-transcript">${rows}${waitingRowsHtml(session && session.waitingMessages)}</div>`;
 }
 
 
