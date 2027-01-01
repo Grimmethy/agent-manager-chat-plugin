@@ -187,7 +187,7 @@ def _delete_session_from_host(host_name: str, session_id: str) -> bool:
 
     url = host.url.rstrip("/") + f"/sessions/{session_id}"
     headers = {}
-    token = agent_hosts.read_token(host_name)
+    token = agent_hosts.read_token(host)
     if token:
         headers["Authorization"] = f"Bearer {token}"
 
