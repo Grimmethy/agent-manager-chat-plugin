@@ -164,6 +164,27 @@ class DirectHandoffTest(unittest.TestCase):
         self.assertEqual(self.sent, [('1', 'one'), ('1', 'two')])
         self.manager_round.assert_not_called()
 
+    def test_a_handoff_that_raises_takes_the_manager_round_and_counts_nothing(self):
+        self._patch(chat_handoff, 'handoff_enabled', return_value=True)
+        self._patch(chat_rounds.chat_sessions, 'add_system_row', side_effect=RuntimeError('busy'))
+        self._write_jobs([{'chat_id': '1', 'text': 'ok', 'waits_for': []}])
+        chat_rounds.check_safely(self.folder, '1')
+        self.manager_round.assert_called_once_with(self.folder, '1', False)
+        self.assertEqual(chat_rounds.rounds_status_data(), 0)
+
+    def test_a_chat_that_returns_no_session_takes_the_manager_round_and_counts_nothing(self):
+        self._patch(chat_handoff, 'handoff_enabled', return_value=True)
+        self._patch(chat_rounds.chat_sessions, 'add_system_row', return_value=None)
+        self._write_jobs([{'chat_id': '1', 'text': 'ok', 'waits_for': []}])
+        chat_rounds.check_safely(self.folder, '1')
+        self.manager_round.assert_called_once_with(self.folder, '1', False)
+        self.assertEqual(chat_rounds.rounds_status_data(), 0)
+
+    def test_a_scan_without_a_chat_skips_entries_that_are_not_jobs_or_have_no_chat_id(self):
+        jobs = ['not a job', {'text': 'no chat', 'waits_for': []}, {'chat_id': '1', 'text': 'ok', 'waits_for': []}]
+        self.assertTrue(chat_rounds._hand_off_job(self.folder, None, jobs))
+        self.assertEqual(self.sent, [('1', 'ok')])
+
 
 if __name__ == '__main__':
     unittest.main()
