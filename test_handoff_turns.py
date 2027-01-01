@@ -8,6 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -49,7 +50,10 @@ class HandoffTurnsTests(unittest.TestCase):
 
     def _start(self, target, *args):
         if self.real_threads:
-            threading.Thread(target=target, args=args, daemon=True).start()
+            thread = threading.Thread(target=target, args=args, daemon=True)
+            thread.start()
+            # Ended before this test's patches and folders go: a drain that outlives its test sends the next test's pieces.
+            self.addCleanup(thread.join, 5)
         else:
             target(*args)
 
@@ -476,6 +480,212 @@ class RealChatTests(unittest.TestCase):
     def test_the_app_resumes_the_queue_when_it_starts(self):
         source = (Path(handoff_turns.__file__).parent / "app.py").read_text(encoding="utf-8")
         self.assertIn("handoff_turns.resume(CHAT_STORAGE_DIR)", source)
+
+
+LIMIT_TEXT = 'API Error: 429 usage_limit_reached. Your limit resets 3pm (UTC).'
+LIMIT_LATER = 'API Error: 429 usage_limit_reached. Your limit resets 6pm (UTC).'
+NO_END = 'API Error: 429 usage_limit_reached.'
+
+
+class LimitWaitTests(unittest.TestCase):
+    '''A piece that a usage limit cut off waits for its reset time, then is sent once more, in order. The clock, the timer and
+    the model are fakes; the handoff store is the real one in a temporary folder.'''
+
+    def setUp(self):
+        self._stack = contextlib.ExitStack()
+        self.addCleanup(self._stack.close)
+        self.storage = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.storage, True)
+        self.folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.folder, True)
+        self._stack.enter_context(mock.patch.dict(os.environ, {chat_handoff.SWITCH: '1', chat_handoff.DIR_VAR: self.folder}))
+        self.sessions = {
+            'c1': {'id': 'c1', 'duty': '', 'status': 'active', 'transcript': []},
+            'c2': {'id': 'c2', 'duty': 'Reviewer', 'status': 'active', 'transcript': []},
+        }
+        self.now = datetime(2027, 1, 1, 12, 0, tzinfo=timezone.utc)
+        self.errors = []  # one per send, in order: the exception it raises, or None for a reply
+        self.calls = []
+        self.posts = []
+        self.timers = []  # (delay, function, args) of every timer armed
+        self._stack.enter_context(mock.patch.object(chat_sessions, '_read_sessions', lambda storage: dict(self.sessions)))
+        self._stack.enter_context(mock.patch.object(chat_sessions, 'stream_message', self._fake_stream))
+        self._stack.enter_context(mock.patch.object(chat_sessions, 'is_busy', lambda sid: False))
+        self._stack.enter_context(mock.patch.object(question_link, 'post_return', self._post))
+        self._stack.enter_context(mock.patch.object(question_link, 'start_thread', lambda target, *args: target(*args)))
+        self._stack.enter_context(mock.patch.object(chat_handoff, 'utc_now', lambda: self.now))
+        self._stack.enter_context(mock.patch.object(handoff_turns, '_start_timer', self._timer))
+
+    def _fake_stream(self, storage_dir, session_id, message, user_extra=None, **kwargs):
+        self.calls.append((session_id, message))
+        error = self.errors.pop(0) if self.errors else None
+        if error is not None:
+            raise error
+        transcript = [{'role': 'user', 'text': message}, {'role': 'assistant', 'text': 'done by ' + session_id}]
+        yield {'type': 'final', 'session': {'id': session_id, 'status': 'active', 'transcript': transcript}}
+
+    def _post(self, storage_dir, asking, sender, text, handoff_id):
+        self.posts.append((asking, text, handoff_id))
+
+    def _timer(self, delay, fn, *args):
+        self.timers.append((delay, fn, args))
+
+    def _fire(self):
+        '''The oldest timer armed goes off now.'''
+        _delay, fn, args = self.timers.pop(0)
+        fn(*args)
+
+    def _at(self, hour, minute=0):
+        self.now = datetime(2027, 1, 1, hour, minute, tzinfo=timezone.utc)
+
+    def _enqueue(self, handoff_id, text):
+        chat_handoff.enqueue('c1', 'c2', text, handoff_id)
+
+    def _rows(self):
+        with chat_handoff._locked() as folder:
+            return chat_handoff._latest(chat_handoff._rows(folder))
+
+    def _state(self, handoff_id):
+        return self._rows()[handoff_id]['state']
+
+    def _drain(self):
+        handoff_turns._drain_chat(self.storage, 'c2')
+
+    def test_two_pieces_wait_for_the_reset_then_go_once_in_order(self):
+        self._enqueue('p1', 'first piece')
+        self._enqueue('p2', 'second piece')
+        self.errors = [RuntimeError(LIMIT_TEXT)]
+        self._drain()
+        self.assertEqual(self._state('p1'), chat_handoff.WAITING)
+        self.assertEqual(self._state('p2'), chat_handoff.QUEUED)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(len(self.timers), 1)
+        self.assertEqual(self.timers[0][0], 3 * 3600 + 60)  # the reset is the end of the stated minute
+        self._at(15, 0)
+        self._drain()
+        self.assertEqual(len(self.calls), 1, 'nothing is sent before the reset time')
+        self._at(15, 1)
+        self._fire()
+        self.assertEqual(len(self.calls), 3)
+        self.assertIn('first piece', self.calls[1][1])
+        self.assertIn('cut off by a usage limit', self.calls[1][1])
+        self.assertIn('second piece', self.calls[2][1])
+        self.assertNotIn('cut off by a usage limit', self.calls[2][1])
+        self.assertEqual(self._state('p1'), chat_handoff.SENT)
+        self.assertEqual(self._state('p2'), chat_handoff.SENT)
+
+    def test_stop_cancels_the_waiting_pieces_and_tells_the_asking_chat(self):
+        self._enqueue('p1', 'first piece')
+        self._enqueue('p2', 'second piece')
+        self.errors = [RuntimeError(LIMIT_TEXT)]
+        self._drain()
+        handoff_turns._cancel_waiting(self.storage, 'c2')
+        self.assertEqual(self._state('p1'), chat_handoff.CANCELLED)
+        self.assertEqual(self._state('p2'), chat_handoff.CANCELLED)
+        stopped = sorted(p[2] for p in self.posts if 'stopped before' in p[1])
+        self.assertEqual(stopped, ['p1', 'p2'])
+        self._at(15, 1)
+        self._fire()
+        self.assertEqual(len(self.calls), 1, 'a cancelled piece is never sent')
+
+    def test_a_restart_in_between_neither_loses_nor_doubles_the_piece(self):
+        self._enqueue('p1', 'first piece')
+        self.errors = [RuntimeError(LIMIT_TEXT)]
+        self._drain()
+        self.assertEqual(self._state('p1'), chat_handoff.WAITING)
+        self.timers.clear()  # the process is gone with its timers
+        chat_handoff._loaded.clear()  # a new process loads the store again
+        handoff_turns._resume(self.storage)
+        self.assertEqual(len(self.timers), 1)
+        self.assertEqual(len(self.calls), 1)
+        self._at(15, 1)
+        self._fire()
+        self.assertEqual(len(self.calls), 2)
+        self.assertIn('cut off by a usage limit', self.calls[1][1])
+        self.assertEqual(self._state('p1'), chat_handoff.SENT)
+        self.assertEqual(self.timers, [])
+
+    def test_a_second_limit_on_the_retry_waits_again_with_the_new_time(self):
+        self._enqueue('p1', 'first piece')
+        self.errors = [RuntimeError(LIMIT_TEXT), RuntimeError(LIMIT_LATER)]
+        self._drain()
+        self._at(15, 1)
+        self._fire()
+        self.assertEqual(self._state('p1'), chat_handoff.WAITING)
+        self.assertEqual(self._rows()['p1']['resetAt'], datetime(2027, 1, 1, 18, 1, tzinfo=timezone.utc).isoformat())
+        self.assertEqual(len(self.timers), 1)
+        self.assertEqual(self.timers[0][0], 3 * 3600)
+        self.assertEqual(len(self.calls), 2)
+        self._at(18, 1)
+        self._fire()
+        self.assertEqual(self._state('p1'), chat_handoff.SENT)
+        self.assertEqual(len(self.calls), 3)
+
+    def test_another_error_stays_failed(self):
+        self._enqueue('p1', 'first piece')
+        self.errors = [RuntimeError('connection reset by peer')]
+        self._drain()
+        self.assertEqual(self._state('p1'), chat_handoff.FAILED)
+        self.assertEqual(self.timers, [])
+
+    def test_a_limit_with_no_readable_end_stays_failed(self):
+        self._enqueue('p1', 'first piece')
+        self.errors = [RuntimeError(NO_END)]
+        self._drain()
+        self.assertEqual(self._state('p1'), chat_handoff.FAILED)
+        self.assertEqual(self.timers, [])
+
+    def test_a_reset_time_already_past_arms_no_timer_and_the_piece_fails(self):
+        self._enqueue('p1', 'first piece')
+        self.errors = [RuntimeError('usage_limit_reached: resets Jan 1 2026 3pm (UTC)')]
+        self._drain()
+        self.assertEqual(self._state('p1'), chat_handoff.FAILED)
+        self.assertEqual(self.timers, [])
+        self.assertEqual(len(self.calls), 1)
+        self.assertIn('could not finish', self.posts[-1][1])
+
+    def test_the_same_reset_stated_again_after_the_retry_fails_and_is_not_read_as_tomorrow(self):
+        for fired_at in ((15, 1), (15, 30)):
+            with self.subTest(fired_at=fired_at):
+                piece = 'p%d' % fired_at[1]
+                self._at(12)
+                self.calls.clear()
+                self._enqueue(piece, 'a piece')
+                self.errors = [RuntimeError(LIMIT_TEXT), RuntimeError(LIMIT_TEXT)]
+                self._drain()
+                self._at(*fired_at)
+                self._fire()
+                self.assertEqual(self._state(piece), chat_handoff.FAILED)
+                self.assertEqual(self.timers, [])
+                self.assertEqual(len(self.calls), 2)
+                self.assertIn('could not finish', self.posts[-1][1])
+
+    def test_the_wait_needs_an_end_that_is_both_ahead_and_later_than_the_last_one(self):
+        waited = {'resetAt': datetime(2027, 1, 1, 15, 1, tzinfo=timezone.utc).isoformat()}
+        full = 'usage_limit_reached: resets Jan 1 2027 %s (UTC)'
+        # The clock is still before the end waited for (set back while the model answered): the future alone is not enough.
+        self.assertIsNone(handoff_turns._limit_reset(full % '1pm', waited))
+        self.assertIsNone(handoff_turns._limit_reset(LIMIT_TEXT, waited))
+        self.assertEqual(handoff_turns._limit_reset(LIMIT_LATER, waited), datetime(2027, 1, 1, 18, 1, tzinfo=timezone.utc))
+        self.assertIsNone(handoff_turns._limit_reset(full % '11:59am', {}), 'an end that is now is not ahead')
+
+    def test_a_timer_that_fires_at_once_cannot_make_a_loop(self):
+        self._enqueue('p1', 'first piece')
+        self.errors = [RuntimeError(LIMIT_TEXT) for _ in range(10)]
+        with mock.patch.object(handoff_turns, '_start_timer', lambda delay, fn, *args: fn(*args)):
+            self._drain()
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self._state('p1'), chat_handoff.WAITING)
+
+    def test_a_piece_from_an_outside_sender_stays_failed_and_no_timer_is_armed(self):
+        told = []
+        with mock.patch.dict(handoff_turns.outside, {'rounds-like': lambda hid, text, done: told.append((hid, done))}):
+            chat_handoff.enqueue('rounds-like', 'c2', 'a round', 'r1')
+            self.errors = [RuntimeError(LIMIT_TEXT)]
+            self._drain()
+        self.assertEqual(self._state('r1'), chat_handoff.FAILED)
+        self.assertEqual(self.timers, [])
+        self.assertEqual(told, [('r1', False)])
 
 
 if __name__ == "__main__":
