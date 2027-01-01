@@ -62,6 +62,8 @@ from empty_turn_notice import empty_turn_detail
 PROVIDER_LOCAL = "local"
 PROVIDER_CLAUDE = "claude"
 
+logger = logging.getLogger(__name__)
+
 # Real Edit/Write/Bash, unlike Discuss's deliberately read-only CLAUDE_DISCUSS_ALLOWED_TOOLS
 # -- this is the whole point of the Chat panel (Brain Dump #153: "make edits to the
 # system"). cwd is the live repoRoot, not an isolated worktree -- see this module's own
@@ -1908,9 +1910,10 @@ def _stream_message_turn(storage_dir: Path, session: dict, message: str, clock=N
         has_user_after_first = user_message_count > 1
         audit_result = chat_audit.audit_turn(reply, has_user_message_after_first=has_user_after_first, user_message=message, tools=result_box.get("tools"))
         session["transcript"][-1]["audit"] = audit_result
-    except ImportError:
-        # chat_audit not available (e.g., in tests); skip audit silently
-        pass
+    except ImportError as e:
+        # chat_audit cannot be imported: store an explicit unavailable audit (not a missing field) and log it at error level.
+        session["transcript"][-1]["audit"] = {"status": "unavailable", "error": str(e)}
+        logger.error("chat_audit unavailable; turn audit recorded as unavailable: %s", e)
     
     # 2026-10-30 (HUB0032 redo): deterministic verdict ledger. The model's
     # own summary of its recorded verdicts often contradicts the cards
@@ -1972,8 +1975,9 @@ def _stream_message_turn(storage_dir: Path, session: dict, message: str, clock=N
                 )
                 block_text = correction + "\n\n" + block_text
             verdict_block = block_text
-    except ImportError:
-        pass
+    except ImportError as e:
+        # The verdict ledger has no per-turn audit field; the loss is logged at error level instead of being swallowed.
+        logger.error("chat_audit unavailable; verdict ledger not built: %s", e)
     if verdict_block:
         reply = reply + "\n\n" + verdict_block
     
