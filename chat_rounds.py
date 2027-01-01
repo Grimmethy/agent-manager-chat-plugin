@@ -333,8 +333,51 @@ def check(storage_dir, chat_id=None, forced=False):
     return sent
 
 
+def _job_list_path():
+    import cletus_requests  # the same jobs.json that job_store.default_store opens
+    return os.path.join(cletus_requests.state_dir(), 'jobs.json')
+
+
+def _count_saved_round():
+    with chat_handoff._locked() as folder:
+        _store(folder, dict(_switches(folder), **{SAVED_ROUNDS: rounds_status_data(folder) + 1}))
+
+
+def _hand_off_job(storage_dir, chat_id, jobs):
+    '''Sends the first ready job of jobs to a free chat with no model call and counts the round saved. False when no job was sent.'''
+    if chat_id is not None:
+        chats = [str(chat_id)]
+    else:
+        chats = list(dict.fromkeys(str(job['chat_id']) for job in jobs if isinstance(job, dict) and job.get('chat_id') is not None))
+    for chat in chats:
+        job = hand_next_job(jobs, chat)
+        if job is None:
+            continue
+        try:
+            session = chat_sessions.add_system_row(storage_dir, chat, _handoff_payload(job, chat)['text'])
+        except Exception as exc:  # noqa: BLE001 -- a busy or unknown chat takes the Manager round instead
+            log.warning('the job for chat %s was not handed over: %s: %s', chat, type(exc).__name__, exc)
+            return False
+        if not session:
+            return False
+        _count_saved_round()
+        return True
+    return False
+
+
+def _try_direct_handoff(storage_dir, chat_id):
+    try:
+        jobs = read_job_list(_job_list_path())
+        return jobs is not None and _hand_off_job(storage_dir, chat_id, jobs)
+    except Exception as exc:  # noqa: BLE001 -- a job list that cannot be used starts the Manager round as today
+        log.error('the job list could not be used for a direct handoff: %s: %s', type(exc).__name__, exc)
+        return False
+
+
 def check_safely(storage_dir, chat_id=None, forced=False):
     try:
+        if chat_handoff.handoff_enabled() and _try_direct_handoff(storage_dir, chat_id):
+            return
         check(storage_dir, chat_id, forced)
     except Exception as exc:  # noqa: BLE001 -- a round that cannot start must not end the turn or the start-up that asked for it
         log.error('the next round could not be started: %s: %s', type(exc).__name__, exc)
