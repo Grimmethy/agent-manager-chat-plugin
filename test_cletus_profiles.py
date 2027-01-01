@@ -857,5 +857,87 @@ class ConversationalDefaultTests(unittest.TestCase):
                 self.assertNotIn(word, text, fn + ' ' + word)
 
 
+class TestProfileVersionFields(unittest.TestCase):
+    '''The optional version, stability and primary fields. Each test writes its profile into a temporary folder.'''
+
+    def load(self, data):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'tmp.json')
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump(data, f)
+            return cp.load_profile(path)
+
+    def with_fields(self, **kv):
+        d = good()
+        d.update(kv)
+        return d
+
+    def test_valid_primary_stable_loads(self):
+        profile, why = self.load(self.with_fields(version=2, stability='stable', primary=True))
+        self.assertIsNone(why)
+        self.assertEqual(profile['version'], 2)
+        self.assertEqual(profile['stability'], 'stable')
+        self.assertIs(profile['primary'], True)
+
+    def test_non_primary_experimental_loads(self):
+        profile, why = self.load(self.with_fields(primary=False, stability='experimental'))
+        self.assertIsNone(why)
+        self.assertIsNotNone(profile)
+
+    def test_experimental_primary_refused(self):
+        profile, why = self.load(self.with_fields(primary=True, stability='experimental'))
+        self.assertIsNone(profile)
+        self.assertIn('experimental', why)
+
+    def test_experimental_with_default_primary_refused(self):
+        profile, why = self.load(self.with_fields(stability='experimental'))
+        self.assertIsNone(profile)
+        self.assertIn('experimental', why)
+
+    def test_version_zero_refused(self):
+        profile, why = self.load(self.with_fields(version=0))
+        self.assertIsNone(profile)
+        self.assertIn('version', why)
+
+    def test_version_negative_refused(self):
+        profile, why = self.load(self.with_fields(version=-1))
+        self.assertIsNone(profile)
+        self.assertIn('version', why)
+
+    def test_version_non_integer_refused(self):
+        for value in ('1', 1.5, True, None):
+            with self.subTest(value=value):
+                profile, why = self.load(self.with_fields(version=value))
+                self.assertIsNone(profile)
+                self.assertIn('version', why)
+
+    def test_bad_stability_refused(self):
+        profile, why = self.load(self.with_fields(stability='beta'))
+        self.assertIsNone(profile)
+        self.assertIn('stability', why)
+
+    def test_non_bool_primary_refused(self):
+        profile, why = self.load(self.with_fields(primary='yes'))
+        self.assertIsNone(profile)
+        self.assertIn('primary', why)
+
+    def test_legacy_profile_loads_unchanged(self):
+        data = good()
+        before = json.loads(json.dumps(data))
+        profile, why = self.load(data)
+        self.assertIsNone(why)
+        self.assertEqual(profile, before)
+
+    def test_defaults_apply_at_check_time(self):
+        data = good()
+        before = json.loads(json.dumps(data))
+        profile, why = self.load(data)
+        self.assertIsNone(why)
+        self.assertEqual(data, before)
+        self.assertNotIn('version', profile)
+        self.assertNotIn('stability', profile)
+        self.assertNotIn('primary', profile)
+
+
 if __name__ == '__main__':
     unittest.main()
