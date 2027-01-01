@@ -23,9 +23,10 @@ class ClassifyTests(unittest.TestCase):
     def test_the_palette_ids_come_from_the_profession_file_and_include_conversational(self):
         with open(HERE / 'static' / 'professions.json', encoding='utf-8') as f:
             expected = [p['id'] for p in json.load(f)['professions']]
+        self.assertTrue(IDS, 'palette ids are empty')
+        self.assertEqual(len(IDS), len(set(IDS)), 'palette repeats a profession id')
         self.assertEqual(IDS, expected)
         self.assertIn('conversational', IDS)
-        self.assertEqual(len(IDS), 13)
 
     def test_each_kind_of_action_is_recognised(self):
         cases = {'edit': 'Please fix the login page', 'file': 'Can you file a task for this', 'hand-off': 'hand this over to someone',
