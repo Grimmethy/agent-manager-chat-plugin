@@ -17,6 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+import test_000_sandbox_home  # noqa: F401
 import chat_sessions  # noqa: E402
 import cletus_profiles  # noqa: E402
 

@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import test_000_sandbox_home  # noqa: F401
 import chat_handoff
 import chat_sessions
 import cletus_discord_config

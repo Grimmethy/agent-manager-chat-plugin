@@ -3,6 +3,7 @@ import asyncio
 import types
 import unittest
 
+import test_000_sandbox_home  # noqa: F401
 import cletus_discord_config as cdc
 import discord_gateway as dg
 

@@ -7,6 +7,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import test_000_sandbox_home  # noqa: F401
 import cletus_orders  # noqa: E402
 
 REFUSAL = "I can't do that, I'm the one who replies here"

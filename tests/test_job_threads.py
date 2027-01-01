@@ -11,6 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import test_000_sandbox_home  # noqa: F401
 import job_messages  # noqa: E402
 import cletus_community_profile as ccp  # noqa: E402
 import job_threads  # noqa: E402

@@ -6,6 +6,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import test_000_sandbox_home  # noqa: F401
 import cletus_requests  # noqa: E402
 import job_store  # noqa: E402
 
