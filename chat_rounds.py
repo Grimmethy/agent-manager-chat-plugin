@@ -39,7 +39,7 @@ import weekly_pace
 
 SENDER = 'rounds'
 FORCED = '.now'  # the end of the id of a round that the owner asked for by turning the switch on
-OPEN = (chat_handoff.QUEUED, chat_handoff.SENDING)
+OPEN = (chat_handoff.QUEUED, chat_handoff.SENDING, chat_handoff.WAITING)
 TEXT = ('This is the automatic round message of the chat service. {}Start your next round: read what came back, check one claim that matters against the '
         'record behind it, then word the next pieces and hand each over with a line `handoff <chat id or duty>: <piece>` at the end of your reply. '
         'Your role and its limits stay as they are. When nothing is worth doing now, say so and hand nothing over: the rounds then rest until '

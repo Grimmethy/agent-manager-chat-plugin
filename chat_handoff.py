@@ -15,6 +15,7 @@ DEFAULT_DIR = os.path.join('~', '.local', 'state', 'agent-manager', 'chat-handof
 FILE_NAME = 'handoffs.jsonl'
 LOCK_NAME = 'handoffs.lock'
 QUEUED, SENDING, SENT, FAILED, CANCELLED = 'queued', 'sending', 'sent', 'failed', 'cancelled'
+WAITING = 'waiting'  # a usage limit cut the send off: sent again once resetAt (UTC, ISO text) has come
 
 _loaded = set()  # folders load_once has already handled in this process
 
@@ -43,8 +44,30 @@ def _locked():
         os.close(fd)
 
 
+def utc_now():
+    '''The current time (aware, UTC). Tests replace this one function to run a fake clock.'''
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+class WaitForLimit(Exception):
+    '''Raised by a send that a usage limit cut off with a known reset time: the piece waits and is sent again from reset_at (ISO text).'''
+
+    def __init__(self, reset_at, reason):
+        super().__init__(reason)
+        self.reset_at = reset_at
+        self.reason = reason
+
+
+def _due_at(row):
+    '''The time a waiting piece may be sent again (aware UTC datetime). An unreadable value counts as due at once.'''
+    try:
+        return datetime.datetime.fromisoformat(str(row.get('resetAt') or '1970-01-01T00:00:00+00:00'))
+    except ValueError:
+        return datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
+
+
 def _now():
-    return datetime.datetime.now(datetime.timezone.utc).isoformat()
+    return utc_now().isoformat()
 
 
 def _rows(folder):
@@ -124,27 +147,36 @@ def drain(chat_id, send_fn):
     load_once()
     with _locked() as folder:
         due = [row for row in _latest(_rows(folder)).values()
-               if row.get('state') == QUEUED and row.get('to_chat') == str(chat_id)]
+               if row.get('state') in (QUEUED, WAITING) and row.get('to_chat') == str(chat_id)]
     handled = []
     for rec in due:
         with _locked() as folder:
-            if _latest(_rows(folder)).get(rec['id'], {}).get('state') != QUEUED:
+            current = _latest(_rows(folder)).get(rec['id'], {})
+            if current.get('state') not in (QUEUED, WAITING):
                 continue  # cancelled or handled since the list was made
+            if current.get('state') == WAITING and utc_now() < _due_at(current):
+                break  # the reset time has not come: this piece and the later ones of the chat wait
             if chat_quiet.held():
                 break  # a restart waits: the piece stays queued
-            sending = _append(folder, dict(rec, state=SENDING))
+            sending = _append(folder, dict(current, state=SENDING))
         from chat_sessions import ChatBusyError  # imported here: chat_sessions is loaded beside this module, not before it
+        extra = {}
         try:
             send_fn(sending)
             result = SENT
         except ChatBusyError:
             result = QUEUED  # the target was busy: its own turn end sends the piece later
+        except WaitForLimit as wait:
+            result = WAITING  # a usage limit cut it off: it waits for the reset time, then is sent once more
+            extra = {'resetAt': wait.reset_at, 'reason': wait.reason, 'firstTry': True}
         except Exception:
             result = FAILED
         with _locked() as folder:
-            if result == QUEUED and _latest(_rows(folder)).get(rec['id'], {}).get('state') == CANCELLED:
-                result = CANCELLED  # cancelled while it found the target busy
-            handled.append(_append(folder, dict(rec, state=result)))
+            if result in (QUEUED, WAITING) and _latest(_rows(folder)).get(rec['id'], {}).get('state') == CANCELLED:
+                result, extra = CANCELLED, {}  # cancelled while it was sent or while it waited
+            handled.append(_append(folder, dict(sending, state=result, **extra)))
+            if result == WAITING:
+                break  # it waits for its reset time: the later pieces of the chat keep their order behind it
     return handled
 
 
@@ -158,11 +190,11 @@ def cancel_queued(chat_id=None):
     A piece being sent now is marked too: it stays cancelled when its target turns out to be busy.'''
     load_once()
     with _locked() as folder:
-        open_rows = [row for row in _latest(_rows(folder)).values() if row.get('state') in (QUEUED, SENDING)
+        open_rows = [row for row in _latest(_rows(folder)).values() if row.get('state') in (QUEUED, SENDING, WAITING)
                      and (chat_id is None or row.get('to_chat') == str(chat_id))]
         for row in open_rows:
             _append(folder, dict(row, state=CANCELLED, wasRunning=row['state'] == SENDING))
-    return [row for row in open_rows if row['state'] == QUEUED]
+    return [row for row in open_rows if row['state'] in (QUEUED, WAITING)]
 
 
 def waiting_count():
