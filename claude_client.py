@@ -341,4 +341,6 @@ def generate(prompt: str, model: str = None, effort: str = None, think: bool = F
         # 2026-08-24 (Chat panel) -- the CLI's own session id, for a caller that wants
         # real multi-turn continuity to pass back in as `resume` on its next call.
         "sessionId": parsed.get("sessionId"),
+        # The CLI's token counts, only when claude-client.js gave them.
+        **({"usage": parsed["usage"]} if isinstance(parsed.get("usage"), dict) else {}),
     }

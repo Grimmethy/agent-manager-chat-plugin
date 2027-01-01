@@ -223,6 +223,23 @@ def api_chat_set_wake_on_events(session_id):
     return jsonify({"ok": True, "wakeOnEvents": wake_on_events(result["session"])})
 
 
+@chat_bp.route("/api/chat/<session_id>/fresh-per-piece", methods=["PATCH"])
+def api_chat_set_fresh_per_piece(session_id):
+    """Turn on or off that each piece another chat hands to this chat starts a new model session (chat_sessions). Body: {"on": true|false}.
+    400 when 'on' is not a boolean, 404 on an unknown or ended chat, 409 while a turn of this chat runs."""
+    from app import CHAT_STORAGE_DIR
+    from chat_sessions import set_fresh_per_piece
+    on = (request.get_json(silent=True) or {}).get("on")
+    if not isinstance(on, bool):
+        return jsonify({"ok": False, "error": "Missing or invalid 'on' (expected true or false)"}), 400
+    result = set_fresh_per_piece(CHAT_STORAGE_DIR, session_id, on)
+    if result is None:
+        return jsonify({"ok": False, "error": "Session not found or no longer active"}), 404
+    if result.get("busy"):
+        return jsonify({"ok": False, "error": "A turn is running in this chat. Stop it or wait for the reply, then try again."}), 409
+    return jsonify({"ok": True, "freshPerPiece": on})
+
+
 @chat_bp.route("/api/chat/<session_id>/auto-rounds", methods=["GET"])
 def api_chat_auto_rounds(session_id):
     """{"on", "label"} of this chat's automatic rounds; {} when the switch was never set, and the page then shows none."""
