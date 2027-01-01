@@ -185,7 +185,7 @@ def generate(prompt: str, model: str = None, effort: str = None, think: bool = F
              cwd: str = None, allowed_tools: str = None, max_turns: int = None,
              resume: str = None, add_dirs: list = None, allow_amplification: bool = False,
              token_file: str = None, timeout_s: float = None, read_only: bool = False,
-             watch_session_file=None, text_only: bool = False, extra_env: dict = None) -> dict:
+             watch_session_file=None, text_only: bool = False, extra_env: dict = None, new_session_id: str = None) -> dict:
     """Same return shape as ollama_client.generate(): {"response": str, "thinking": str}.
     `think`/`temperature`/`num_predict` are accepted but ignored -- they're Ollama sampling
     knobs with no Claude Code CLI equivalent; kept in the signature only so callers built
@@ -234,6 +234,9 @@ def generate(prompt: str, model: str = None, effort: str = None, think: bool = F
         request["maxTurns"] = max_turns
     if resume:
         request["resume"] = resume
+    # The id a NEW session is to get (a UUID), chosen by the caller so its session file can be watched and read during the first reply.
+    if new_session_id:
+        request["newSessionId"] = new_session_id
     if add_dirs:
         request["addDirs"] = list(add_dirs)
     if allow_amplification:

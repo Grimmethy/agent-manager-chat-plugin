@@ -871,7 +871,7 @@ def _step_limit_partial_reply(session, error, size_before):
     '''The text Claude wrote in this reply when it failed at the step limit, plus a note. None for any other failure, a missing or unreadable session file, or a reply with no text.'''
     if not claude_client.is_step_limit(error):
         return None
-    text = claude_client.assistant_text_since(session.get('claudeSessionId'), size_before)
+    text = claude_client.assistant_text_since(getattr(error, 'new_session_id', None) or session.get('claudeSessionId'), size_before)
     if not text:
         return None
     return text + '\n\n' + STEP_LIMIT_NOTE
@@ -1001,6 +1001,9 @@ def _send_claude(session: dict, message: str, storage_dir: Path, context: str = 
             print(f"[chat-sessions] account label {label!r} not found in registry",
                   file=sys.stderr, flush=True)
     token_file = entry.get("tokenFile") if entry else None
+    resume = session.get("claudeSessionId")
+    # A new session gets its id before the call, so the first reply has a session file to watch for silence and to read after a step limit.
+    new_id = None if resume else str(uuid.uuid4())
     add_dirs = list(roots[1:])
     if session.get("freshPerPiece") is True:  # later turns of the chat read and write the same notes
         add_dirs.append(str(_notes_file(storage_dir, session["id"]).parent))
@@ -1009,12 +1012,15 @@ def _send_claude(session: dict, message: str, storage_dir: Path, context: str = 
             message, model=session.get("model"), effort=session.get("effort"),
             cwd=session["repoRoot"],
             allowed_tools=CHAT_CLAUDE_ALLOWED_TOOLS if writes else CHAT_CLAUDE_READ_ONLY_TOOLS, read_only=not writes,
-            max_turns=CHAT_CLAUDE_MAX_TURNS, resume=session.get("claudeSessionId"),
+            max_turns=CHAT_CLAUDE_MAX_TURNS, resume=resume, new_session_id=new_id,
             add_dirs=add_dirs, allow_amplification=True,
             token_file=token_file, timeout_s=CHAT_CLAUDE_TIMEOUT_S,
-            watch_session_file=claude_client.claude_session_file(session.get("claudeSessionId")),
+            watch_session_file=claude_client.claude_session_file(resume or new_id),
             extra_env=chat_readings.turn_env(session["id"]),
         )
+    except claude_client.ClaudeClientError as e:
+        e.new_session_id = new_id  # the chat does not keep the id of a failed first reply; its written text is still read under it
+        raise
     finally:
         chat_readings.revoke(session["id"])   # a reading counts only while its turn runs
     if result.get("sessionId"):
