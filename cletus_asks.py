@@ -223,8 +223,9 @@ def press(pressed_id, account_id, owner_user_id, message=None):
     return ask, 'Approved.' if ask['state'] == APPROVED else 'Refused. It will not be posted.'
 
 
-def apply_change(pressed_id, account_id, owner_user_id, message):
+def apply_change(pressed_id, account_id, owner_user_id, message, holding=None):
     '''A change: (the new question or None, what to say). The new question WAITS and the old one is CHANGED in one write under the lock.
+    holding(id of the new question) is called before that question is written, so nobody else sees it unheld.
     The same checks as press run first, and the new text must pass by_button and the sharing filter, read as it would be posted, before anything is written.'''
     import outgoing_filter
     found = _ID.fullmatch(pressed_id or '')
@@ -240,6 +241,9 @@ def apply_change(pressed_id, account_id, owner_user_id, message):
         if outgoing_filter.check(_lines(text)).blocked:
             return None, 'That text is held back by the sharing filter. Nothing was decided.'
         new = _new(ask['request'], ask['chat'], ask['place'], text, ask['channel'], ask['shown'])
+        new['sent'] = False  # until the send is known to have ended: a stop in between must not leave it waiting and never seen
+        if holding:
+            holding(new['id'])
         try:
             _append(path, new, dict(ask, state=CHANGED, by=str(account_id)))
         except Exception:
@@ -247,6 +251,23 @@ def apply_change(pressed_id, account_id, owner_user_id, message):
                 _append(path, dict(new, state=UNSENT), dict(ask, state=WAITING))
             raise
     return new, 'Changed. The new text is waiting for the owner.'
+
+
+def sent(ask):
+    '''The changed question reached the owner. Never raises: it was delivered, so a mark that cannot be written must not be told as a failed send; the worst case is one
+    more copy at the next start.'''
+    try:
+        with _locked() as path:
+            now = _latest().get(ask['id'])
+            if now and now.get('state') == WAITING:
+                _append(path, dict(now, sent=True))
+    except Exception as exc:  # noqa: BLE001
+        log.error('that question %s was sent could not be written down: %s', ask.get('id'), type(exc).__name__)
+
+
+def never_sent():
+    '''Changed questions that wait, and nothing says the owner got them.'''
+    return [ask for ask in _latest().values() if ask.get('state') == WAITING and ask.get('sent') is False]
 
 
 def restore_change(new, old):

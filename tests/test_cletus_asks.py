@@ -489,6 +489,78 @@ class AskTests(wake_tests.WakeTests):
         sender.assert_not_awaited()
         old_message.edit.assert_not_awaited()
 
+    def _changed_and_stopped(self):
+        ask = self._ask()
+        with self.assertRaises(asyncio.CancelledError):
+            self._submit(self._owner_gateway(), ask, mock.AsyncMock(side_effect=asyncio.CancelledError()))
+        del self.offered[:]
+        return cletus_asks.waiting('1001')[0]
+
+    def test_a_change_cut_off_before_its_send_is_sent_at_the_next_start_once(self):
+        new = self._changed_and_stopped()
+        cletus_handler_wake.resume_answers()
+        cletus_handler_wake.resume_answers()
+        self.assertEqual([ask['id'] for ask in self.offered], [new['id']])
+
+    def test_a_cut_off_change_that_still_cannot_be_sent_is_told_to_the_owner(self):
+        new = self._changed_and_stopped()
+        with mock.patch.object(cletus_handler_wake, 'offer_owner', side_effect=RuntimeError('no connection')), self.assertLogs(cletus_handler_wake.log):
+            cletus_handler_wake.resume_answers()
+        self.assertEqual(cletus_asks.find(new['id'])['state'], cletus_asks.UNSENT)
+        self.assertIn('changed question', self.told[-1])
+
+    def test_a_sent_change_and_one_being_sent_are_not_sent_again(self):
+        ask = self._ask()
+
+        async def sender(new):
+            del self.offered[:]
+            await asyncio.to_thread(cletus_handler_wake.resume_answers)
+        self._submit(self._owner_gateway(), ask, sender)
+        cletus_handler_wake.resume_answers()
+        self.assertEqual(self.offered, [])
+
+    def test_a_reconnect_while_the_change_form_is_answered_sends_nothing_a_second_time(self):
+        ask, sender = self._ask(), mock.AsyncMock()
+        real = cletus_asks.apply_change
+        del self.offered[:]
+
+        def apply_then_reconnect(*given):
+            done = real(*given)
+            cletus_handler_wake.resume_answers()
+            return done
+        with mock.patch.object(cletus_asks, 'apply_change', side_effect=apply_then_reconnect):
+            self._submit(self._owner_gateway(), ask, sender)
+        self.assertEqual((self.offered, sender.await_count), ([], 1))
+
+    def test_a_second_start_while_a_resend_waits_sends_nothing(self):
+        new, calls = self._changed_and_stopped(), []
+
+        def slow(ask):
+            calls.append(ask['id'])
+            if len(calls) == 1:
+                cletus_handler_wake.resume_answers()
+        with mock.patch.object(cletus_handler_wake, 'offer_owner', side_effect=slow):
+            cletus_handler_wake.resume_answers()
+        self.assertEqual(calls, [new['id']])
+
+    def test_a_sent_mark_that_cannot_be_written_leaves_the_delivered_question_waiting(self):
+        ask, sender, real = self._ask(), mock.AsyncMock(), cletus_asks._append
+
+        def disk_full_for_the_mark(path, *rows):
+            if any(row.get('sent') is True for row in rows):
+                raise OSError('disk full')
+            real(path, *rows)
+        with mock.patch.object(cletus_asks, '_append', side_effect=disk_full_for_the_mark), self.assertLogs(cletus_asks.log):
+            _, followup, _ = self._submit(self._owner_gateway(), ask, sender)
+        new = sender.await_args.args[0]
+        self.assertEqual((cletus_asks.find(new['id'])['state'], cletus_asks.find(ask['id'])['state']), (cletus_asks.WAITING, cletus_asks.CHANGED))
+        self.assertNotIn('could not be sent', followup.send.await_args.args[0])
+
+    def test_a_space_or_a_new_line_at_the_end_of_a_change_is_dropped(self):
+        sender = mock.AsyncMock()
+        self._submit(self._owner_gateway(), self._ask(), sender, text='Another text. \n')
+        self.assertEqual(cletus_asks.words(sender.await_args.args[0]), 'Another text.')
+
     def test_a_change_submitted_by_another_account_or_in_a_server_is_refused_and_writes_nothing(self):
         ask = self._ask()
         path = os.path.join(cletus_requests.state_dir(), 'asks.jsonl')
