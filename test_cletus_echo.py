@@ -70,6 +70,24 @@ class DropRepeatedCloserTests(unittest.TestCase):
         statement = "Baa. What's next on your mind."
         self.assertEqual(echo.drop_repeated_closer(statement, ["what's next on your mind"]), statement)
 
+    def test_single_trailing_closer_that_repeats_is_dropped(self):
+        self.assertEqual(echo.drop_repeated_closer("Baa. What's next on your mind?", ["Moo. What's next on your mind?"]), 'Baa.')
+
+    def test_mid_text_closer_is_kept(self):
+        text = "Baa. What's next on your mind? Fine."
+        self.assertEqual(echo.drop_repeated_closer(text, ["what's next on your mind"]), text)
+
+    def test_single_trailing_closer_that_does_not_repeat_is_kept(self):
+        text = "Baa. What's next on your mind?"
+        self.assertEqual(echo.drop_repeated_closer(text, ["Where next?"]), text)
+
+    def test_single_trailing_closer_is_kept(self):
+        text = "Baa. What's next on your mind?"
+        self.assertEqual(echo.drop_repeated_closer(text, ["Tea time. Where next?"]), text)
+
+    def test_empty_input_returns_empty(self):
+        self.assertEqual(echo.drop_repeated_closer("", ["what's next on your mind"]), "")
+
 
 class GuardClosingQuestionTests(unittest.TestCase):
     def test_three_replies_in_order_through_guard_keep_the_question_once(self):
