@@ -79,6 +79,44 @@ def _wake(storage_dir, chat, key):
     check_safely(storage_dir, chat)
 
 
+SAVED_ROUNDS = 'saved_rounds'  # the count of rounds that were saved; kept in rounds.json beside the switches
+
+
+def hand_next_job(jobs, chat_id):
+    '''The first job that names chat_id, has text, and waits for nothing; None otherwise. Pure: no I/O.'''
+    for job in jobs or []:
+        if not isinstance(job, dict) or job.get('chat_id') is None or str(job['chat_id']) != str(chat_id):
+            continue
+        text = job.get('text')
+        if not isinstance(text, str) or not text.strip() or job.get('waits_for'):
+            continue
+        return job
+    return None
+
+
+def _handoff_payload(job, chat_id):
+    '''What a handoff carries: the chat id and the job text, nothing else (never writer patch content).'''
+    return {'chat_id': str(chat_id), 'text': job['text']}
+
+
+def read_job_list(path):
+    '''The parsed job list at path, or None when it cannot be read.'''
+    try:
+        with open(path, encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def rounds_status_data(folder=None):
+    '''The saved-rounds count; 0 when none was saved or rounds.json is unreadable.'''
+    if folder is None:
+        with chat_handoff._locked() as locked:
+            return rounds_status_data(locked)
+    value = _switches(folder).get(SAVED_ROUNDS)
+    return value if type(value) is int and value > 0 else 0
+
+
 def _file(folder):
     return os.path.join(folder, 'rounds.json')
 
@@ -112,8 +150,8 @@ def all_off():
     '''The page's Stop for hand-overs: no chat starts a round after it.'''
     with chat_handoff._locked() as folder:
         switches = _switches(folder)
-        if any(switches.values()):
-            _store(folder, {chat: False for chat in switches})
+        if any(value for key, value in switches.items() if key != SAVED_ROUNDS):
+            _store(folder, {key: (value if key == SAVED_ROUNDS else False) for key, value in switches.items()})
 
 
 def is_on(chat_id):
