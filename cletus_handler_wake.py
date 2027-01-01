@@ -227,8 +227,8 @@ def _resend(still_open):
                 cletus_asks.sent(now)
             except Exception as exc:  # noqa: BLE001 -- whatever Discord raises, the owner must hear where to look
                 log.error('a changed question for request %s was not sent: %s', now['request'], type(exc).__name__)
-                cletus_asks.unsent(now)
-                _tell(cletus_asks.notice(now['request'], 'I could not send you the changed question'))
+                if cletus_asks.unsent(now):  # not when the owner answered an earlier copy while this send waited
+                    _tell(cletus_asks.notice(now['request'], 'I could not send you the changed question'))
     finally:
         _resending.release()
 
