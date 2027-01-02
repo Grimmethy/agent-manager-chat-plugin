@@ -1007,6 +1007,9 @@ def _send_claude(session: dict, message: str, storage_dir: Path, context: str = 
     add_dirs = list(roots[1:])
     if session.get("freshPerPiece") is True:  # later turns of the chat read and write the same notes
         add_dirs.append(str(_notes_file(storage_dir, session["id"]).parent))
+    rounds = sys.modules.get("chat_rounds")  # not imported here: chat_rounds imports this module
+    if rounds is not None and rounds.jobs_on(session["id"]):  # its job list is outside its repositories
+        add_dirs.append(rounds.chat_news.jobs_folder())
     try:
         result = claude_client.generate(
             message, model=session.get("model"), effort=session.get("effort"),

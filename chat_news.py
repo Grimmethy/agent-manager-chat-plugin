@@ -2,7 +2,8 @@
 somebody left a note.
 
 chat_rounds asks here before it lets the rounds rest, and puts what is new into the round message, so finished work starts the next round
-without a person in between. These facts are read from files that others keep: the critical list of agent-manager, the checklists of
+without a person in between. A change of a job list (folder `ready-jobs`, which chat_rounds hands out) asks for a round in the same way,
+but is not news. These facts are read from files that others keep: the critical list of agent-manager, the checklists of
 Feature Forge, and the notes: one `<name>.md` file per event in the folder `news` beside the hand-over queue (a build that waits for its reader,
 a reading that is finished), of which the first line is told. A note is information for the chat, never an approval. A watch on their folders asks for a round when one of them changes; there is no timer.
 
@@ -25,6 +26,7 @@ _TICKED = re.compile(r'^- \[[xX]\] (FF-\d+)\b', re.M)
 LEFT = ' left'
 NOTE = 'note '
 _NOTE_FILE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,200}\.md')
+_JOB_FILE = re.compile(r'chat-[A-Za-z0-9-]{1,200}\.json')
 _CHANGED = 0x8 | 0x80  # closed after a write, moved here
 _GONE = 0x400 | 0x800 | 0x4000 | 0x8000  # deleted, moved away, too many changes to list, no longer watched
 log = logging.getLogger(__name__)
@@ -46,6 +48,12 @@ def _critical():
 
 def notes_folder():
     folder = os.path.join(chat_handoff._folder(), 'news')
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    return folder
+
+
+def jobs_folder():
+    folder = os.path.join(chat_handoff._folder(), 'ready-jobs')
     os.makedirs(folder, mode=0o700, exist_ok=True)
     return folder
 
@@ -144,6 +152,10 @@ def _folders():
     except OSError as exc:
         log.error('the notes cannot be watched: %s', exc)
         notes = []
+    try:
+        notes.append(jobs_folder())
+    except OSError as exc:
+        log.error('the job lists cannot be watched: %s', exc)
     return [_critical_dir()] + notes + [os.path.join(config.FEATURES_DIR, one) for one in _critical() or []]
 
 
@@ -166,7 +178,7 @@ def _read(events):
     while at < len(events):
         _, mask, _, length = struct.unpack_from('iIII', events, at)
         name = events[at + 16:at + 16 + length].rstrip(b'\0').decode('utf-8', 'replace')
-        changed, gone = changed or name in (CRITICAL, CHECKLIST) or bool(_NOTE_FILE.fullmatch(name)), gone or bool(mask & _GONE)
+        changed, gone = changed or name in (CRITICAL, CHECKLIST) or bool(_NOTE_FILE.fullmatch(name) or _JOB_FILE.fullmatch(name)), gone or bool(mask & _GONE)
         at += 16 + length
     return changed, gone
 
