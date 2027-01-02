@@ -284,6 +284,8 @@ app.register_blueprint(questions_bp)
 import chat_readings  # noqa: E402
 app.register_blueprint(chat_readings.blueprint())
 app.register_blueprint(manager_link_bp)
+from routes.review_history import review_history_bp
+app.register_blueprint(review_history_bp)
 
 
 if __name__ == "__main__":

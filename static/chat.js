@@ -56,6 +56,8 @@ import { ManagerLink } from "./manager-link.js";
 // The idle bound on the reply stream: a silent connection is aborted so the send cannot hang forever.
 import { createIdleGuard, STREAM_STALL_MESSAGE } from "./stream-idle.js";
 import { typedText } from "./typed-text.js";
+// Review history panel for the Reviewer chat (FF-3): search, scrollable list, Link Validator card.
+import { ReviewHistoryPanel } from "./review-history.js";
 // The handler block above the transcript; open/closed state is kept per session id.
 import { drawHandlerBlock, noteHandlerToggle, resolveHandlerPage } from "./handler-page.js";
 // Hand-back: the pane's one-line reason box and its saved count and reasons. Validation, the record shape and the summary live in handback.js.
@@ -296,6 +298,9 @@ class ChatPane {
     this.initialSessionId = initialSessionId; // build() is its own method: it does not see the constructor's arguments
     this.build();
     this.managerLink = new ManagerLink(this.root.querySelector('.chat-manager-link-slot'));
+    // Review history panel (FF-3): mounted only in the Reviewer chat.
+    this.reviewHistoryPanel = null;
+    this.reviewHistorySlot = null;
   }
 
   build() {
@@ -336,6 +341,7 @@ class ChatPane {
   <div class="chat-body">
     <div class="chat-handler-host"></div>
     <div class="chat-transcript-host"></div>
+    <div class="chat-review-history-slot"></div>
     <div class="chat-question-strip" role="status" hidden></div>
     <textarea class="chat-input" rows="3" placeholder="Talk to the chat... (Enter to send, Shift+Enter for a new line)"></textarea>
     <div class="chat-send-row">
@@ -542,6 +548,22 @@ class ChatPane {
     }
     this.drawHandlerPage(session);
     this.onSessionChange(session);
+    // Mount review history panel in the Reviewer chat (FF-3).
+    this.updateReviewHistory(session);
+  }
+
+  // FF-3: mounts or unmounts the review history panel based on the current session.
+  updateReviewHistory(session) {
+    const slot = this.root.querySelector('.chat-review-history-slot');
+    if (!slot) return;
+    const isReviewer = session && session.title === 'Reviewer';
+    if (isReviewer && !this.reviewHistoryPanel) {
+      this.reviewHistoryPanel = new ReviewHistoryPanel();
+      this.reviewHistoryPanel.mount(slot);
+    } else if (!isReviewer && this.reviewHistoryPanel) {
+      this.reviewHistoryPanel = null;
+      slot.innerHTML = '';
+    }
   }
 
   // Reads this chat's Talk-to-me flag, or clears the toggle when there is no chat.
