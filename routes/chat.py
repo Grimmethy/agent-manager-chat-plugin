@@ -429,14 +429,16 @@ def api_chat_new():
     Discuss-family start route already uses. An optional JSON body {"readOnly": true}
     starts a read-only conversation: the Claude provider then gets Read, Grep and Glob only."""
     from app import CHAT_STORAGE_DIR, _call_chat, _chat_roots, _discuss_provider_args, instances_dir
-    from chat_sessions import owner_page_request, start_new_conversation
+    from chat_sessions import owner_page_request, start_new_conversation, edits_mark
     provider, model, effort = _discuss_provider_args()
     body = request.get_json(silent=True) or {}
     session = _call_chat(start_new_conversation, CHAT_STORAGE_DIR, _chat_roots(),
                            instances_dir(), provider=provider, model=model, effort=effort,
                            read_only=body.get("readOnly") is True,
                            owner_page=owner_page_request(body))
-    return jsonify(session)
+    answer = dict(session)
+    answer["editsMark"] = edits_mark(session)
+    return jsonify(answer)
 
 
 @chat_bp.route("/api/chat/sessions", methods=["GET"])
@@ -510,7 +512,7 @@ def api_chat_get(session_id):
     """The full session JSON for one conversation, so the pane can load a chat that is not
     the 'active' one. 404 if it does not exist or is ended."""
     from app import CHAT_STORAGE_DIR
-    from chat_sessions import get_session
+    from chat_sessions import get_session, edits_mark
     session = get_session(CHAT_STORAGE_DIR, session_id)
     if not session or session.get("status") != "active":
         abort(404)
@@ -520,6 +522,7 @@ def api_chat_get(session_id):
     answer["waitingMessages"] = chat_waiting.rows(CHAT_STORAGE_DIR, session_id)
     if is_handler_chat(session):
         answer["handlerPage"] = handler_page()
+    answer["editsMark"] = edits_mark(session)
     return jsonify(answer)
 
 

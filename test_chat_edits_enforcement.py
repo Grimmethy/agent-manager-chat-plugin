@@ -194,6 +194,34 @@ def _ok_result():
     return mock.Mock(returncode=0, stdout=json.dumps({"response": "ok"}), stderr="")
 
 
+class EditsMarkMatchesWriteDecision(unittest.TestCase):
+    """A new chat's editsMark equals the write decision the server applies to its first reply, for every stored case in CASES."""
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.storage = Path(tmp.name)
+
+    def test_edits_mark_matches_write_decision_for_every_stored_case(self):
+        for stored, writes in CASES:
+            with self.subTest(stored=stored):
+                session = chat_sessions._new_session([str(self.storage)], None, "claude", "opus", None)
+                session.update(stored)
+                self.assertEqual(chat_sessions.edits_mark(session), writes)
+
+    def test_edits_mark_ignores_turn_read_only_flag(self):
+        session = chat_sessions._new_session([str(self.storage)], None, "claude", "opus", None)
+        session["edits"] = True
+        session[chat_sessions.TURN_READ_ONLY_KEY] = True
+        self.assertTrue(chat_sessions.edits_mark(session))
+
+    def test_edits_mark_matches_server_gate_for_every_stored_case(self):
+        for stored, writes in CASES:
+            with self.subTest(stored=stored):
+                session = chat_sessions._new_session([str(self.storage)], None, "claude", "opus", None)
+                session.update(stored)
+                self.assertEqual(chat_sessions.writes_enabled(session), writes)
+
+
 class ClaudeClientReadOnlyTest(unittest.TestCase):
     def run_env(self, env_extra=None, **kwargs):
         with mock.patch.dict(os.environ, env_extra or {}), \
