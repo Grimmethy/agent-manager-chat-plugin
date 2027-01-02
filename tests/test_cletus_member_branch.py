@@ -166,6 +166,19 @@ class MemberBranchTests(unittest.TestCase):
         self.run_reply(message)
         self.assertEqual((message.channel.sent, self.calls), ([], []))
 
+    def test_a_handoff_claim_with_no_request_is_redrafted(self):
+        import cletus_handoff_claim
+        answers, prompts = ['Passed to my handler.', 'Howdy.'], []
+
+        def generate(prompt, num_predict=900):
+            prompts.append(prompt)
+            return {'response': answers.pop(0) if len(answers) > 1 else answers[0]}
+        message = _message('Cletus, nice weather today', author_id=owner_id)
+        asyncio.run(_handler(generate, self.voice_file).reply(message))
+        self.assertEqual(message.channel.sent, ['Howdy.'])
+        self.assertEqual(len(prompts), 2)
+        self.assertIn(cletus_handoff_claim.NUDGE, prompts[1])
+
     def test_bot_message_gets_nothing(self):
         message = _message('Cletus, hi', bot=True)
         self.run_reply(message)

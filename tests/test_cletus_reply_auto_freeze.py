@@ -10,6 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import test_000_sandbox_home  # noqa: F401,E402 -- first: a temporary HOME
 import cletus_discord_config as cdc  # noqa: E402
 import cletus_freeze  # noqa: E402
+import cletus_handoff_claim  # noqa: E402
 import cletus_freeze_test_support  # noqa: E402
 import cletus_guard_test_support  # noqa: E402
 import cletus_reply  # noqa: E402
@@ -151,6 +152,13 @@ class AutoFreezeTests(unittest.TestCase):
         with mock.patch.object(cletus_reply.outgoing_filter, '_private_spans', spans):
             self.assertEqual(self.owner(draft=line, status=line), [line])
         self.freeze.assert_not_called()
+
+    def test_the_model_and_machine_page_reaches_the_prompt(self):
+        generate = model('Baa. Hello!')
+        with mock.patch.object(cletus_handoff_claim, 'setup_note', return_value='SETUP PAGE MARKER') as setup:
+            self.run_reply(message(Channel(), text='what model do you run on?'), generate)
+        setup.assert_called_once()
+        self.assertTrue(any('SETUP PAGE MARKER' in prompt for prompt in generate.calls))
 
     def test_a_freeze_that_cannot_be_written_still_holds_the_draft(self):
         self.freeze.side_effect = cletus_freeze.FreezeError('state_path is not configured')
