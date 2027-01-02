@@ -165,6 +165,7 @@ def _asked(row, reply, handoff_id):
         return False
     notices, moving = [], {ask['id'] for ask in _undelivered() if _name(ask) != handoff_id}
     before = {(ask['place'], ask['text']): ask for ask in cletus_asks.asked_before(request_id)}
+    answered_early = False
     for place, text in dict.fromkeys(cletus_asks.parse(reply)):
         old = before.get((place, text))
         if old and (old['state'] == cletus_asks.WAITING or old['id'] in moving):
@@ -189,11 +190,13 @@ def _asked(row, reply, handoff_id):
             offer_owner(ask)
         except Exception as exc:  # noqa: BLE001 -- whatever Discord raises, the owner must hear where to look
             log.error('a question for request %s was not sent: %s', request_id, type(exc).__name__)
-            cletus_asks.unsent(ask)
-            notices.append(cletus_asks.notice(request_id, 'I could not send you the button as a private message'))
+            if cletus_asks.unsent(ask):
+                notices.append(cletus_asks.notice(request_id, 'I could not send you the button as a private message'))
+            else:  # the owner answered it while the send waited: the request did not fail
+                answered_early = True
     if notices:
         _tell(*notices)
-    return bool(notices or cletus_asks.waiting(request_id) or [ask for ask in _undelivered() if ask['request'] == request_id and _name(ask) != handoff_id])
+    return bool(notices or answered_early or cletus_asks.waiting(request_id) or [ask for ask in _undelivered() if ask['request'] == request_id and _name(ask) != handoff_id])
 
 
 def _name(ask):

@@ -522,6 +522,17 @@ class AskTests(wake_tests.WakeTests):
         self.assertEqual(cletus_asks.find(new['id'])['state'], cletus_asks.APPROVED)
         self.assertEqual([text for text in self.told if 'changed question' in text], [])
 
+    def test_an_approval_during_a_first_send_that_then_fails_is_not_told_as_a_missing_button(self):
+        got = []
+
+        def offer(ask):
+            got.append(self._press(ask)[0])
+            raise TimeoutError()
+        with mock.patch.object(cletus_handler_wake, 'offer_owner', offer), self.assertLogs(cletus_handler_wake.log):
+            self._ask()
+        self.assertEqual(cletus_asks.find(got[0]['id'])['state'], cletus_asks.APPROVED)
+        self.assertEqual([text for text in self.told if 'could not send you the button' in text or 'did not finish' in text], [])
+
     def test_a_sent_change_and_one_being_sent_are_not_sent_again(self):
         ask = self._ask()
 
