@@ -474,11 +474,11 @@ class ChatRoundsTest(unittest.TestCase):
         self.script = {self.manager: [f'handoff {self.one}: a']}
         real, looks = chat_rounds._look, []
 
-        def look(storage, chat, forced=False, sending=None):
+        def look(storage, chat, forced=False, sending=None, **more):
             if sending and not looks:
                 looks.append(1)
                 return 'it is replying', ''
-            return real(storage, chat, forced, sending)
+            return real(storage, chat, forced, sending, **more)
         with mock.patch.object(chat_rounds, '_look', look):
             self.say()
             self.settle()

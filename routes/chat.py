@@ -271,6 +271,29 @@ def api_chat_set_auto_rounds(session_id):
     return jsonify({"ok": True, "autoRounds": on})
 
 
+@chat_bp.route("/api/chat/<session_id>/hand-jobs", methods=["PATCH"])
+def api_chat_set_hand_jobs(session_id):
+    """Turn on or off that a script hands out the ready jobs of this chat's job list (chat_rounds). It acts only while the rounds of the chat
+    are on. Body: {"on": true|false}. 400 when 'on' is not a boolean, 404 on an unknown or ended chat. Turning it on starts a round when the
+    rounds are on, so the chat learns where its list is."""
+    import chat_rounds
+    from app import CHAT_STORAGE_DIR
+    from chat_sessions import get_session
+    on = (request.get_json(silent=True) or {}).get("on")
+    if not isinstance(on, bool):
+        return jsonify({"ok": False, "error": "Missing or invalid 'on' (expected true or false)"}), 400
+    session = get_session(CHAT_STORAGE_DIR, session_id)
+    if session is None or session.get("status") != "active":
+        return jsonify({"ok": False, "error": "Session not found or no longer active"}), 404
+    try:
+        chat_rounds.set_jobs_on(session_id, on)
+    except OSError as e:
+        return jsonify({"ok": False, "error": f"The switch could not be saved: {type(e).__name__}"}), 500
+    if on:
+        chat_rounds.check_safely(CHAT_STORAGE_DIR, session_id, forced=True)
+    return jsonify({"ok": True, "handJobs": on, "autoRounds": chat_rounds.is_on(session_id)})
+
+
 @chat_bp.route("/api/chat/professions", methods=["GET"])
 def api_chat_professions():
     """The profession selector's list (static/professions.json). A list that cannot be read answers with the last good one and a
