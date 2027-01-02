@@ -63,7 +63,7 @@ def save_template(block: dict) -> dict:
     threading.Lock, and a post-add verification read detects any cross-process overwrite.
     The "never overwrite" guarantee holds for same-process callers; cross-process races
     are detected and reported rather than silently applied."""
-    out = {"ok": False, "kind": block["kind"], "key": block["key"], "message": ""}
+    out = {"ok": False, "status": "failed", "kind": block["kind"], "key": block["key"], "message": ""}
     problem = _validate(block, KINDS)
     if problem:
         out["message"] = problem
@@ -83,10 +83,22 @@ def save_template(block: dict) -> dict:
                 timeout=15,
             )
             if r.status_code >= 400:
-                out["message"] = f"{kind['app']} refused it: {(r.json() or {}).get('error', r.status_code)}"
+                try:
+                    body = r.json()
+                except ValueError:
+                    body = None
+                err = body.get("error", r.status_code) if isinstance(body, dict) else f"HTTP {r.status_code}: {r.text[:200]}"
+                out["status"] = "refused"
+                out["message"] = f"{kind['app']} refused it: {err}"
                 return out
             # Post-add verification: detect a cross-process writer that slipped past the
             # in-process lock and overwrote our value between our add and now.
+        except (requests.RequestException, ValueError) as e:
+            out["status"] = "unreachable"
+            out["message"] = f"could not reach {kind['app']} at {base} ({e})"
+            return out
+        # The add has succeeded: a failure from here on must not be reported as unreachable.
+        try:
             verify = requests.post(
                 f"{base}/api/entry",
                 json={"action": "get", "target": kind["target"], "key": block["key"]},
@@ -94,16 +106,20 @@ def save_template(block: dict) -> dict:
             )
             verify.raise_for_status()
             stored = (verify.json().get("value") or "").strip()
-            if stored != block["text"].strip():
-                out["message"] = (
-                    f"'{block['key']}' was saved but then overwritten by a concurrent writer "
-                    f"before we could confirm it -- your text was replaced (re-save or edit it in {kind['app']})"
-                )
-                return out
         except (requests.RequestException, ValueError) as e:
-            out["message"] = f"could not reach {kind['app']} at {base} ({e})"
+            out["status"] = "added_unverified"
+            out["message"] = (
+                f"'{block['key']}' was added to {kind['app']} but could not be re-read to confirm it ({e}) -- check it there"
+            )
+            return out
+        if stored != block["text"].strip():
+            out["message"] = (
+                f"'{block['key']}' was saved but then overwritten by a concurrent writer "
+                f"before we could confirm it -- your text was replaced (re-save or edit it in {kind['app']})"
+            )
             return out
     out["ok"] = True
+    out["status"] = "saved"
     out["message"] = f"Saved {block['kind']} template '{block['key']}' to {kind['app']} -- it now appears in {kind['where']}."
     return out
 
@@ -151,13 +167,13 @@ def save_proposal(session: dict, entry_index: int, tpl_index: int, key=None, tex
     if prop is None:
         return {"kind": None, "key": None, "text": "", "status": "failed",
                 "message": MISSING_SOURCE_MESSAGE}
-    if prop["status"] == "saved":
+    if prop["status"] in ("saved", "added_unverified"):
         return prop
     if key is not None:
         prop["key"] = str(key).strip()
     if text is not None:
         prop["text"] = _clean_text(str(text))
     result = save_template(prop)
-    prop["status"] = "saved" if result["ok"] else "failed"
+    prop["status"] = "saved" if result["ok"] else ("added_unverified" if result["status"] == "added_unverified" else "failed")
     prop["message"] = result["message"]
     return prop

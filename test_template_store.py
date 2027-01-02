@@ -135,6 +135,52 @@ class TemplateStoreTests(unittest.TestCase):
         self.assertEqual(p["status"], "failed")
         self.assertIn("could not reach", p["message"])
 
+    def test_refused_add_with_non_json_body_reports_status_not_unreachable(self):
+        class NonJson:
+            status_code = 400
+            text = "Bad Request"
+            def json(self):
+                raise ValueError("not json")
+            def raise_for_status(self):
+                raise ts.requests.HTTPError("400")
+        block = {"kind": "scene", "key": "classroom", "text": "a classroom with many desks and a chalkboard"}
+        with mock.patch.object(ts.requests, "post", side_effect=[FakeResp({"value": ""}), NonJson()]):
+            out = ts.save_template(block)
+        self.assertFalse(out["ok"])
+        self.assertEqual(out["status"], "refused")
+        self.assertIn("400", out["message"])
+        self.assertNotIn("could not reach", out["message"])
+
+    def test_add_then_failed_verify_reports_added_unverified(self):
+        block = {"kind": "scene", "key": "classroom", "text": "a classroom with many desks and a chalkboard"}
+        with mock.patch.object(ts.requests, "post", side_effect=[
+            FakeResp({"value": ""}),
+            FakeResp({"saved": True}),
+            FakeResp({}, status=500),
+        ]):
+            out = ts.save_template(block)
+        self.assertFalse(out["ok"])
+        self.assertEqual(out["status"], "added_unverified")
+        self.assertNotIn("could not reach", out["message"])
+
+    def test_connection_error_on_add_reports_unreachable(self):
+        block = {"kind": "scene", "key": "classroom", "text": "a classroom with many desks and a chalkboard"}
+        with mock.patch.object(ts.requests, "post", side_effect=[FakeResp({"value": ""}), ts.requests.ConnectionError("down")]):
+            out = ts.save_template(block)
+        self.assertEqual(out["status"], "unreachable")
+        self.assertIn("could not reach PromptForge", out["message"])
+
+    def test_save_proposal_does_not_mark_added_unverified_as_failed(self):
+        s = self._session()
+        with mock.patch.object(ts.requests, "post", side_effect=[
+            FakeResp({"value": ""}),
+            FakeResp({"saved": True}),
+            FakeResp({}, status=500),
+        ]):
+            p = ts.save_proposal(s, 1, 0, key="classroom", text="a classroom with many desks and a chalkboard")
+        self.assertEqual(p["status"], "added_unverified")
+        self.assertNotEqual(p["status"], "failed")
+
     def test_validation_rejects_bad_name_and_unknown_kind(self):
         self.assertIn("YAML-special", ts.save_template({"kind": "scene", "key": "a: b", "text": "x" * 40})["message"])
         self.assertIn("unknown template kind", ts.save_template({"kind": "nope", "key": "a", "text": "x" * 40})["message"])
