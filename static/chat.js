@@ -1034,6 +1034,14 @@ class ChatPane {
     const idle = createIdleGuard(controller, {
       stillRunning: async () => (await fetchJson(`api/chat/${encodeURIComponent(session.id)}/questions`)).busy === true,
     });
+    // Pure helper (lifted by test/chat-send-restore.test.mjs): the text to put back in the box when a
+    // send is refused as "already running". The sent text comes first, then anything typed meanwhile,
+    // so neither is dropped.
+    function restoreSentText(sent, current) {
+      if (!current || !current.trim()) return sent;
+      if (current.trim() === sent.trim()) return sent;
+      return sent + '\n' + current;
+    }
     let kept = false; // true once the server has kept this message to send after the running reply
     const clientId = newClientId(); // made once: the second post of this message reuses it
     try {
@@ -1122,14 +1130,17 @@ class ChatPane {
       // The idle window ended the request: say so plainly instead of showing a raw AbortError.
       if (idle.fired) e = new Error(STREAM_STALL_MESSAGE);
       // Refused because an answer's turn holds the chat: nothing was stored, so the message goes back in the box.
-      if (e.message.includes('already running') && !this.input.value) {
-        this.input.value = message;
-        typedText.keep(session.id, message);
+      if (e.message.includes('already running')) {
+        // Nothing was stored. Put the sent text back, keeping anything typed meanwhile.
+        const typedDuring = this.input.value;
+        this.input.value = restoreSentText(message, typedDuring);
+        typedText.keep(session.id, this.input.value);
         const posted = await this.postWaiting(session, message, clientId, controller.signal);
         if (posted.kept) {
           kept = true;
-          this.input.value = '';
-          typedText.keep(session.id, '');
+          // The sent text is now queued on the server; the box keeps only what was typed meanwhile.
+          this.input.value = typedDuring;
+          typedText.keep(session.id, typedDuring);
           const i = session.transcript.indexOf(userRow);
           if (i !== -1) session.transcript.splice(i, 1);
           const j = session.transcript.indexOf(assistantEntry);
