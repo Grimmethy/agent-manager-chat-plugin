@@ -201,9 +201,13 @@ class StartupTest(Base):
             seen_at_serve.append(self.rows()[-1].get("error"))
 
         env = {"AGENT_MANAGER_CHAT_STORAGE_DIR": str(self.storage)}
+        # The real reviewer_feed.start runs a watch thread with no stop handle; it can still
+        # write into self.storage after this test ends and break TemporaryDirectory cleanup.
+        # This test only checks the sweep, so the watch is replaced with a stand-in that starts nothing.
         with mock.patch.dict(os.environ, env), \
                 mock.patch.object(flask.Flask, "run", fake_run), \
                 mock.patch.object(discord_gateway, "start_discord_gateway"), \
+                mock.patch("reviewer_feed.start", return_value=None), \
                 mock.patch.object(chat_sessions, "close_unfinished_turns", guarded_sweep):
             runpy.run_path(str(Path(__file__).parent / "app.py"), run_name="__main__")
         self.assertEqual(seen_at_serve, [True])
