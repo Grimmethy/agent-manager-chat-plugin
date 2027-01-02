@@ -33,6 +33,21 @@ class HandlerProfileTest(unittest.TestCase):
             data = json.load(f)
         self.assertEqual(data['cloud'], 'owner-account')
 
+    def test_choose_provider_model_and_fallback_match_the_profile_json(self):
+        """Assert that choose() returns match the values in profiles/cletus-handler.json."""
+        import json
+        with open(PROFILES / 'cletus-handler.json', encoding='utf-8') as f:
+            profile_data = json.load(f)
+        
+        got = profession_select.choose('cletus-handler', profiles_dir=PROFILES, skills=set())
+        
+        self.assertEqual(got['provider'], profile_data['provider'],
+                        f"provider mismatch: choose() returned {got['provider']!r}, JSON has {profile_data['provider']!r}")
+        self.assertEqual(got['model'], profile_data['model'],
+                        f"model mismatch: choose() returned {got['model']!r}, JSON has {profile_data['model']!r}")
+        self.assertEqual(got['fallbackProvider'], profile_data['fallbackProvider'],
+                        f"fallbackProvider mismatch: choose() returned {got['fallbackProvider']!r}, JSON has {profile_data['fallbackProvider']!r}")
+
 
 if __name__ == '__main__':
     unittest.main()
