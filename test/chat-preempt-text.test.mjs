@@ -55,6 +55,28 @@ test('mixed rows: freed, spared and busy joined by " · " with prefix and two ne
   assert.equal(bits.length, 3);
 });
 
+test('spared row with no ageSeconds shows 0m in, never NaN', () => {
+  const text = buildPreemptText([{ lane: 'reviewer', action: 'spared', taskId: 't2', phase: 'inference' }]);
+  assert.equal(text, '⚡ spared reviewer (0m in)\n\n');
+});
+
+test('spared row with ageSeconds 0 shows 0m in', () => {
+  const text = buildPreemptText([{ lane: 'reviewer', action: 'spared', taskId: 't2', phase: 'inference', ageSeconds: 0 }]);
+  assert.equal(text, '⚡ spared reviewer (0m in)\n\n');
+});
+
+test('killed and busy rows never appear in the spared list', () => {
+  const text = buildPreemptText([killedRow, busyRow]);
+  assert.equal(text, '⚡ freed worker-3090 · busy: worker-3090 t9 (decode) - your turn is queued behind it\n\n');
+  assert.ok(!text.includes('spared'));
+});
+
+test('killed list holds only killed rows, not spared or busy', () => {
+  const text = buildPreemptText([sparedRow, busyRow]);
+  assert.equal(text, '⚡ spared reviewer (5m in) · busy: worker-3090 t9 (decode) - your turn is queued behind it\n\n');
+  assert.ok(!text.includes('freed'));
+});
+
 test('unknown actions are ignored and produce no text', () => {
   assert.equal(buildPreemptText([{ lane: 'x', action: 'mystery', taskId: 't', phase: 'p', ageSeconds: 1 }]), '');
   const text = buildPreemptText([killedRow, { lane: 'x', action: 'mystery', taskId: 't', phase: 'p', ageSeconds: 1 }]);
