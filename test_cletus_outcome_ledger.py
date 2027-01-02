@@ -112,6 +112,29 @@ class OutcomeLedgerTests(unittest.TestCase):
         set_status.assert_called_once()
         self.assertEqual(set_status.call_args[0][0], 'error')
 
+    def test_record_values_are_in_their_own_fields(self):
+        ledger.record_outcome('m-42', 'answered', 'reworded')
+        record = json.loads(self._lines()[0])
+        self.assertEqual(record['message_id'], 'm-42')
+        self.assertEqual(record['outcome'], 'answered')
+        self.assertEqual(record['reason'], 'reworded')
+        self.assertTrue(record['timestamp'].endswith('+00:00'))
+
+    def test_failed_outcome_is_recorded_as_passed_in(self):
+        ledger.record_outcome('m9', 'failed', 'filing_failed')
+        record = json.loads(self._lines()[0])
+        self.assertEqual(record['outcome'], 'failed')
+        self.assertEqual(record['reason'], 'filing_failed')
+
+    def test_second_outcome_for_same_message_is_appended(self):
+        ledger.record_outcome('m9', 'failed', 'filing_failed')
+        ledger.record_outcome('m9', 'did', 'retried')
+        lines = self._lines()
+        self.assertEqual(len(lines), 2)
+        first, second = json.loads(lines[0]), json.loads(lines[1])
+        self.assertEqual((first['outcome'], first['reason']), ('failed', 'filing_failed'))
+        self.assertEqual((second['outcome'], second['reason']), ('did', 'retried'))
+
 
 if __name__ == '__main__':
     unittest.main()
