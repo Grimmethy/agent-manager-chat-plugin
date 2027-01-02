@@ -258,6 +258,47 @@ test('a second click while a request runs posts nothing, and an empty answer pos
   assert.equal(f.calls.length, 1);
 });
 
+// Site tests: each pins one branch of toAnswerRowsHtml by the output that branch controls.
+test('chat.js held guard: a null held renders rows with an empty field and an enabled pass-up button', () => {
+  const html = toAnswerRowsHtml([item], now, 's1', null).join('');
+  assert.ok(html.includes('class="chat-question-row chat-held-row"'), html);
+  assert.ok(html.includes('value=""'), html);
+  assert.ok(html.includes('class="secondary chat-held-answer" disabled>'), html);
+  assert.ok(html.includes('class="secondary chat-held-pass-up">'), html);
+});
+
+test('chat.js questionId guard: a string questionId wins over a string id, and a non-string questionId is not used', () => {
+  const html = toAnswerRowsHtml([{ ...item, questionId: 'q-1', id: 'q-9' }], now, 's1').join('');
+  assert.ok(html.includes('data-question-id="q-1"'), html);
+  assert.ok(!html.includes('q-9'), html);
+  const numeric = toAnswerRowsHtml([{ ...item, questionId: 7, id: 'q-3' }], now, 's1').join('');
+  assert.ok(!numeric.includes('data-question-id="7"'), numeric);
+  assert.ok(numeric.includes('data-question-id="q-3"'), numeric);
+});
+
+test('chat.js drafts guard: a string draft fills the field, a non-string draft does not', () => {
+  const kept = toAnswerRowsHtml([item], now, 's1', { drafts: { q1: 'typed' } }).join('');
+  assert.ok(kept.includes('value="typed"'), kept);
+  const dropped = toAnswerRowsHtml([item], now, 's1', { drafts: { q1: 42 } }).join('');
+  assert.ok(dropped.includes('value=""'), dropped);
+  assert.ok(!dropped.includes('value="42"'), dropped);
+});
+
+test('chat.js refusal guard: a string refusal shows under the row, a non-string one shows nothing', () => {
+  const shown = toAnswerRowsHtml([item], now, 's1', { refusal: { q1: 'No' } }).join('');
+  assert.ok(shown.includes('chat-held-refusal'), shown);
+  const hidden = toAnswerRowsHtml([item], now, 's1', { refusal: { q1: true } }).join('');
+  assert.ok(!hidden.includes('chat-held-refusal'), hidden);
+});
+
+test('chat.js answer guard: Answer is disabled while the row is busy or the draft is blank, enabled otherwise', () => {
+  const busyHtml = toAnswerRowsHtml([item], now, 's1', { drafts: { q1: 'ok' }, busy: new Set(['q1']) }).join('');
+  assert.ok(busyHtml.includes('class="secondary chat-held-answer" disabled>'), busyHtml);
+  assert.ok(busyHtml.includes('class="secondary chat-held-pass-up" disabled>'), busyHtml);
+  const ready = toAnswerRowsHtml([item], now, 's1', { drafts: { q1: 'ok' } }).join('');
+  assert.ok(ready.includes('class="secondary chat-held-answer">'), ready);
+});
+
 test('the stylesheet gives .chat-question-row one column at 375 px with 44px buttons and no overflow', () => {
   const css = readFileSync(new URL('../static/chat.css', import.meta.url), 'utf8');
   const base = css.match(/\.chat-question-row\s*\{([^}]*)\}/);
